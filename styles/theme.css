@@ -1182,3 +1182,154 @@ body {
     font-size: 10px;
     line-height: 1.2;
 }
+
+/* ── Alarm modal ────────────────────────────────────────────────────────── */
+.tt-alarm-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+}
+
+.tt-alarm-toolbar,
+.tt-alarm-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.tt-alarm-title {
+    color: var(--tt-text);
+    font-size: 16px;
+    font-weight: 750;
+    letter-spacing: -0.01em;
+}
+
+.tt-alarm-subtitle,
+.tt-alarm-footer {
+    color: var(--tt-muted);
+    font-size: 11px;
+}
+
+.tt-alarm-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.tt-alarm-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 9px;
+    border: 1px solid var(--tt-border);
+    border-radius: 999px;
+    color: var(--tt-muted);
+    background: var(--tt-surface-2);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.tt-alarm-filter span {
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--tt-border);
+    font-size: 9px;
+    font-variant-numeric: tabular-nums;
+}
+
+.tt-alarm-filter:hover,
+.tt-alarm-filter.active {
+    color: var(--tt-text);
+    border-color: var(--tt-border-strong);
+    background: var(--tt-surface-solid);
+}
+
+.tt-alarm-filter.active span {
+    color: #fff;
+    background: var(--tt-accent);
+}
+
+.tt-alarm-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-height: 120px;
+    max-height: 56vh;
+    overflow-y: auto;
+    padding: 1px 3px 1px 1px;
+}
+
+.tt-alarm-row {
+    --tt-alarm-color: var(--tt-accent);
+    display: grid;
+    grid-template-columns: 108px minmax(0, 1fr);
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--tt-border);
+    border-left: 3px solid var(--tt-alarm-color);
+    border-radius: 10px;
+    background: var(--tt-surface-2);
+}
+
+.tt-alarm-info { --tt-alarm-color: var(--tt-accent); }
+.tt-alarm-warn { --tt-alarm-color: var(--tt-warn); }
+.tt-alarm-alarm { --tt-alarm-color: #f97316; }
+.tt-alarm-critical { --tt-alarm-color: var(--tt-danger); }
+
+.tt-alarm-severity {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    color: var(--tt-alarm-color);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.tt-alarm-severity-dot {
+    width: 7px;
+    height: 7px;
+    margin-top: 3px;
+    border-radius: 50%;
+    background: var(--tt-alarm-color);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--tt-alarm-color) 70%, transparent);
+}
+
+.tt-alarm-content {
+    min-width: 0;
+}
+
+.tt-alarm-message {
+    overflow-wrap: anywhere;
+    color: var(--tt-text);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.tt-alarm-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 4px;
+    color: var(--tt-muted);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+}
+
+.tt-alarm-empty {
+    display: grid;
+    place-items: center;
+    min-height: 140px;
+    padding: 20px;
+    border: 1px dashed var(--tt-border-strong);
+    border-radius: 10px;
+    color: var(--tt-muted);
+    font-size: 12px;
+    text-align: center;
+}
