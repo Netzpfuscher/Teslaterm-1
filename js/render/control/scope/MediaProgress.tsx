@@ -5,7 +5,7 @@ import {MediaFileType, PlayerActivity} from '../../../common/MediaTypes';
 export function MediaProgress(props: MediaState) {
     const text = (() => {
         if (props.type === MediaFileType.none) {
-            return '';
+            return 'No media';
         }
         const type = (() => {
             switch (props.type) {
@@ -31,7 +31,9 @@ export function MediaProgress(props: MediaState) {
         })();
         return type + '-File: ' + props.title + ' State: ' + state;
     })();
-    return <div className={'tt-media-progress'}>
-        {text}
+    const active = props.type !== MediaFileType.none;
+    return <div className={'tt-media-progress' + (active ? ' tt-media-progress-active' : '')}>
+        <span className={'tt-media-progress-icon'}>{active ? '▶' : '○'}</span>
+        <span className={'tt-media-progress-text'}>{text}</span>
     </div>;
 }

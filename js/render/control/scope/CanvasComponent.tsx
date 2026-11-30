@@ -17,8 +17,10 @@ export function CanvasComponent(props: CanvasProps) {
         }
         canvas.height = div.offsetHeight;
         canvas.width = div.offsetWidth;
-        ctx.fillStyle = 'black';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        // Let the CSS panel provide the scope background; clearing also avoids
+        // stale pixels when the canvas is resized or a trace disappears.
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.imageSmoothingEnabled = true;
         props.render(ctx, canvas.width, canvas.height);
     };
     useEffect(refresh, [props.renderDeps]);

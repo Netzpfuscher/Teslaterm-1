@@ -1,16 +1,157 @@
+/* ── Oscilloscope ───────────────────────────────────────────────────────── */
+:root {
+    --tt-scope-bg: #05080e;
+    --tt-scope-panel: rgba(15, 23, 42, 0.72);
+    --tt-scope-panel-strong: rgba(15, 23, 42, 0.92);
+    --tt-scope-border: rgba(125, 211, 252, 0.18);
+    --tt-scope-border-soft: rgba(148, 163, 184, 0.14);
+    --tt-scope-text: #dbeafe;
+    --tt-scope-muted: #7c8da6;
+    --tt-scope-accent: #22d3ee;
+    --tt-scope-good: #34d399;
+}
+
 .tt-scope {
     height: 100%;
-    background: black;
+    min-height: 0;
+    box-sizing: border-box;
+    padding: 10px;
+    gap: 10px;
+    color: var(--tt-scope-text);
+    background:
+        radial-gradient(120% 150% at 18% 0%, rgba(14, 116, 144, 0.20), transparent 58%),
+        radial-gradient(80% 100% at 92% 100%, rgba(30, 64, 175, 0.14), transparent 62%),
+        linear-gradient(145deg, #07111f 0%, var(--tt-scope-bg) 58%, #03060b 100%);
     display: grid;
-    grid-template-rows: 20px calc(100% - 40px) 20px;
+    grid-template-rows: auto minmax(0, 1fr) auto;
     grid-template-columns: 100%;
+    overflow: hidden;
 }
 
 .tt-fr-scope {
-    background: black;
+    min-height: 0;
+    box-sizing: border-box;
+    padding: 8px;
+    gap: 8px;
+    color: var(--tt-scope-text);
+    background:
+        radial-gradient(100% 120% at 20% 0%, rgba(14, 116, 144, 0.18), transparent 60%),
+        linear-gradient(145deg, #07111f, var(--tt-scope-bg));
     display: grid;
-    grid-template-rows: calc(100% - 20px) 20px;
+    grid-template-rows: minmax(0, 1fr) auto;
     grid-template-columns: 100%;
+    overflow: hidden;
+}
+
+.tt-scope-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+    min-height: 34px;
+}
+
+.tt-scope-brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+}
+
+.tt-scope-live-dot {
+    width: 8px;
+    height: 8px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    background: var(--tt-scope-good);
+    box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.12), 0 0 12px rgba(52, 211, 153, 0.8);
+    animation: tt-scope-pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes tt-scope-pulse {
+    0%, 100% { opacity: 0.7; transform: scale(0.9); }
+    50% { opacity: 1; transform: scale(1.15); }
+}
+
+.tt-scope-title {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.tt-scope-live-label {
+    padding: 2px 7px;
+    border: 1px solid rgba(52, 211, 153, 0.35);
+    border-radius: 999px;
+    color: var(--tt-scope-good);
+    background: rgba(52, 211, 153, 0.08);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+}
+
+.tt-scope-toolbar-meta {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.tt-scope-channel-count {
+    flex: 0 0 auto;
+    padding: 3px 8px;
+    border: 1px solid var(--tt-scope-border-soft);
+    border-radius: 999px;
+    color: var(--tt-scope-muted);
+    background: rgba(15, 23, 42, 0.45);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.tt-scope-middle-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(170px, 18%);
+    grid-template-rows: 100%;
+    gap: 10px;
+    min-height: 0;
+    min-width: 0;
+}
+
+.tt-scope-canvas-panel {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--tt-scope-border);
+    border-radius: 14px;
+    background:
+        radial-gradient(ellipse at 50% 50%, rgba(8, 145, 178, 0.14), transparent 58%),
+        linear-gradient(180deg, #07111f 0%, #05080e 100%);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.04),
+        0 10px 32px rgba(0, 0, 0, 0.35);
+}
+
+.tt-scope-canvas-glow {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background:
+        linear-gradient(90deg, rgba(34, 211, 238, 0.06), transparent 7%, transparent 93%, rgba(34, 211, 238, 0.08)),
+        linear-gradient(180deg, rgba(34, 211, 238, 0.05), transparent 12%, transparent 88%, rgba(15, 23, 42, 0.3));
+    mix-blend-mode: screen;
+}
+
+.tt-scope-canvas-panel .tt-canvas {
+    position: relative;
+    z-index: 0;
 }
 
 .tt-canvas {
@@ -18,6 +159,9 @@
     display: block;
     width: 100%;
     height: 100%;
+    background:
+        radial-gradient(ellipse at 50% 50%, rgba(8, 145, 178, 0.08), transparent 60%),
+        linear-gradient(180deg, rgba(15, 23, 42, 0.28), transparent 24%, transparent 76%, rgba(2, 6, 23, 0.38));
 }
 
 .tt-controlled-draw {
@@ -27,6 +171,172 @@
     grid-template-columns: 100%;
 }
 
+.tt-scope-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 10px;
+    border: 1px solid var(--tt-scope-border-soft);
+    border-radius: 14px;
+    background: linear-gradient(180deg, rgba(15, 23, 42, 0.72), rgba(15, 23, 42, 0.42));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+
+.tt-scope-settings-title {
+    color: var(--tt-scope-muted);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    padding: 0 2px 2px;
+}
+
+.tt-scope-channel-card {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    padding: 8px 9px;
+    border: 1px solid rgba(148, 163, 184, 0.10);
+    border-radius: 10px;
+    background: rgba(2, 6, 23, 0.26);
+    transition: border-color 120ms ease, background 120ms ease;
+}
+
+.tt-scope-channel-card:hover {
+    border-color: rgba(34, 211, 238, 0.28);
+    background: rgba(8, 47, 73, 0.30);
+}
+
+.tt-scope-channel-dot {
+    width: 8px;
+    height: 8px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+}
+
+.tt-scope-channel-copy {
+    min-width: 0;
+    overflow: hidden;
+}
+
+.tt-scope-channel-name {
+    overflow: hidden;
+    color: var(--tt-scope-text);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tt-scope-channel-meta {
+    margin-top: 2px;
+    overflow: hidden;
+    color: var(--tt-scope-muted);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tt-scope-empty,
+.tt-scope-stats-empty {
+    padding: 6px 4px;
+    color: var(--tt-scope-muted);
+    font-size: 11px;
+}
+
+.tt-scope-stats {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    min-width: 0;
+    overflow-x: auto;
+    padding: 1px;
+    cursor: pointer;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+
+.tt-scope-stat-card {
+    flex: 0 0 auto;
+    min-width: 158px;
+    padding: 7px 10px;
+    border: 1px solid var(--tt-scope-border-soft);
+    border-radius: 11px;
+    background: linear-gradient(180deg, rgba(15, 23, 42, 0.72), rgba(15, 23, 42, 0.38));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.tt-scope-stat-heading {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    margin-bottom: 4px;
+}
+
+.tt-scope-stat-name {
+    overflow: hidden;
+    color: var(--tt-scope-text);
+    font-size: 11px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tt-scope-stat-values {
+    display: flex;
+    gap: 10px;
+    color: var(--tt-scope-muted);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.tt-scope-stat-values b {
+    margin-right: 2px;
+    color: rgba(148, 163, 184, 0.75);
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+}
+
+.tt-media-progress {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    height: auto;
+    color: var(--tt-scope-muted);
+    font-size: 10px;
+    overflow: hidden;
+}
+
+.tt-media-progress-icon {
+    flex: 0 0 auto;
+    color: var(--tt-scope-accent);
+    font-size: 9px;
+}
+
+.tt-media-progress-active {
+    color: #a5f3fc;
+}
+
+.tt-media-progress-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Compatibility for older stat markup. */
 .tt-trace-stats {
     margin-right: 10px;
     overflow: hidden;
@@ -37,29 +347,6 @@
 .tt-trace-stat {
     margin-right: 10px;
     overflow: hidden;
-}
-
-.tt-media-progress {
-    color: white;
-    font-size: 12px;
-    height: 20px;
-}
-
-.tt-scope-stats {
-    height: 20px;
-    overflow: hidden;
-}
-
-.tt-scope-middle-row {
-    display: grid;
-    grid-template-columns: 85% 15%;
-    grid-template-rows: 100%;
-}
-
-.tt-scope-settings {
-    font-size: 12px;
-    margin-left: 5px;
-    overflow-y: hidden;
 }
 
 .tt-scope-tab-toplevel {
@@ -85,4 +372,61 @@
 
 .tt-tabs-body-inner {
     height: 100%;
+}
+
+@media (max-width: 980px) {
+    .tt-scope-middle-row {
+        grid-template-columns: minmax(0, 1fr) 150px;
+    }
+
+    .tt-scope-channel-count {
+        display: none;
+    }
+}
+
+/* Scope tab strip */
+.tt-tabs-top {
+    padding: 0 2px;
+    border-bottom: 1px solid var(--tt-scope-border-soft);
+    background: rgba(2, 6, 23, 0.18);
+}
+
+.tt-tabs-top .nav-tabs {
+    gap: 4px;
+    border-bottom: 0;
+}
+
+.tt-tabs-top .nav-link {
+    padding: 7px 12px;
+    border: 1px solid transparent;
+    border-radius: 9px 9px 0 0;
+    color: var(--tt-scope-muted);
+    background: transparent;
+    font-size: 12px;
+    line-height: 1.2;
+}
+
+.tt-tabs-top .nav-link:hover {
+    color: var(--tt-scope-text);
+    border-color: var(--tt-scope-border-soft);
+    background: rgba(15, 23, 42, 0.55);
+}
+
+.tt-tabs-top .nav-link.active {
+    color: var(--tt-scope-text);
+    border-color: var(--tt-scope-border);
+    border-bottom-color: transparent;
+    background: linear-gradient(180deg, rgba(8, 145, 178, 0.16), rgba(15, 23, 42, 0.72));
+}
+
+.tt-tabs-top .btn-close {
+    width: 7px;
+    height: 7px;
+    margin-left: 7px;
+    filter: invert(1) grayscale(1);
+    opacity: 0.55;
+}
+
+.tt-tabs-top .btn-close:hover {
+    opacity: 1;
 }

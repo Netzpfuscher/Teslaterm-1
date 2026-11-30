@@ -22,15 +22,15 @@ import {Traces} from "./Traces";
 
 const NUM_TRACES = 7;
 export const TRACE_COLORS: string[] = [
-    "white",
-    "red",
-    "blue",
-    "green",
-    "rgb(255, 128, 0)",
-    "rgb(128, 128, 64)",
-    "rgb(128, 64, 128)",
-    "rgb(64, 128, 128)",
-    "dimGray",
+    "#f8fafc",
+    "#fb7185",
+    "#60a5fa",
+    "#34d399",
+    "#fbbf24",
+    "#c084fc",
+    "#22d3ee",
+    "#f472b6",
+    "#64748b",
 ];
 
 export interface OscilloscopeProps {
@@ -143,9 +143,22 @@ function TabWrapper(props: {tabs: TitledTab[], currentTab: number, setTab: (t: n
 function MainOscilloscope(props: {traces: OscilloscopeTrace[], media: MediaState, clearStats: () => void}) {
     const realTraces = props.traces.filter(t => t !== undefined);
     return <div className={'tt-scope'}>
-        <MediaProgress {...props.media}/>
+        <div className={'tt-scope-toolbar'}>
+            <div className={'tt-scope-brand'}>
+                <span className={'tt-scope-live-dot'}/>
+                <span className={'tt-scope-title'}>Oscilloscope</span>
+                <span className={'tt-scope-live-label'}>LIVE</span>
+            </div>
+            <div className={'tt-scope-toolbar-meta'}>
+                <MediaProgress {...props.media}/>
+                <span className={'tt-scope-channel-count'}>{realTraces.length} CH</span>
+            </div>
+        </div>
         <div className={'tt-scope-middle-row'}>
-            <Traces traces={realTraces}/>
+            <div className={'tt-scope-canvas-panel'}>
+                <div className={'tt-scope-canvas-glow'}/>
+                <Traces traces={realTraces}/>
+            </div>
             <ScopeSettings configs={realTraces.map((t) => t.config)}/>
         </div>
         <ScopeStatistics traces={realTraces} clearStats={props.clearStats}/>
