@@ -1120,3 +1120,28 @@ body {
     background: rgba(255, 255, 255, 0.16);
     color: inherit;
 }
+
+@media (max-width: 840px) {
+    .tt-connect-screen {
+        display: flex;
+        flex-direction: column;
+        height: auto;
+        min-height: 100vh;
+        overflow-y: auto;
+    }
+
+    .tt-connect-layout {
+        display: flex;
+        flex-direction: column;
+        overflow: visible;
+    }
+
+    .tt-connect-card {
+        flex: 0 0 auto;
+        overflow: visible;
+    }
+
+    .tt-connect-header {
+        flex-wrap: wrap;
+    }
+}
