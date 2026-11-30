@@ -159,12 +159,12 @@ export class CommandsMenuItem extends TTComponent<CommandsMenuProps, CommandsSta
             onHide={closeModal}
         >
             <Modal.Body>
-                <UD3Config
-                    original={this.state.originalSettings || []}
+                {this.state.originalSettings !== undefined && <UD3Config
+                    original={this.state.originalSettings}
                     close={closeModal}
                     ttConfig={this.props.ttConfig}
                     coil={this.props.level.coil}
-                />
+                />}
             </Modal.Body>
         </Modal>;
     }

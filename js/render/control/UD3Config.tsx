@@ -145,7 +145,8 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
     }
 
     private makeOption(option: IndexedOption): React.JSX.Element {
-        const changed = option.option.current !== this.props.original[option.index].current;
+        const original = this.props.original[option.index];
+        const changed = original !== undefined && option.option.current !== original.current;
         return <div className={'tt-setting-card' + (changed ? ' tt-setting-card-changed' : '')} key={option.index}>
             <div className={'tt-setting-card-header'}>
                 <label className={'tt-setting-name'} htmlFor={'tt-setting-' + option.index}>
@@ -178,10 +179,10 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
     }
 
     private getChangedCount() {
-        return this.state.current.reduce(
-            (count, option, index) => count + (option.current !== this.props.original[index].current ? 1 : 0),
-            0,
-        );
+        return this.state.current.reduce((count, option, index) => {
+            const original = this.props.original[index];
+            return count + (original !== undefined && option.current !== original.current ? 1 : 0);
+        }, 0);
     }
 
     private static getTypeFor(type: UD3ConfigType): string {
@@ -196,9 +197,10 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
     }
 
     private sendChanges() {
-        const changed = this.state.current.filter(
-            (val, i) => val.current !== this.props.original[i].current,
-        );
+        const changed = this.state.current.filter((val, i) => {
+            const original = this.props.original[i];
+            return original !== undefined && val.current !== original.current;
+        });
         const changeMap = new Map<string, string>();
         for (const option of changed) {
             changeMap.set(option.name, option.current);
