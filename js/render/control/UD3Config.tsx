@@ -1,7 +1,7 @@
-import React, {CSSProperties} from "react";
-import {Button, Col, Form, Row, Tab, Tabs} from "react-bootstrap";
+import React from "react";
+import {Button, Form, Tab, Tabs} from "react-bootstrap";
 import {CoilID} from "../../common/constants";
-import {getToMainIPCPerCoil, IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
+import {getToMainIPCPerCoil} from "../../common/IPCConstantsToMain";
 import {UD3ConfigOption, UD3ConfigType} from '../../common/IPCConstantsToRenderer';
 import {TTConfig} from "../../common/TTConfig";
 import {downloadJSON, uploadFile} from "../FileHelper";
@@ -17,7 +17,9 @@ export interface UD3ConfigProps {
 }
 
 interface UD3ConfigState {
+    activeTab: number;
     current: UD3ConfigOption[];
+    search: string;
 }
 
 interface IndexedOption {
@@ -30,84 +32,159 @@ const TAB_NAMES = [
 ];
 
 export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
-    constructor(props) {
+    constructor(props: UD3ConfigProps) {
         super(props);
-        this.state = {current: this.props.original};
+        this.state = {
+            activeTab: 0,
+            current: this.props.original,
+            search: '',
+        };
     }
 
     public render() {
-        return (
-            <div>
-                {this.makeTabs()}
+        const changed = this.getChangedCount();
+        return <div className={'tt-settings-panel'}>
+            <header className={'tt-settings-header'}>
                 <div>
-                    <Button onClick={() => this.sendAndClose()}>Send to UD3</Button>
-                    <Button onClick={() => {
-                        this.sendAndClose();
-                        commands(this.props.coil).saveEEPROM();
-                    }}>Send & save to EEPROM</Button>
-                    <Button onClick={this.props.close}>Discard</Button>
+                    <div className={'tt-settings-title'}>UD3 Settings</div>
+                    <div className={'tt-settings-subtitle'}>
+                        {this.state.current.length} parameters
+                        {changed > 0 && <span className={'tt-settings-changed-count'}>{changed} changed</span>}
+                    </div>
                 </div>
-                <div>
-                    <Button onClick={() => this.saveJSON()}>Save as JSON</Button>
-                    <Button onClick={() => this.loadJSON()}>Load from JSON</Button>
-                </div>
+                <Button size={'sm'} variant={'secondary'} onClick={this.props.close}>Close</Button>
+            </header>
+
+            <div className={'tt-settings-search'}>
+                <span className={'tt-settings-search-icon'}>⌕</span>
+                <Form.Control
+                    type={'search'}
+                    placeholder={'Search settings by name or description…'}
+                    value={this.state.search}
+                    onChange={(ev) => this.setState({search: ev.target.value})}
+                />
+                {this.state.search &&
+                    <button className={'tt-settings-search-clear'} onClick={() => this.setState({search: ''})}>×</button>}
             </div>
-        );
+
+            {this.state.search ? this.makeSearchResults() : this.makeTabs()}
+
+            <footer className={'tt-settings-footer'}>
+                <div className={'tt-settings-actions-secondary'}>
+                    <Button variant={'outline-secondary'} size={'sm'} onClick={() => this.resetChanges()}>
+                        Reset changes
+                    </Button>
+                    <Button variant={'outline-secondary'} size={'sm'} onClick={() => this.saveJSON()}>
+                        Export JSON
+                    </Button>
+                    <Button variant={'outline-secondary'} size={'sm'} onClick={() => this.loadJSON()}>
+                        Import JSON
+                    </Button>
+                </div>
+                <div className={'tt-settings-actions-primary'}>
+                    <Button variant={'secondary'} onClick={this.props.close}>Discard</Button>
+                    <Button variant={'primary'} disabled={changed === 0} onClick={() => this.sendAndClose()}>
+                        Send to UD3
+                    </Button>
+                    <Button variant={'success'} disabled={changed === 0} onClick={() => this.sendAndSave()}>
+                        Send &amp; save to EEPROM
+                    </Button>
+                </div>
+            </footer>
+        </div>;
     }
 
     private makeTabs(): React.JSX.Element {
         const optionsByTab: IndexedOption[][] = [];
-        this.state.current.map((opt, index) => {
-            const tab = this.props.ttConfig.udConfigPages.get(opt.name) || 0;
+        this.state.current.forEach((option, index) => {
+            const tab = this.props.ttConfig.udConfigPages.get(option.name) || 0;
             if (!optionsByTab[tab]) {
                 optionsByTab[tab] = [];
             }
-            optionsByTab[tab].push({index, option: opt});
+            optionsByTab[tab].push({index, option});
         });
-        return (
-            <Tabs defaultActiveKey={0}>
-                {optionsByTab.map((opts, i) => this.makeOptionsTab(i, opts))}
-            </Tabs>
-        );
+        const tabs = optionsByTab.map((opts, tabIndex) => opts ? <Tab
+            title={TAB_NAMES[tabIndex] || 'Unknown'}
+            key={tabIndex}
+            eventKey={String(tabIndex)}
+        >
+            <div className={'tt-settings-tab-scroll'}>
+                {this.makeOptionGrid(opts)}
+            </div>
+        </Tab> : null);
+        return <Tabs
+            className={'tt-settings-tabs'}
+            activeKey={String(this.state.activeTab)}
+            onSelect={(key) => this.setState({activeTab: Number.parseInt(key, 10)})}
+        >
+            {...tabs}
+        </Tabs>;
     }
 
-    private makeOptionsTab(tabIndex: number, options: IndexedOption[]): React.JSX.Element {
-        const title = TAB_NAMES[tabIndex] || 'Unknown';
-        return (
-            <Tab title={title} key={tabIndex} eventKey={tabIndex}>
-                <Form className={'tt-modal-scrollable'}>
-                    {options.map((o) => this.makeOption(o))}
-                </Form>
-            </Tab>
-        );
+    private makeSearchResults(): React.JSX.Element {
+        const needle = this.state.search.trim().toLowerCase();
+        const matches = this.state.current
+            .map((option, index) => ({option, index}))
+            .filter(({option}) =>
+                option.name.toLowerCase().includes(needle) || option.help.toLowerCase().includes(needle),
+            );
+        return <div className={'tt-settings-search-results'}>
+            <div className={'tt-settings-section-heading'}>
+                Search results <span>{matches.length}</span>
+            </div>
+            {matches.length === 0
+                ? <div className={'tt-settings-empty'}>No settings match “{this.state.search}”.</div>
+                : this.makeOptionGrid(matches)}
+        </div>;
+    }
+
+    private makeOptionGrid(options: IndexedOption[]): React.JSX.Element {
+        return <div className={'tt-settings-grid'}>
+            {options.map((option) => this.makeOption(option))}
+        </div>;
     }
 
     private makeOption(option: IndexedOption): React.JSX.Element {
-        return (
-            <Form.Group as={Row} key={option.index}>
-                <Form.Label column={'sm'}>{option.option.name}</Form.Label>
-                <Col>
-                    <Form.Control
-                        type={UD3Config.getTypeFor(option.option.type)}
-                        onChange={(ev: React.ChangeEvent<HTMLInputElement>) => {
-                            const newValues = [...this.state.current];
-                            newValues[option.index] = {...newValues[option.index]};
-                            newValues[option.index].current = ev.target.value;
-                            this.setState({current: newValues});
-                        }}
-                        value={option.option.current}
-                    />
-                    {option.option.type !== UD3ConfigType.TYPE_STRING && this.makeMinMaxDesc(option.option)}<br/>
-                    <Form.Text
-                        className={'text-muted'}
-                    >{option.option.help}</Form.Text>
-                </Col>
-            </Form.Group>
+        const changed = option.option.current !== this.props.original[option.index].current;
+        return <div className={'tt-setting-card' + (changed ? ' tt-setting-card-changed' : '')} key={option.index}>
+            <div className={'tt-setting-card-header'}>
+                <label className={'tt-setting-name'} htmlFor={'tt-setting-' + option.index}>
+                    {option.option.name}
+                </label>
+                {changed && <span className={'tt-setting-modified'}>Changed</span>}
+            </div>
+            <Form.Control
+                id={'tt-setting-' + option.index}
+                type={UD3Config.getTypeFor(option.option.type)}
+                value={option.option.current}
+                onChange={(ev: React.ChangeEvent<HTMLInputElement>) => this.updateOption(option.index, ev.target.value)}
+            />
+            <div className={'tt-setting-help'}>{option.option.help}</div>
+            {option.option.type !== UD3ConfigType.TYPE_STRING &&
+                <div className={'tt-setting-range'}>
+                    Range {option.option.min ?? '—'} … {option.option.max ?? '—'}
+                </div>}
+        </div>;
+    }
+
+    private updateOption(index: number, value: string) {
+        const newValues = [...this.state.current];
+        newValues[index] = {...newValues[index], current: value};
+        this.setState({current: newValues});
+    }
+
+    private resetChanges() {
+        this.setState({current: this.props.original.map(option => ({...option}))});
+    }
+
+    private getChangedCount() {
+        return this.state.current.reduce(
+            (count, option, index) => count + (option.current !== this.props.original[index].current ? 1 : 0),
+            0,
         );
     }
 
     private static getTypeFor(type: UD3ConfigType): string {
-        // TODO improve input validation
         switch (type) {
             case UD3ConfigType.TYPE_UNSIGNED:
             case UD3ConfigType.TYPE_SIGNED:
@@ -118,30 +195,34 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
         }
     }
 
-    private makeMinMaxDesc(option: UD3ConfigOption) {
-        return <Form.Text className={'text-muted'}>
-            Min: {option.min} Max: {option.max}
-        </Form.Text>;
-    }
-
-    private sendAndClose() {
+    private sendChanges() {
         const changed = this.state.current.filter(
-            (val, i) => val.current !== this.props.original[i].current
+            (val, i) => val.current !== this.props.original[i].current,
         );
         const changeMap = new Map<string, string>();
         for (const option of changed) {
             changeMap.set(option.name, option.current);
         }
         processIPC.send(getToMainIPCPerCoil(this.props.coil).commands.setParms, changeMap);
+    }
+
+    private sendAndClose() {
+        this.sendChanges();
+        this.props.close();
+    }
+
+    private sendAndSave() {
+        this.sendChanges();
+        commands(this.props.coil).saveEEPROM();
         this.props.close();
     }
 
     private saveJSON() {
-        const saveJSON = {};
+        const json = {};
         for (const option of this.state.current) {
-            saveJSON[option.name] = option.current;
+            json[option.name] = option.current;
         }
-        downloadJSON(saveJSON, 'ud3-config.json');
+        downloadJSON(json, 'ud3-config.json');
     }
 
     private async loadJSON() {
@@ -157,7 +238,7 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
             }
             this.setState({current: newOptions});
         } catch (e) {
-            console.log("Failed to load data: ", e);
+            console.log('Failed to load data: ', e);
         }
     }
 }

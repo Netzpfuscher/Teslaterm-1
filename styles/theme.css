@@ -1333,3 +1333,322 @@ body {
     font-size: 12px;
     text-align: center;
 }
+
+/* ── UD3 settings dialog ────────────────────────────────────────────────── */
+.tt-settings-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+    max-height: 72vh;
+}
+
+.tt-settings-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.tt-settings-title {
+    color: var(--tt-text);
+    font-size: 18px;
+    font-weight: 750;
+    letter-spacing: -0.02em;
+}
+
+.tt-settings-subtitle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 3px;
+    color: var(--tt-muted);
+    font-size: 11px;
+}
+
+.tt-settings-changed-count {
+    padding: 2px 7px;
+    border: 1px solid color-mix(in srgb, var(--tt-warn) 40%, transparent);
+    border-radius: 999px;
+    color: color-mix(in srgb, var(--tt-warn) 75%, var(--tt-text));
+    background: color-mix(in srgb, var(--tt-warn) 12%, transparent);
+    font-size: 9px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}
+
+.tt-settings-search {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.tt-settings-search-icon {
+    position: absolute;
+    left: 11px;
+    z-index: 1;
+    color: var(--tt-muted);
+    font-size: 16px;
+    pointer-events: none;
+}
+
+.tt-settings-search .form-control {
+    padding-left: 32px;
+    padding-right: 30px;
+}
+
+.tt-settings-search-clear {
+    position: absolute;
+    right: 8px;
+    width: 22px;
+    height: 22px;
+    border: 0;
+    border-radius: 50%;
+    color: var(--tt-muted);
+    background: transparent;
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.tt-settings-search-clear:hover {
+    color: var(--tt-text);
+    background: var(--tt-surface-2);
+}
+
+.tt-settings-tabs {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.tt-settings-tabs .nav-tabs {
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    gap: 3px;
+    border-bottom: 1px solid var(--tt-border);
+}
+
+.tt-settings-tabs .nav-link {
+    padding: 6px 10px;
+    border: 1px solid transparent;
+    border-radius: 7px 7px 0 0;
+    color: var(--tt-muted);
+    font-size: 11px;
+}
+
+.tt-settings-tabs .nav-link.active {
+    color: var(--tt-text);
+    border-color: var(--tt-border);
+    background: var(--tt-surface-2);
+}
+
+.tt-settings-tabs .tab-content {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.tt-settings-tabs .tab-pane {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.tt-settings-tab-scroll,
+.tt-settings-search-results {
+    overflow-y: auto;
+    max-height: 49vh;
+    padding: 10px 2px 2px;
+}
+
+.tt-settings-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+}
+
+.tt-setting-card {
+    min-width: 0;
+    padding: 10px 11px;
+    border: 1px solid var(--tt-border);
+    border-radius: 10px;
+    background: var(--tt-surface-2);
+    transition: border-color 120ms ease, background 120ms ease;
+}
+
+.tt-setting-card:focus-within {
+    border-color: var(--tt-accent);
+    background: var(--tt-surface-solid);
+}
+
+.tt-setting-card-changed {
+    border-color: color-mix(in srgb, var(--tt-warn) 48%, var(--tt-border));
+    background: color-mix(in srgb, var(--tt-warn) 7%, var(--tt-surface-2));
+}
+
+.tt-setting-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    margin-bottom: 6px;
+}
+
+.tt-setting-name {
+    overflow: hidden;
+    color: var(--tt-text);
+    font-size: 11px;
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tt-setting-modified {
+    flex: 0 0 auto;
+    color: var(--tt-warn);
+    font-size: 8px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}
+
+.tt-setting-card .form-control {
+    min-height: 32px;
+    padding: 5px 8px;
+    font-size: 12px;
+}
+
+.tt-setting-help {
+    margin-top: 5px;
+    color: var(--tt-muted);
+    font-size: 10px;
+    line-height: 1.35;
+}
+
+.tt-setting-range {
+    margin-top: 4px;
+    color: var(--tt-muted);
+    font-size: 9px;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.8;
+}
+
+.tt-settings-section-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+    color: var(--tt-muted);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.tt-settings-section-heading span {
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--tt-border);
+    font-size: 9px;
+}
+
+.tt-settings-empty {
+    padding: 24px;
+    border: 1px dashed var(--tt-border-strong);
+    border-radius: 10px;
+    color: var(--tt-muted);
+    font-size: 12px;
+    text-align: center;
+}
+
+.tt-settings-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding-top: 10px;
+    border-top: 1px solid var(--tt-border);
+}
+
+.tt-settings-actions-secondary,
+.tt-settings-actions-primary {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.tt-settings-actions-secondary {
+    gap: 4px;
+}
+
+.tt-settings-actions-secondary .btn {
+    padding: 3px 7px;
+    font-size: 10px;
+}
+
+@media (max-width: 700px) {
+    .tt-settings-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .tt-settings-footer {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .tt-settings-actions-primary {
+        justify-content: flex-end;
+    }
+}
+
+/* ── Show-mode settings dialog ──────────────────────────────────────────── */
+.tt-show-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.tt-settings-section {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.tt-show-settings .tt-setting-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 13px 14px;
+}
+
+.tt-show-settings .form-check {
+    margin: 0;
+}
+
+.tt-show-settings .form-check-label {
+    color: var(--tt-text);
+    font-size: 12px;
+}
+
+.tt-show-settings .form-check-input {
+    cursor: pointer;
+}
+
+.tt-precount-options {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 10px;
+    border-top: 1px solid var(--tt-border);
+}
+
+.tt-precount-options .tt-slider-container {
+    margin-bottom: 10px;
+}

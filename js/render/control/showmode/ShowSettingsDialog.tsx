@@ -29,11 +29,16 @@ export class ShowSettingsDialog extends TTComponent<ShowSettingsProps, ShowSetti
             className={this.props.darkMode && 'tt-dark-modal-root'}
             onHide={() => this.close()}
         >
-            <Modal.Title>Show-Mode options</Modal.Title>
+            <Modal.Header closeButton>
+                <div>
+                    <Modal.Title>Show-mode settings</Modal.Title>
+                    <div className={'tt-settings-subtitle'}>Playback and synchronization behavior</div>
+                </div>
+            </Modal.Header>
             <Modal.Body>{this.buildForm()}</Modal.Body>
             <Modal.Footer>
-                <Button variant={'primary'} onClick={() => this.saveAndClose()}>Save</Button>
                 <Button variant={'secondary'} onClick={() => this.close()}>Cancel</Button>
+                <Button variant={'primary'} onClick={() => this.saveAndClose()}>Save changes</Button>
             </Modal.Footer>
         </Modal>;
     }
@@ -57,47 +62,57 @@ export class ShowSettingsDialog extends TTComponent<ShowSettingsProps, ShowSetti
             Some MIDI files start with a few seconds of silence. This can be skipped to improve synchronization.
         </Tooltip>);
         // TODO tooltip for MIDI mixer save
-        return <>
-            <OverlayTrigger overlay={startSilenceTooltip} placement={'bottom'}>
-                <Form.Check
-                    checked={settings.skipInitialSilence}
-                    onChange={(ev) => this.setSettings({skipInitialSilence: ev.target.checked})}
-                    label={'Skip initial silence in MIDI'}
-                />
-            </OverlayTrigger>
-            <Form.Check
-                checked={settings.saveMixerToMIDI}
-                onChange={(ev) => this.setSettings({saveMixerToMIDI: ev.target.checked})}
-                label={'Save Mixer data to MIDI files'}
-            />
-            <OverlayTrigger overlay={precountTooltip} placement={'bottom'}>
-                <Form.Check
-                    checked={settings.precount.enabled}
-                    onChange={(ev) => this.setSettings({
-                        precount: {...settings.precount, enabled: ev.target.checked},
-                    })}
-                    label={'Enable precount'}
-                />
-            </OverlayTrigger>
-            {settings.precount.enabled && this.buildPrecountForm()}
-        </>;
-    }
+        return <div className={'tt-show-settings'}>
+            <div className={'tt-settings-section'}>
+                <div className={'tt-settings-section-heading'}>Playback</div>
+                <div className={'tt-setting-card'}>
+                    <OverlayTrigger overlay={startSilenceTooltip} placement={'bottom'}>
+                        <Form.Check
+                            type={'switch'}
+                            checked={settings.skipInitialSilence}
+                            onChange={(ev) => this.setSettings({skipInitialSilence: ev.target.checked})}
+                            label={'Skip initial silence in MIDI'}
+                        />
+                    </OverlayTrigger>
+                    <Form.Check
+                        type={'switch'}
+                        checked={settings.saveMixerToMIDI}
+                        onChange={(ev) => this.setSettings({saveMixerToMIDI: ev.target.checked})}
+                        label={'Save Mixer data to MIDI files'}
+                    />
+                </div>
+            </div>
 
-    private buildPrecountForm() {
-        const settings = this.getSettings().precount;
-        return <>
-            <Form.Check
-                checked={settings.useMIDIQuarters}
-                onChange={(ev) => this.setSettings({
-                    precount: {...settings, useMIDIQuarters: ev.target.checked},
-                })}
-                label={'Use MIDI tempo as period for MIDI files'}
-            />
-            {this.makePrecountSlider('Ontime', '%', 1, 100, 'ontimePercent')}
-            {this.makePrecountSlider('Volume', '%', 1, 100, 'volumePercent')}
-            {this.makePrecountSlider('Period', 'ms', 100, 1000, 'delayMs')}
-            {this.makePrecountSlider('Count', '', 1, 10, 'numBeats')}
-        </>;
+            <div className={'tt-settings-section'}>
+                <div className={'tt-settings-section-heading'}>Precount</div>
+                <div className={'tt-setting-card'}>
+                    <OverlayTrigger overlay={precountTooltip} placement={'bottom'}>
+                        <Form.Check
+                            type={'switch'}
+                            checked={settings.precount.enabled}
+                            onChange={(ev) => this.setSettings({
+                                precount: {...settings.precount, enabled: ev.target.checked},
+                            })}
+                            label={'Enable precount before songs'}
+                        />
+                    </OverlayTrigger>
+                    {settings.precount.enabled && <div className={'tt-precount-options'}>
+                        <Form.Check
+                            type={'switch'}
+                            checked={settings.precount.useMIDIQuarters}
+                            onChange={(ev) => this.setSettings({
+                                precount: {...settings.precount, useMIDIQuarters: ev.target.checked},
+                            })}
+                            label={'Use MIDI tempo as period for MIDI files'}
+                        />
+                        {this.makePrecountSlider('Ontime', '%', 1, 100, 'ontimePercent')}
+                        {this.makePrecountSlider('Volume', '%', 1, 100, 'volumePercent')}
+                        {this.makePrecountSlider('Period', 'ms', 100, 1000, 'delayMs')}
+                        {this.makePrecountSlider('Count', '', 1, 10, 'numBeats')}
+                    </div>}
+                </div>
+            </div>
+        </div>;
     }
 
     private makePrecountSlider(
