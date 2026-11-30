@@ -100,23 +100,49 @@ export class ConnectScreen extends TTComponent<ConnectScreenProps, ConnectScreen
             (oldState) => ({currentAdvancedOptions: {...oldState.currentAdvancedOptions, ...opts}}),
         );
         return <div className={'tt-connect-screen'}>
-            <ConnectForm
-                currentOptions={this.state.currentOptions}
-                currentAdvancedOptions={this.state.currentAdvancedOptions}
-                setOptions={setOptions}
-                setAdvancedOptions={setAdvancedOptions}
-                connecting={this.props.connecting}
-            />
-            <ConnectionPresets
-                mainAdvanced={this.state.currentAdvancedOptions}
-                setMainAdvanced={setAdvancedOptions}
-                mainOptions={this.state.currentOptions}
-                setMainOptions={setOptions}
-                connecting={this.props.connecting}
-                presets={this.props.config.connectionPresets}
-            />
-            {this.makeDarkmodeToggle()}
-            {this.makeExtraScreens()}
+            <div className={'tt-connect-backdrop'}/>
+            <header className={'tt-connect-header'}>
+                <div className={'tt-brand'}>
+                    <div className={'tt-brand-mark'}>UD3</div>
+                    <div>
+                        <div className={'tt-brand-name'}>Teslaterm</div>
+                        <div className={'tt-brand-tagline'}>DRSSTC / QCW CONTROL</div>
+                    </div>
+                </div>
+                <div className={'tt-connect-header-actions'}>
+                    {this.makeDarkmodeToggle()}
+                    {this.makeExtraScreens()}
+                </div>
+            </header>
+            <main className={'tt-connect-layout'}>
+                <section className={'tt-connect-card'}>
+                    <div className={'tt-connect-card-heading'}>
+                        <span>Connection</span>
+                        <small>Choose a transport and connect</small>
+                    </div>
+                    <ConnectForm
+                        currentOptions={this.state.currentOptions}
+                        currentAdvancedOptions={this.state.currentAdvancedOptions}
+                        setOptions={setOptions}
+                        setAdvancedOptions={setAdvancedOptions}
+                        connecting={this.props.connecting}
+                    />
+                </section>
+                <aside className={'tt-connect-card'}>
+                    <div className={'tt-connect-card-heading'}>
+                        <span>Presets</span>
+                        <small>Saved connection targets</small>
+                    </div>
+                    <ConnectionPresets
+                        mainAdvanced={this.state.currentAdvancedOptions}
+                        setMainAdvanced={setAdvancedOptions}
+                        mainOptions={this.state.currentOptions}
+                        setMainOptions={setOptions}
+                        connecting={this.props.connecting}
+                        presets={this.props.config.connectionPresets}
+                    />
+                </aside>
+            </main>
             {this.makeToast()}
         </div>;
     }

@@ -26,8 +26,8 @@ export function FlightRecordingScreen(props: { close: () => any; }) {
     return (
         <div className={'tt-fr-toplevel'}>
             <Tab.Container defaultActiveKey="list">
-                <Col style={{height: 'inherit', width: 'inherit'}}>
-                    <Row sm={3} style={{width: '100vw', marginLeft: '0'}}>
+                <Col className={'tt-fr-shell'}>
+                    <Row sm={3} className={'tt-fr-toolbar'}>
                         <Nav variant="tabs" className="flex-row">
                             <Nav.Item>
                                 <Nav.Link eventKey="list">Event list</Nav.Link>
@@ -36,13 +36,13 @@ export function FlightRecordingScreen(props: { close: () => any; }) {
                                 <Nav.Link eventKey="telemetry">Telemetry</Nav.Link>
                             </Nav.Item>
                         </Nav>
-                        <ButtonGroup style={{marginLeft: 'auto'}}>
+                        <ButtonGroup className={'tt-fr-actions'}>
                             <Button onClick={selectFileForFRViewer}>Load file</Button>
                             <Button onClick={props.close} variant={'warning'}>Close</Button>
                         </ButtonGroup>
                     </Row>
-                    <Row sm={9} style={{height: 'calc(100% - 40px)', width: '100%'}}>
-                        <Tab.Content style={{height: '100%', width: '100%'}}>
+                    <Row sm={9} className={'tt-fr-body'}>
+                        <Tab.Content className={'tt-fr-tab-content'}>
                             <Tab.Pane eventKey="list" style={{height: '100%', width: '100%'}}>
                                 <EventListTab events={listEvents} endTime={endTime}/>
                             </Tab.Pane>

@@ -30,8 +30,8 @@ export function StandaloneVMSEditor(props: {exit: () => void}) {
         const jsonData = vmsToJSON(programs);
         downloadJSON(jsonData, name + '.vms.json');
     };
-    return <div style={{height: '100vh', width: '100vw', display: 'flex', flexDirection: 'column'}} ref={mainRef}>
-        <ButtonToolbar className="justify-content-between">
+    return <div className={'tt-vms-standalone'} ref={mainRef}>
+        <ButtonToolbar className="justify-content-between tt-vms-toolbar">
             <ButtonGroup>
                 <Button onClick={downloadJson}>Save to file</Button>
                 <Button onClick={loadFromFile}>Load from file</Button>
