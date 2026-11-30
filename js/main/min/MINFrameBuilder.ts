@@ -11,6 +11,9 @@ export class MINFrameBuilder {
     private headerByteCountdown = 2;
 
     constructor(id_control: number, seq: number, payload: number[]) {
+        if (payload.length > 255) {
+            throw new Error("MIN payload exceeds 255 bytes");
+        }
         // Header is 3 bytes; because unstuffed will reset receiver immediately
         this.buffer.push(HEADER_BYTE);
         this.buffer.push(HEADER_BYTE);

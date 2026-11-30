@@ -18,7 +18,7 @@ export class SendingMinFrame {
     }
 
     public canSend(remoteRXSpace: number) {
-        return MINFrameBuilder.getPacketSize(this.payload.length) < remoteRXSpace;
+        return MINFrameBuilder.getPacketSize(this.payload.length) <= remoteRXSpace;
     }
 }
 
@@ -37,6 +37,10 @@ export class TransportFifo {
 
     public enqueueFrame(min_id: number, payload: number[] | Buffer) {
         return new Promise<void>((res, rej) => {
+            if (payload.length > 255) {
+                rej("MIN payload exceeds 255 bytes");
+                return;
+            }
             // We are just queueing here: the poll() function puts the frame into the window and on to the wire
             if (this.frames.length < TRANSPORT_MAX_WINDOW_SIZE) {
                 // Copy frame details into frame slot, copy payload into ring buffer
@@ -54,8 +58,9 @@ export class TransportFifo {
         this.sn_max = 0;
         this.sn_min = 0;
 
-        // Reset the timers
-        this.last_sent_ack_time_ms = this.last_received_anything_ms = Date.now();
+        // Reset the ACK/frame timers, but do NOT fake a fresh "anything received"
+        // timestamp: that would make the idle-reset logic fire repeatedly.
+        this.last_sent_ack_time_ms = Date.now();
         this.last_received_frame_ms = 0;
 
         console.log("Resetting min FIFO");

@@ -14,7 +14,7 @@ export type MinAckPayloadGetter = () => number[];
 export type MinByteSender = (data: number[]) => any;
 export type MinHandler = (id: number, payload: number[]) => any;
 
-const TRANSPORT_IDLE_TIMEOUT_MS = 1000;
+const TRANSPORT_IDLE_TIMEOUT_MS = 500;
 const TRANSPORT_ACK_RETRANSMIT_TIMEOUT_MS = 25;
 
 export class MINTransceiver {
@@ -33,6 +33,7 @@ export class MINTransceiver {
     private sequenceMismatchDrop: number = 0;
     private spuriousACKs: number = 0;
     private resetsReceived: number = 0;
+    private transportIdleResetSent: boolean = false;
     private sendBuffer: number[];
 
     constructor(get_ack_payload: MinAckPayloadGetter, sendByte: MinByteSender, handler: MinHandler) {
@@ -79,7 +80,14 @@ export class MINTransceiver {
         const remote_active = sinceFrameReceive < TRANSPORT_IDLE_TIMEOUT_MS;
 
         if (!remote_connected) {
-            this.resetTransport(true);
+            // Match the C implementation: send one idle RESET, not one per tick.
+            // Do not return here: resetTransport() queues the RESET in sendBuffer.
+            if (!this.transportIdleResetSent) {
+                this.transportIdleResetSent = true;
+                this.resetTransport(true);
+            }
+        } else {
+            this.transportIdleResetSent = false;
         }
 
         // This sends one new frame or resends one old frame
@@ -121,6 +129,7 @@ export class MINTransceiver {
     private valid_frame_received(frame: ReceivedMINFrame) {
         // When we receive anything we know the other end is still active and won't shut down
         this.transport_fifo.last_received_anything_ms = this.now;
+        this.transportIdleResetSent = false;
 
         switch (frame.id_control) {
             case ACK_BYTE:
@@ -147,17 +156,39 @@ export class MINTransceiver {
     }
 
     private handleACKFrame(frame: ReceivedMINFrame) {
-        const seq = frame.seq;
-        // If we get an ACK then we remove all the acknowledged frames with seq < rn
-        // The payload byte specifies the number of NACKed frames: how many we want retransmitted because
-        // they have gone missing.
-        // But we need to make sure we don't accidentally ACK too many because of a stale ACK from an old
-        // session
-        const num_acked = seq - this.transport_fifo.sn_min;
-        const num_nacked = get4ByteBigEndian(frame.payload, 0) - seq;
-        const num_in_window = this.transport_fifo.sn_max - this.transport_fifo.sn_min;
+        // ACK payload: acknowledgement sequence, remote RX space, optional time.
+        // A short frame must not be allowed to mutate the transport window.
+        if (frame.payload.length < 8) {
+            if (MIN_DEBUG) {
+                console.log("Dropping short ACK len=" + frame.payload.length);
+            }
+            return;
+        }
 
-        this.remote_rx_space = get4ByteBigEndian(frame.payload, 4);
+        const seq = frame.seq >>> 0;
+        const sn_min = this.transport_fifo.sn_min >>> 0;
+        const sn_max = this.transport_fifo.sn_max >>> 0;
+        const ack_rn = get4ByteBigEndian(frame.payload, 0) >>> 0;
+
+        if (seq < sn_min) {
+            // Stale ACK from an old session.
+            this.spuriousACKs++;
+            return;
+        }
+
+        // If we get an ACK then we remove all the acknowledged frames with seq < rn.
+        // The payload byte specifies the number of NACKed frames: how many we want
+        // retransmitted because they have gone missing. Clamp it just like the C
+        // implementation does.
+        const num_acked = seq - sn_min;
+        let num_nacked = (ack_rn >= seq) ? (ack_rn - seq) : 0;
+        const num_in_window = sn_max - sn_min;
+
+        this.remote_rx_space = get4ByteBigEndian(frame.payload, 4) >>> 0;
+
+        if (num_nacked > num_in_window) {
+            num_nacked = num_in_window;
+        }
 
         if (num_acked <= num_in_window) {
             // Now pop off all the frames up to (but not including) rn
@@ -169,7 +200,7 @@ export class MINTransceiver {
             // Now retransmit the number of frames that were requested
             for (let i = 0; i < num_nacked; i++) {
                 const nextFrame = this.transport_fifo.frames[i];
-                if (!nextFrame.canSend(this.remote_rx_space)) {
+                if (!nextFrame || !nextFrame.canSend(this.remote_rx_space)) {
                     break;
                 }
                 nextFrame.last_send = this.now;
@@ -250,15 +281,16 @@ export class MINTransceiver {
 
 
     private resetTransport(inform_other_side: boolean) {
+        // Throw our frames away first; send_reset() appends to sendBuffer and
+        // must not be cleared afterwards.
+        this.transport_fifo.reset();
+        this.nextReceiveSeq = 0;
+        this.sendBuffer = [];
+
         if (inform_other_side) {
             // Tell the other end we have gone away
             this.send_reset();
         }
-
-        // Throw our frames away
-        this.transport_fifo.reset();
-        this.nextReceiveSeq = 0;
-        this.sendBuffer = [];
     }
 
     private sendFrame(id_control: number, seq: number, payload: number[]) {
