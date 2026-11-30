@@ -1,6 +1,7 @@
-import React, {CSSProperties, useState} from "react";
+import React, {CSSProperties, useEffect, useRef, useState} from "react";
 import {Button} from "react-bootstrap";
 import DropdownMenu from "react-bootstrap/DropdownMenu";
+import {createPortal} from "react-dom";
 
 export interface DropdownProps {
     children: React.JSX.Element[];
@@ -8,24 +9,104 @@ export interface DropdownProps {
     style?: CSSProperties;
 }
 
+/**
+ * A dropdown that renders its menu in a body portal.
+ *
+ * The application uses several panels with their own stacking contexts and
+ * overflow clipping (scope panels, scrollable sliders, Allotment panes).
+ * Keeping the menu inside such a panel makes it open behind or get clipped by
+ * the panel. A fixed portal keeps the menu above the whole UI while preserving
+ * the lightweight custom toggle behavior.
+ */
 export function TTDropdown(props: DropdownProps) {
     const [shown, setShown] = useState(false);
-    return <div className={'dropdown' + (shown ? ' show' : '')}>
-        <Button
-            onClick={() => setShown(!shown)}
-            className={'dropdown-toggle'}
-            aria-expanded={shown}
-            style={props.style}
+    const buttonRef = useRef<HTMLButtonElement>();
+    const menuRef = useRef<HTMLDivElement>();
+    const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
+
+    const placeMenu = () => {
+        if (!buttonRef.current) {
+            return;
+        }
+        const rect = buttonRef.current.getBoundingClientRect();
+        const width = Math.max(rect.width, 190);
+        const maxHeight = Math.min(340, Math.max(160, window.innerHeight - 16));
+        let top = rect.bottom + 4;
+        if (top + Math.min(maxHeight, 240) > window.innerHeight) {
+            top = Math.max(8, rect.top - Math.min(maxHeight, 240) - 4);
+        }
+        const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8));
+        setMenuStyle({
+            left,
+            maxHeight,
+            minWidth: width,
+            top,
+            zIndex: 2147483000,
+        });
+    };
+
+    useEffect(() => {
+        if (!shown) {
+            return;
+        }
+        placeMenu();
+        const onPointerDown = (ev: MouseEvent) => {
+            const target = ev.target as Node;
+            if (buttonRef.current?.contains(target) || menuRef.current?.contains(target)) {
+                return;
+            }
+            setShown(false);
+        };
+        const onKeyDown = (ev: KeyboardEvent) => {
+            if (ev.key === 'Escape') {
+                setShown(false);
+            }
+        };
+        const onViewportChange = () => placeMenu();
+        document.addEventListener('mousedown', onPointerDown);
+        document.addEventListener('keydown', onKeyDown);
+        window.addEventListener('resize', onViewportChange);
+        window.addEventListener('scroll', onViewportChange, true);
+        return () => {
+            document.removeEventListener('mousedown', onPointerDown);
+            document.removeEventListener('keydown', onKeyDown);
+            window.removeEventListener('resize', onViewportChange);
+            window.removeEventListener('scroll', onViewportChange, true);
+        };
+    }, [shown]);
+
+    const menu = shown && createPortal(
+        <div
+            ref={menuRef}
+            className={'tt-dropdown-portal'}
+            style={{
+                position: 'fixed',
+                ...menuStyle,
+            }}
         >
-            {props.title}
-        </Button>
-        <DropdownMenu
-            show={shown}
-            onClick={() => setShown(false)}
-            // TODO not working as intended
-            style={{overflowY: 'auto'}}
-        >
-            {props.children}
-        </DropdownMenu>
-    </div>;
+            <DropdownMenu
+                show={true}
+                onClick={() => setShown(false)}
+                style={{position: 'static', display: 'block', width: '100%'}}
+            >
+                {props.children}
+            </DropdownMenu>
+        </div>,
+        document.body,
+    );
+
+    return <>
+        <div className={'dropdown' + (shown ? ' show' : '')}>
+            <Button
+                ref={buttonRef}
+                onClick={() => setShown(!shown)}
+                className={'dropdown-toggle'}
+                aria-expanded={shown}
+                style={props.style}
+            >
+                {props.title}
+            </Button>
+        </div>
+        {menu}
+    </>;
 }

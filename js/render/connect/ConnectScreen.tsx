@@ -13,6 +13,7 @@ import {ExtraScreen, TopScreen} from "../App";
 import {selectFileForFRViewer} from "../flightrecord/FlightRecordingScreen";
 import {TTComponent} from "../TTComponent";
 import {ConnectForm} from "./ConnectForm";
+import {TTDropdown} from "../TTDropdown";
 import {ConnectionPresets} from "./ConnectionPresets";
 
 export interface MergedConnectionOptions extends SerialConnectionOptions, UDPConnectionOptions {
@@ -180,13 +181,11 @@ export class ConnectScreen extends TTComponent<ConnectScreenProps, ConnectScreen
                 }
             }}>{title}</Dropdown.Item>;
         };
-        return <Dropdown className={"tt-extra-screens"} drop={"up"}>
-            <Dropdown.Toggle>Tools</Dropdown.Toggle>
-
-            <Dropdown.Menu>
+        return <div className={'tt-extra-screens'}>
+            <TTDropdown title={'Tools'}>
                 {makeItem('VMS Editor', TopScreen.vms_edit)}
                 {makeItem('Flight Recording Viewer', TopScreen.flight_recording)}
-            </Dropdown.Menu>
-        </Dropdown>;
+            </TTDropdown>
+        </div>;
     }
 }

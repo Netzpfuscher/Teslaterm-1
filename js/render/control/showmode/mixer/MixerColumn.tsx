@@ -1,5 +1,6 @@
-import {Button, DropdownButton} from "react-bootstrap";
+import {Button} from "react-bootstrap";
 import Dropdown from "react-bootstrap/Dropdown";
+import {TTDropdown} from "../../../TTDropdown";
 import {TTComponent} from "../../../TTComponent";
 
 export interface InstrumentChoice {
@@ -65,13 +66,9 @@ export class MixerColumn extends TTComponent<MixerColumnProps, {}> {
             );
             const currentName = programChoice.available[programChoice.currentChoice] ||
                 `Unknown (${programChoice.currentChoice})`;
-            return <DropdownButton
-                title={currentName}
-                size={'sm'}
-                drop={'up'}
-            >
+            return <TTDropdown title={currentName}>
                 {...items}
-            </DropdownButton>;
+            </TTDropdown>;
         } else {
             return <></>;
         }
