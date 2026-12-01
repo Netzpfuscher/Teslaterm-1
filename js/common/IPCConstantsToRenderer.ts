@@ -50,6 +50,8 @@ export const IPC_CONSTANTS_TO_RENDERER = {
         state: makeKey<VMSSessionState>('vms-state'),
         // A coil connected that may hold other presets
         syncQuestion: makeKey<VMSSyncQuestion>('vms-sync-question'),
+        // Coils that don't have the session's presets because an upload didn't happen or failed (banner)
+        uploadProblems: makeKey<VMSUploadProblem[]>('vms-upload-problems'),
     },
     redrawMedia: makeKey<MediaState>('scope-draw-media'),
     registerCoil: makeKey<[coil: CoilID, multicoil: boolean]>('register-coil'),
@@ -253,6 +255,14 @@ export interface VMSSessionState {
     builtIn: boolean;
     // Changes when other presets are loaded (not on edits), so the editor knows to show them
     loadId: number;
+}
+
+export interface VMSUploadProblem {
+    coil: CoilID;
+    coilName: string;
+    // armed: not sent, the coil was armed (sent once it is disarmed); failed: the coil didn't acknowledge the upload
+    reason: 'armed' | 'failed';
+    detail?: string;
 }
 
 export interface VMSSyncQuestion {

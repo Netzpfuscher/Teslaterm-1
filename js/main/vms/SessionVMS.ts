@@ -3,12 +3,12 @@ import {dialog} from "electron";
 import * as fs from "fs";
 import {CoilID} from "../../common/constants";
 import {DroppedFile} from "../../common/IPCConstantsToMain";
-import {ChannelID, ToastSeverity, VMSSessionState} from "../../common/IPCConstantsToRenderer";
+import {ChannelID, ToastSeverity, VMSSessionState, VMSUploadProblem} from "../../common/IPCConstantsToRenderer";
 import {FullVMSData} from "../../common/vms/VMS";
 import {loadVMSFromFile, TCF_SUFFIX, vmsBaseName, vmsToTCF} from "../../common/vms/VMSFileIO";
 import {builtInDefaultMap} from "../../common/vms/VMSTemplates";
-import {getConnectedCoils, getMixer, getOptionalUD3Connection} from "../connection/connection";
-import {getUD3State} from "../connection/telemetry/UD3State";
+import {getCoilCommands, getConnectedCoils, getMixer, getOptionalUD3Connection} from "../connection/connection";
+import {getUD3State, setUD3State} from "../connection/telemetry/UD3State";
 import {ipcs} from "../ipc/IPCProvider";
 import {mainWindow} from "../main_electron";
 import {previewRouter} from "../preview/PreviewRouter";
@@ -151,26 +151,69 @@ export function editSessionVMS(programs: FullVMSData) {
     sessionChanged();
 }
 
-/** Sends the presets to one coil (unless it is armed). Returns true if they were sent. */
-function uploadTo(coil: CoilID, programs: FullVMSData): boolean {
+/*
+ * Uploads that didn't happen (coil armed) or failed (no acknowledgement) are kept per coil and shown as a banner with
+ * "Retry now" until they succeed or the coil disconnects. One that waits for the coil to be disarmed is sent as soon as
+ * telemetry shows it disarmed.
+ */
+const uploadProblems = new Map<CoilID, VMSUploadProblem>();
+const uploading = new Map<CoilID, Promise<boolean>>();
+
+function setUploadProblem(coil: CoilID, problem: VMSUploadProblem | undefined) {
+    if (problem) {
+        uploadProblems.set(coil, problem);
+    } else if (!uploadProblems.delete(coil)) {
+        return;
+    }
+    sendUploadProblems();
+}
+
+export function sendUploadProblems() {
+    ipcs.misc.sendVMSUploadProblems([...uploadProblems.values()]);
+}
+
+/** Sends the presets to one coil (unless it is armed). Resolves to true if the coil acknowledged all of them. */
+function uploadTo(coil: CoilID, programs: FullVMSData): Promise<boolean> {
+    // One upload per coil at a time; a second request waits for the first and then sends the current presets
+    const previous = uploading.get(coil) || Promise.resolve(true);
+    const next = previous.then(() => doUpload(coil, programs));
+    uploading.set(coil, next);
+    void next.finally(() => {
+        if (uploading.get(coil) === next) {
+            uploading.delete(coil);
+        }
+    });
+    return next;
+}
+
+async function doUpload(coil: CoilID, programs: FullVMSData): Promise<boolean> {
     const connection = getOptionalUD3Connection(coil);
     if (!connection) {
         return false;
     }
-    if (getUD3State(coil).busActive) {
-        // docs 04: presets are only uploaded while the coil is disarmed
-        ipcs.coilMisc(coil).openToast(
-            'VMS', 'Presets not sent: the coil is armed. Disarm it, then open and close the VMS editor.',
-            ToastSeverity.warning,
-        );
-        return false;
-    }
+    const coilName = connection.getUDName() || `Coil ${coil + 1}`;
     if (connection.getProtocolVersion() < 3.0) {
+        setUploadProblem(coil, undefined);
         ipcs.coilMisc(coil).openToast('VMS', 'Please update the UD3 firmware to upload VMS presets', ToastSeverity.error);
         return false;
     }
-    sendBlocks(programs, connection);
-    setVMSSentHash(connection.getUDName(), wireHash(programs));
+    if (getUD3State(coil).busActive) {
+        // docs 04: presets are only uploaded while the coil is disarmed
+        setUploadProblem(coil, {coil, coilName, reason: 'armed'});
+        return false;
+    }
+    const hash = wireHash(programs);
+    try {
+        await sendBlocks(programs, connection);
+    } catch (e) {
+        console.error('Sending the VMS presets to', coilName, e);
+        if (getOptionalUD3Connection(coil) === connection) {
+            setUploadProblem(coil, {coil, coilName, detail: String(e), reason: 'failed'});
+        }
+        return false;
+    }
+    setVMSSentHash(connection.getUDName(), hash);
+    setUploadProblem(coil, undefined);
     return true;
 }
 
@@ -179,11 +222,37 @@ export function uploadToCoils() {
     const hash = wireHash(session.programs);
     for (const coil of getConnectedCoils()) {
         const name = getOptionalUD3Connection(coil)?.getUDName();
-        if (name && getVMSSentHash(name) !== hash) {
-            uploadTo(coil, session.programs);
+        if (name && (getVMSSentHash(name) !== hash || uploadProblems.has(coil))) {
+            void uploadTo(coil, session.programs);
         }
     }
     getMixer()?.setProgramsByVoice(new Map<ChannelID, number>());
+}
+
+/** "Retry now" on the banner. For an armed coil this disarms it first (the user asked for it on the banner). */
+export async function retryUpload(coil: CoilID) {
+    if (getUD3State(coil).busActive) {
+        await getCoilCommands(coil).busOff();
+        // Telemetry shows the new state a moment later; the upload doesn't wait for it
+        setUD3State(coil, {...getUD3State(coil), busActive: false});
+    }
+    if (await uploadTo(coil, session.programs)) {
+        ipcs.coilMisc(coil).openToast('VMS', `Sent the presets "${session.name}"`, ToastSeverity.info);
+    }
+    // The banner re-enables its button with the current list, also if nothing changed
+    sendUploadProblems();
+}
+
+/** Telemetry: the coil's bus state changed. An upload that waited for it to be disarmed is sent now. */
+export function busStateChanged(coil: CoilID, busActive: boolean) {
+    if (!busActive && uploadProblems.get(coil)?.reason === 'armed') {
+        void retryUpload(coil);
+    }
+}
+
+/** The coil disconnected: nothing to retry there any more (it is checked again at the next connect) */
+export function coilDisconnected(coil: CoilID) {
+    setUploadProblem(coil, undefined);
 }
 
 /** A coil connected: ask if it may hold other presets than Teslaterm's */
@@ -195,8 +264,8 @@ export function checkCoilVMS(coil: CoilID) {
     ipcs.misc.askVMSSync({coil, coilName: name, known: getVMSSentHash(name) !== undefined, vmsName: session.name});
 }
 
-export function answerVMSSync(coil: CoilID, send: boolean) {
-    if (send && uploadTo(coil, session.programs)) {
+export async function answerVMSSync(coil: CoilID, send: boolean) {
+    if (send && await uploadTo(coil, session.programs)) {
         ipcs.coilMisc(coil).openToast('VMS', `Sent the presets "${session.name}"`, ToastSeverity.info);
     }
 }

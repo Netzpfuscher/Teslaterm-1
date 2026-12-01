@@ -1,6 +1,7 @@
 import {CoilID} from "../../../common/constants";
 import {DEFAULT_UD3_STATE, UD3State} from "../../../common/IPCConstantsToRenderer";
 import {ipcs} from "../../ipc/IPCProvider";
+import {busStateChanged} from "../../vms/SessionVMS";
 
 const ud3States: Map<CoilID, UD3State> = new Map<CoilID, UD3State>();
 
@@ -23,6 +24,10 @@ export function updateStateFromTelemetry(coil: CoilID, packedData: number) {
         killBitSet: (packedData & 8) !== 0,
         transientActive: (packedData & 2) !== 0,
     };
+    const wasActive = getUD3State(coil).busActive;
     setUD3State(coil, state);
     ipcs.coilMenu(coil).setUD3State(state);
+    if (wasActive !== state.busActive) {
+        busStateChanged(coil, state.busActive);
+    }
 }

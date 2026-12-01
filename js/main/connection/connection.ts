@@ -1,5 +1,6 @@
 import {resetMasterOntime} from "../ipc/sliders";
-import {checkCoilVMS, startupFileChanged} from "../vms/SessionVMS";
+import {getUD3State, setUD3State} from "./telemetry/UD3State";
+import {checkCoilVMS, coilDisconnected, startupFileChanged} from "../vms/SessionVMS";
 import {getOfflineSimulatedCoils} from "../preview/PreviewState";
 import {CoilID} from "../../common/constants";
 import {FlightEventType} from "../../common/FlightRecorderTypes";
@@ -101,6 +102,9 @@ export function setConnectionState(coil: CoilID, newState: IConnectionState) {
         ipcs.coilMisc(coil).setConnectionState(newStatus);
         getFlightRecorder(coil).addEvent(FlightEventType.connection_state_change, [newStatus]);
         previewRouter.connectionChanged(coil);
+        if (newStatus !== ConnectionStatus.CONNECTED) {
+            coilDisconnected(coil);
+        }
     }
 }
 
@@ -114,6 +118,10 @@ export async function startConf(coil: CoilID) {
     await commands.setBurstOntime(sliderIPC.burstOntime);
     await commands.setBurstOfftime(sliderIPC.burstOfftime);
     await getUD3Connection(coil).setSynthByFiletype(media_state.type, false);
+    // A coil may be armed when Teslaterm connects (left armed, or arming itself at power-up). Teslaterm starts
+    // disarmed, and VMS presets can only be uploaded to a disarmed coil
+    await commands.busOff();
+    setUD3State(coil, {...getUD3State(coil), busActive: false});
     await commands.resetKill();
     await commands.startTelemetry();
     getMixer()?.sendVolumesTo(coil);

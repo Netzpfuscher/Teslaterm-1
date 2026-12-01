@@ -4,7 +4,8 @@ import {DroppedFile, IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMai
 import {VMS_OPEN_SUFFIXES} from "../../common/vms/VMSFileIO";
 import {mainWindow} from "../main_electron";
 import {
-    answerVMSSync, editSessionVMS, loadDroppedVMS, saveSessionVMS, sendSessionState, uploadToCoils,
+    answerVMSSync, editSessionVMS, loadDroppedVMS, retryUpload, saveSessionVMS, sendSessionState, sendUploadProblems,
+    uploadToCoils,
 } from "../vms/SessionVMS";
 import {MainIPC} from "./IPCProvider";
 
@@ -15,7 +16,10 @@ export function loadVMS(file: DroppedFile) {
 
 export function registerVMSIPC(processIPC: MainIPC) {
     const channels = IPC_CONSTANTS_TO_MAIN.vms;
-    processIPC.on(channels.requestState, sendSessionState);
+    processIPC.on(channels.requestState, () => {
+        sendSessionState();
+        sendUploadProblems();
+    });
     processIPC.on(channels.edit, editSessionVMS);
     processIPC.on(channels.apply, (programs) => {
         editSessionVMS(programs);
@@ -36,5 +40,6 @@ export function registerVMSIPC(processIPC: MainIPC) {
             loadDroppedVMS({bytes, name: path.replace(/^.*[\\/]/, ''), path}, false);
         }
     });
-    processIPC.on(channels.syncAnswer, ([coil, send]) => answerVMSSync(coil, send));
+    processIPC.onAsync(channels.syncAnswer, ([coil, send]) => answerVMSSync(coil, send));
+    processIPC.onAsync(channels.retryUpload, retryUpload);
 }

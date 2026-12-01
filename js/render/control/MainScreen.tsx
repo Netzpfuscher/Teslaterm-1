@@ -34,6 +34,7 @@ import {
 } from "./CoilModel";
 import {CoilTabs} from "./CoilTabs";
 import {VMSSyncDialog} from "./VMSSyncDialog";
+import {VMSUploadBanner} from "./VMSUploadBanner";
 import {FaderBank} from "./FaderBank";
 import {MusicPanel, TrackUIState} from "./playback/MusicPanel";
 import {TRPanel} from "./playback/TRPanel";
@@ -410,6 +411,7 @@ export function MainScreen(props: MainScreenProps) {
                 setView={props.setView}
                 alarmBell={standard && <AlarmBell model={model} alarms={alarms} clearInfo={clearInfo}/>}
             />
+            <VMSUploadBanner/>
             {allIdle && <div className={'tt-log-prompt tt-log-prompt-neutral'}>
                 All coils are disconnected.
                 <span className={'tt-spacer'}/>
