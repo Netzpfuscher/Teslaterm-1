@@ -12,7 +12,8 @@ import {getUD3State} from "../connection/telemetry/UD3State";
 import {ipcs, MainIPC} from "../ipc/IPCProvider";
 import {UD3_MAX_VOLUME} from "../media/mixer/MixerState";
 import {sendMidiToRealCoil} from "../midi/MidiComms";
-import {getCoilCache, setCoilCache} from "../UIConfigHandler";
+import {getCoilCache, getCoilSettings, setCoilCache} from "../UIConfigHandler";
+import {withStereoDefaults} from "../../common/Stereo";
 import {PreviewHooks, setPreviewHooks} from "./PreviewState";
 import {playingEventTime} from "../midi/MidiPlayer";
 import * as microtime from "../microtime";
@@ -151,6 +152,20 @@ class PreviewRouter implements PreviewHooks {
         const wallTime = Date.now() * 1000 + (time - microtime.now());
         this.send({coil, registers: Array.from(registers), time: wallTime, type: 'sid'});
         return false;
+    }
+
+    /** The coil's stereo position changed (quick settings): its twin moves in the PC's stereo output */
+    public stereoChanged(coil: CoilID) {
+        this.sendStereo(coil);
+    }
+
+    private sendStereo(coil: CoilID) {
+        if (!this.twins.has(coil)) {
+            return;
+        }
+        const name = getOptionalUD3Connection(coil)?.getUDName() || this.coilNames.get(coil);
+        const position = withStereoDefaults(name ? getCoilSettings(name).stereo : undefined).position;
+        this.send({coil, position, type: 'stereo'});
     }
 
     public offlineSimulatedCoils(): CoilID[] {
@@ -434,6 +449,7 @@ class PreviewRouter implements PreviewHooks {
             this.send({coil, frames: this.vms.frames, type: 'vms'});
         }
         this.sendRuntimeParameters(coil);
+        this.sendStereo(coil);
         for (const [channel, program] of this.programs) {
             this.sendMidiToTwin(coil, twin, [PROGRAM_CHANGE | channel, program]);
         }

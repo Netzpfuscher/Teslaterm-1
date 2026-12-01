@@ -68,7 +68,11 @@ export class PreviewEngine {
      * A new simulated UD3. With a shared output it plays into that output and close() leaves the context open;
      * otherwise it gets its own AudioContext.
      */
-    public static async create(shared?: SharedOutput): Promise<PreviewEngine> {
+    /**
+     * @param stereo place the coil left/right with setStereoPosition (constant-power panning). Without it the mono
+     * output plays on both speakers at full level.
+     */
+    public static async create(shared?: SharedOutput, stereo = false): Promise<PreviewEngine> {
         if (!isPreviewAvailable()) {
             throw new Error('The preview engine is not built yet (assets/ud3synth/ud3synth.wasm is missing). ' +
                 'Build it with "npm run build-preview".');
@@ -78,10 +82,14 @@ export class PreviewEngine {
             contextsWithWorklet.set(context, context.audioWorklet.addModule(pathToFileURL(WORKLET_PATH).href));
         }
         await contextsWithWorklet.get(context);
-        const node = new AudioWorkletNode(context, 'ud3synth', {numberOfInputs: 0, outputChannelCount: [2]});
+        // Mono: one coil is one sound source. A StereoPannerNode pans a mono input with constant power (a stereo input
+        // with two equal channels would get twice as loud at the edges)
+        const node = new AudioWorkletNode(context, 'ud3synth', {numberOfInputs: 0, outputChannelCount: [1]});
         const volume = context.createGain();
-        node.connect(volume).connect(shared?.destination || context.destination);
-        const engine = new PreviewEngine(context, node, volume, !shared);
+        const panner = stereo ? context.createStereoPanner() : undefined;
+        node.connect(volume);
+        (panner ? volume.connect(panner) : volume).connect(shared?.destination || context.destination);
+        const engine = new PreviewEngine(context, node, volume, !shared, panner);
         const wasm = fs.readFileSync(WASM_PATH);
         await new Promise<void>((resolve, reject) => {
             engine.onReady = resolve;
@@ -96,16 +104,19 @@ export class PreviewEngine {
     private readonly node: AudioWorkletNode;
     private readonly volume: GainNode;
     private readonly ownsContext: boolean;
+    private readonly panner?: StereoPannerNode;
     private readonly listeners = new Set<PreviewListener>();
     private onReady: () => any;
     private onError: (e: Error) => any;
     public alarms: string[] = [];
 
-    private constructor(context: AudioContext, node: AudioWorkletNode, volume: GainNode, ownsContext: boolean) {
+    private constructor(context: AudioContext, node: AudioWorkletNode, volume: GainNode, ownsContext: boolean,
+                        panner?: StereoPannerNode) {
         this.context = context;
         this.node = node;
         this.volume = volume;
         this.ownsContext = ownsContext;
+        this.panner = panner;
         node.port.onmessage = (event) => {
             const message = event.data;
             switch (message.type) {
@@ -221,6 +232,13 @@ export class PreviewEngine {
         this.volume.gain.value = volume;
     }
 
+    /** Where the coil stands, 0 (left) .. 127 (right), like its stereo position setting */
+    public setStereoPosition(position: number) {
+        if (this.panner) {
+            this.panner.pan.value = Math.max(-1, Math.min(1, (position - 64) / 63.5));
+        }
+    }
+
     public subscribe(listener: PreviewListener) {
         this.listeners.add(listener);
         return () => this.listeners.delete(listener);
@@ -229,6 +247,7 @@ export class PreviewEngine {
     public async close() {
         this.node.disconnect();
         this.volume.disconnect();
+        this.panner?.disconnect();
         if (this.ownsContext) {
             await this.context.close();
         }

@@ -110,7 +110,7 @@ class TwinHost {
             const entry: TwinEntry = {closed: false, queue: []};
             this.twins.set(coil, entry);
             const output = this.getOutput();
-            PreviewEngine.create(output)
+            PreviewEngine.create(output, true)
                 .then((engine) => {
                     if (entry.closed) {
                         engine.close().catch(() => undefined);
@@ -163,6 +163,9 @@ class TwinHost {
                 break;
             case 'sidPayload':
                 engine.sidPayload(message.bytes);
+                break;
+            case 'stereo':
+                engine.setStereoPosition(message.position);
                 break;
         }
     }

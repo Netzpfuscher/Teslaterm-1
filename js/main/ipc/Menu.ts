@@ -11,6 +11,7 @@ import {
 import {disconnectFrom, getConnectionState, getOptionalUD3Connection} from "../connection/connection";
 import {getCoilSettings, setCoilSettings} from "../UIConfigHandler";
 import {withStereoDefaults} from "../../common/Stereo";
+import {previewRouter} from "../preview/PreviewRouter";
 import {Idle} from "../connection/state/Idle";
 import {requestConfig} from "../connection/telemetry/TelemetryFrame";
 import {media_state} from "../media/media_player";
@@ -55,6 +56,7 @@ export class PerCoilMenuIPC {
                 slope: clamp(stereo.slope, 1, 255),
                 width: clamp(stereo.width, 0, 127),
             }});
+            previewRouter.stereoChanged(coil);
         });
         processIPC.on(mainIPCs.menu.disconnect, () => disconnectFrom(coil));
         processIPC.on(mainIPCs.menu.reconnect, () => {
