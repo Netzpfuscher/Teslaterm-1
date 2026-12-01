@@ -304,7 +304,7 @@ export function ConnectScreen(props: ConnectScreenProps) {
                         {/* Lets Enter in any field connect */}
                         <button type={'submit'} hidden/>
                     </form>
-                    <AdvancedOptionsForm options={advanced} setOptions={setAdvanced} multipleCoils={multiple}/>
+                    <AdvancedOptionsForm options={advanced} setOptions={setAdvanced}/>
                 </div>
                 <div className={'tt-connect-footer'}>
                     <div className={'tt-connect-footer-info'}>

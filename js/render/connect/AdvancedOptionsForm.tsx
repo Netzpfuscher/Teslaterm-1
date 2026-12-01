@@ -7,8 +7,6 @@ import {Hint, Icon} from "../TTWidgets";
 export interface AdvancedOptionsProps {
     options: AdvancedOptions;
     setOptions: (newOptions: AdvancedOptions) => any;
-    // The X-Touch only does something in show mode
-    multipleCoils: boolean;
 }
 
 interface OptionRowProps {
@@ -65,14 +63,14 @@ function NumberInput(props: {id: string, value: number, set: (v: number) => any}
 }
 
 /** @return short names of the options that are switched on, for the summary of the collapsed section */
-function activeOptionNames(options: AdvancedOptions, multipleCoils: boolean): string[] {
+function activeOptionNames(options: AdvancedOptions): string[] {
     const active: string[] = [];
     if (options.vmsFile) { active.push('VMS file'); }
     if (options.sidSongLengthsFile) { active.push('SID lengths'); }
     if (options.enableMIDIInput) { active.push('MIDI devices'); }
     if (options.midiOptions.runMidiServer) { active.push('Network MIDI'); }
     if (options.netSidOptions.enabled) { active.push('NetSID'); }
-    if (multipleCoils && options.mixerOptions.type !== PhysicalMixerType.none) { active.push('X-Touch'); }
+    if (options.mixerOptions.type !== PhysicalMixerType.none) { active.push('X-Touch'); }
     return active;
 }
 
@@ -89,7 +87,7 @@ export function AdvancedOptionsForm(props: AdvancedOptionsProps) {
     const setMixer = (update: Partial<PhysicalMixerConfig>) => set({
         mixerOptions: {...options.mixerOptions, ...update},
     });
-    const active = activeOptionNames(options, props.multipleCoils);
+    const active = activeOptionNames(options);
     const vmsPicker = useRef<HTMLInputElement>(null);
     const lengthsPicker = useRef<HTMLInputElement>(null);
     const xTouchOn = options.mixerOptions.type === PhysicalMixerType.behringer_x_touch;
@@ -236,13 +234,10 @@ export function AdvancedOptionsForm(props: AdvancedOptionsProps) {
                     <OptionRow
                         id={'adv-xtouch'}
                         title={'Connect X-Touch console'}
-                        description={props.multipleCoils ?
-                            'Control the show mixer with the faders of a Behringer X-Touch.' :
-                            'Only available when connecting to more than one coil (show mode).'}
-                        hint={'The X-Touch is connected over the network and controls the volume faders of the ' +
-                            'show mixer, which is only used with more than one coil.'}
+                        description={'Control the mixer, transport and playlist with a Behringer X-Touch.'}
+                        hint={'The X-Touch is connected over the network (set it to MC mode, network). Its faders ' +
+                            'control the coil and track volumes, its keys playback and the playlist.'}
                         enabled={xTouchOn}
-                        disabled={!props.multipleCoils}
                         setEnabled={(on) => setMixer({
                             type: on ? PhysicalMixerType.behringer_x_touch : PhysicalMixerType.none,
                         })}
