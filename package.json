@@ -5,8 +5,8 @@
     "tsc": "tsc --build --incremental",
     "start": "npm run tsc && node ud3synth/build.js --if-needed && electron .",
     "build-preview": "node ud3synth/build.js",
-    "package-windows": "npm run tsc && electron-builder --windows --dir",
-    "package-linux": "npm run tsc && electron-builder --linux --dir"
+    "package-windows": "npm run tsc && node ud3synth/build.js --if-needed && node scripts/electron-builder.js --windows --dir",
+    "package-linux": "npm run tsc && node ud3synth/build.js --if-needed && node scripts/electron-builder.js --linux --dir"
   },
   "main": "js/main/main_electron.js",
   "dependencies": {
@@ -63,6 +63,21 @@
     },
     "asarUnpack": [
       "js/main/connection/flightrecorder/FlightRecordingWorker.js"
+    ],
+    "files": [
+      "**/*",
+      "!ud3synth/**",
+      "!UD3/**",
+      "!docs/**",
+      "!.vscode/**",
+      "!**/*.ts",
+      "!**/*.tsx",
+      "!**/*.js.map",
+      "!tsconfig*.json",
+      "!tt-ui-config.json",
+      "!config.ini",
+      "!scripts/**",
+      "!dist/**"
     ]
   }
 }
