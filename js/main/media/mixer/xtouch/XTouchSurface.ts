@@ -98,6 +98,8 @@ export class XTouchSurface {
     private bankIndex = 0;
     private page = 0;
     private encoderMode: EncoderMode = 'pan';
+    // Coil strips: the knobs set the duty cycle only after EQ was pressed (EQ again: knobs off)
+    private coilDutyKnobs = false;
     private scrub = false;
     private readonly touched: boolean[] = [];
     private readonly flashes: Array<{text: string, until: number} | undefined> = [];
@@ -208,7 +210,7 @@ export class XTouchSurface {
                 fader,
                 mute: coilStatus?.muted ?? false,
                 rec: coilStatus?.preview ?? false,
-                ring: [RingMode.fill, Math.round(duty * 11), false],
+                ring: this.coilDutyKnobs ? [RingMode.fill, Math.round(duty * 11), false] : undefined,
                 solo: coilStatus?.solo ?? false,
                 top: coilStatus?.name ?? fader.title,
             };
@@ -309,6 +311,7 @@ export class XTouchSurface {
         const channelBank = bank.kind !== 'coils';
         led(Note.ASSIGN_PAN, channelBank && this.mode() === 'pan');
         led(Note.ASSIGN_PLUGIN, channelBank && this.mode() === 'program');
+        led(Note.ASSIGN_EQ, !channelBank && this.coilDutyKnobs);
         led(Note.BANK_LEFT, this.bankIndex > 0);
         led(Note.BANK_RIGHT, this.bankIndex < this.banks().length - 1);
         led(Note.CHANNEL_LEFT, this.page > 0);
@@ -437,6 +440,12 @@ export class XTouchSurface {
                     this.encoderMode = 'program';
                 }
                 break;
+            case Note.ASSIGN_EQ:
+                // Coil strips: duty cycle on the knobs, on / off
+                if (this.currentBank().kind === 'coils') {
+                    this.coilDutyKnobs = !this.coilDutyKnobs;
+                }
+                break;
             case Note.BANK_LEFT:
             case Note.BANK_RIGHT: {
                 const next = this.bankIndex + (note === Note.BANK_RIGHT ? 1 : -1);
@@ -542,7 +551,7 @@ export class XTouchSurface {
         const key: VolumeKey = fader.key;
         if (this.currentBank().kind === 'coils') {
             const sliders = ipcs.sliders(key.coil);
-            if (sliders) {
+            if (sliders && this.coilDutyKnobs) {
                 const duty = Math.max(0, Math.min(1, sliders.dutyFraction + ticks / 100));
                 sliders.queueDutyFraction(duty);
                 const max = sliders.maxDutyPercent;
