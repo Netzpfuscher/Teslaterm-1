@@ -127,9 +127,12 @@ export function MainScreen(props: MainScreenProps) {
 
     // Alarm log (left sidebar) and toasts
     const [alarms, setAlarms] = useState<AlarmEntry[]>([]);
-    const log = (level: AlarmLevel, message: string, coil?: CoilID) => setAlarms(
-        (old) => [{coil, level, message, time: new Date()}, ...old].slice(0, 500),
-    );
+    const log = (level: AlarmLevel, message: string, coil?: CoilID, mergeKey?: string) => setAlarms((old) => {
+        const entry: AlarmEntry = {coil, level, mergeKey, message, time: new Date()};
+        // A progress message (e.g. "Transmitting frame 20 of 235") replaces the previous one of the same kind
+        const rest = mergeKey !== undefined && old[0]?.mergeKey === mergeKey && old[0]?.coil === coil ? old.slice(1) : old;
+        return [entry, ...rest].slice(0, 500);
+    });
     const [toasts, setToasts] = useState<ToastManager>({allToasts: [], nextIndex: 0});
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.openToastOn, ([toast, coil]) => {
         // Info only goes to the alarm log; warnings and errors also pop up for a few seconds
@@ -137,7 +140,7 @@ export function MainScreen(props: MainScreenProps) {
             addToast(setToasts, toast, coil, 6000);
         }
         const text = toast.title === 'UD3 alarm' ? toast.message : `${toast.title}: ${toast.message}`;
-        log(alarmLevel(toast.level), text, coil);
+        log(alarmLevel(toast.level), text, coil, toast.mergeKey);
     });
     const lastConnection = useRef(new Map<CoilID, ConnectionStatus>());
     useEffect(() => {

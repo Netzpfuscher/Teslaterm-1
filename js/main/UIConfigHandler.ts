@@ -167,10 +167,17 @@ function getFileData() {
 }
 
 let configDirty: boolean = false;
+// What the file holds: loading a song marks the settings as changed even if they are the same, and rewriting an
+// unchanged file every song keeps file sync tools (cloud folders) busy
+let lastWritten: string | undefined;
 
 export function saveUIConfigNow() {
     if (configDirty) {
-        fs.writeFile(FILENAME, JSON.stringify(getUIConfig(), undefined, 2), () => {});
+        const content = JSON.stringify(getUIConfig(), undefined, 2);
+        if (content !== lastWritten) {
+            lastWritten = content;
+            fs.writeFile(FILENAME, content, () => {});
+        }
         configDirty = false;
         // The song's settings always go into the MIDI file too (only written if they changed)
         writeMidiWithMixerState()

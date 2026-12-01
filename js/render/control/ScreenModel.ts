@@ -18,6 +18,8 @@ export interface AlarmEntry {
     coil?: CoilID;
     level: AlarmLevel;
     message: string;
+    // Progress messages with the same key replace each other (like their toasts)
+    mergeKey?: string;
 }
 
 /** State and helpers shared by all parts of the main screen */
