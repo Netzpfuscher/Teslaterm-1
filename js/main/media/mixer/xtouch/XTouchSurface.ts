@@ -162,6 +162,10 @@ export class XTouchSurface {
     }
 
     private bankFaders(bank: Bank): FaderData[] {
+        if (bank.kind !== 'coils' && media_state.type === MediaFileType.none) {
+            // No song: no tracks (the mixer keeps placeholder channels then)
+            return [];
+        }
         const layer: MixerLayer = bank.kind === 'coils' ? 'coilMaster' : bank.kind === 'channels' ? 'voiceMaster' :
             bank.coil;
         return this.mixer.getFaderStatesFor(layer).specificFaders.filter((f) => f !== undefined);
