@@ -45,6 +45,8 @@ export function PreviewBar(props: PreviewBarProps) {
     const sounding = useRef<number>(undefined);
     // Date.now() time of the last scheduled note event (a release must come after it)
     const lastScheduled = useRef(0);
+    // The hold button is pressed (see holdStart)
+    const holding = useRef(false);
     const engineRef = useRef<PreviewEngine>(undefined);
     engineRef.current = engine;
     const [confirmDialog, ask] = useConfirm();
@@ -214,18 +216,40 @@ export function PreviewBar(props: PreviewBarProps) {
             on();
         }
     };
+    /*
+     * Hold button: starting is asynchronous (the "play anyway?" question, creating the engine), so the button may be
+     * let go before the note started. `holding` says whether it is still pressed: if not, the note is released right
+     * after it started (a short key press) instead of hanging without a note-off.
+     */
     const holdStart = async () => {
+        holding.current = true;
+        const willAsk = (props.mapErrors || []).length > 0 && acceptedErrors.current !== props.programs;
         if (!await okToPlay()) {
+            holding.current = false;
+            return;
+        }
+        if (willAsk && !holding.current) {
+            // Let go while the question was open: play nothing
             return;
         }
         const e = await getEngine();
         if (!e) {
+            holding.current = false;
             return;
         }
         window.clearTimeout(failsafe.current);
         e.programChange(props.programIndex);
         setRunning(true);
         play(e, chosenNote);
+        if (!holding.current) {
+            stop();
+        }
+    };
+    const holdEnd = () => {
+        if (holding.current) {
+            holding.current = false;
+            stop();
+        }
     };
 
     const modeButton = (m: Mode, label: string, hint: string) => <Hint hint={hint} placement={'top'}>
@@ -280,9 +304,30 @@ export function PreviewBar(props: PreviewBarProps) {
                     type={'button'}
                     className={'btn btn-primary btn-sm'}
                     disabled={chosenNote === undefined}
-                    onPointerDown={() => holdStart()}
-                    onPointerUp={stop}
-                    onPointerLeave={() => running && stop()}
+                    onPointerDown={(ev) => {
+                        if (ev.button !== 0) {
+                            return;
+                        }
+                        // Keeps getting the release even if the pointer leaves the button
+                        ev.currentTarget.setPointerCapture(ev.pointerId);
+                        void holdStart();
+                    }}
+                    onPointerUp={holdEnd}
+                    onPointerCancel={holdEnd}
+                    onLostPointerCapture={holdEnd}
+                    onKeyDown={(ev) => {
+                        if ((ev.key === ' ' || ev.key === 'Enter') && !ev.repeat) {
+                            ev.preventDefault();
+                            void holdStart();
+                        }
+                    }}
+                    onKeyUp={(ev) => {
+                        if (ev.key === ' ' || ev.key === 'Enter') {
+                            ev.preventDefault();
+                            holdEnd();
+                        }
+                    }}
+                    onBlur={holdEnd}
                 ><Icon name={'hand-index'}/> Hold to play</button>
             </Hint> :
             <Hint hint={running ? 'Stop: the notes go through their release blocks' :
