@@ -153,6 +153,11 @@ class PreviewRouter implements PreviewHooks {
         return false;
     }
 
+    public offlineSimulatedCoils(): CoilID[] {
+        const connected = getConnectedCoils();
+        return [...this.simulatedCoils].filter((coil) => !connected.includes(coil));
+    }
+
     public routeSidPayload(coil: CoilID, payload: ArrayLike<number>) {
         if (this.twins.has(coil)) {
             this.send({bytes: Array.from(payload), coil, type: 'sidPayload'});

@@ -1,5 +1,6 @@
 import {resetMasterOntime} from "../ipc/sliders";
 import {checkCoilVMS, startupFileChanged} from "../vms/SessionVMS";
+import {getOfflineSimulatedCoils} from "../preview/PreviewState";
 import {CoilID} from "../../common/constants";
 import {FlightEventType} from "../../common/FlightRecorderTypes";
 import {ConnectionStatus, ToastSeverity} from "../../common/IPCConstantsToRenderer";
@@ -153,7 +154,9 @@ export function updateFast() {
     for (const [coil, coilState] of connectionState.entries()) {
         setConnectionState(coil, coilState.tickFast());
     }
-    if (allCoilsPermanentlyDisconnected() && media.media_state.state === PlayerActivity.playing) {
+    // Simulated coils play on the PC while offline: playback goes on for them
+    if (allCoilsPermanentlyDisconnected() && media.media_state.state === PlayerActivity.playing &&
+        getOfflineSimulatedCoils().length === 0) {
         ipcs.misc.openGenericToast(
             'Stopping playback', 'All coil connected permanently lost, stopping playback', ToastSeverity.error,
         );

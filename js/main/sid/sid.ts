@@ -12,6 +12,8 @@ import {DumpSidSource} from "./sid_dump";
 import {EmulationSidSource} from "./sid_emulated";
 import {sidTimeline} from "./SidPreview";
 import {sidSongLength} from "./SongLengths";
+import {getOfflineSimulatedCoils, routeSidFrameForPreview} from "../preview/PreviewState";
+import {CoilID} from "../../common/constants";
 import {setSongTimeline} from "../midi/midi_file";
 
 let current_sid_source: ISidSource | undefined = undefined;
@@ -49,10 +51,26 @@ export function queueSIDFrame(frame: SidFrame) {
 // microtime of the first frame of the current playback (for the play position)
 let playStartMicro = 0;
 
+// Offline simulated coils: the time of the last frame passed to each one's twin
+const offlineTwinCursors = new Map<CoilID, number>();
+
+/** Coils that are simulated while offline have no connection ticking for them: their twins get the frames here */
+function feedOfflineTwins() {
+    for (const coil of getOfflineSimulatedCoils()) {
+        let cursor = offlineTwinCursors.get(coil) ?? 0;
+        for (let frame = getFirstQueuedFrameAfter(cursor); frame; frame = getFirstQueuedFrameAfter(cursor)) {
+            routeSidFrameForPreview(coil, frame.data, frame.time);
+            cursor = frame.time;
+        }
+        offlineTwinCursors.set(coil, cursor);
+    }
+}
+
 export async function flushAllSID() {
     queuedFutureFrames = [];
     nextFrameTime = microtime.now() + 50e3;
     playStartMicro = nextFrameTime;
+    offlineTwinCursors.clear();
     await forEachCoilAsync(async (coil) => {
         await getActiveSIDConnection(coil)?.flush();
     });
@@ -174,6 +192,7 @@ async function updateAsync() {
                 queueSIDFrame(current_sid_source.next_frame());
             }
         }
+        feedOfflineTwins();
         const totalFrames = current_sid_source.getTotalFrameCount();
         if (totalFrames) {
             const currentFrames = current_sid_source.getCurrentFrameCount();

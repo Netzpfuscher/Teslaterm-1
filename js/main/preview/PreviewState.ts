@@ -27,6 +27,13 @@ export interface PreviewHooks {
 
     /** A SID command payload for a coil (the real coil always gets it too) */
     routeSidPayload(coil: CoilID, payload: ArrayLike<number>): void;
+
+    /** Simulated coils that are offline: they have no connection that would pass SID frames on */
+    offlineSimulatedCoils(): CoilID[];
+}
+
+export function getOfflineSimulatedCoils(): CoilID[] {
+    return hooks ? hooks.offlineSimulatedCoils() : [];
 }
 
 export function routeSidFrameForPreview(coil: CoilID, registers: ArrayLike<number>, time: number): boolean {
