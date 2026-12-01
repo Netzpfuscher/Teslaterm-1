@@ -314,7 +314,8 @@ export function MainScreen(props: MainScreenProps) {
             .forEach((c) => actions.setTR(c.id, false));
     };
 
-    // Esc = E-stop, Space = stop playback/TR. No key ever starts output.
+    // Esc = E-stop, Space = stop playback/TR, Arrow up / down = previous / next song (only while stopped). No key ever
+    // starts output.
     const keyHandler = useRef<(ev: KeyboardEvent) => any>(undefined);
     keyHandler.current = (ev: KeyboardEvent) => {
         if (isTyping(ev.target)) {
@@ -328,6 +329,21 @@ export function MainScreen(props: MainScreenProps) {
             // Also stops Space from clicking a focused button (which could start something)
             ev.preventDefault();
             stopOutput();
+        } else if ((ev.key === 'ArrowUp' || ev.key === 'ArrowDown') && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+            // Faders, knobs, menus and lists use the arrows themselves
+            const target = ev.target as HTMLElement | null;
+            if (document.querySelector('.modal.show') ||
+                target?.closest?.('[role="slider"], [role="listbox"], [role="menu"], .dropdown-menu')) {
+                return;
+            }
+            ev.preventDefault();
+            if (songs.songs.length === 0) {
+                return;
+            } else if (isPlaying(media) || isPaused(media)) {
+                flash('Stop the song first to change to another one');
+            } else {
+                actions.stepSong(ev.key === 'ArrowUp' ? -1 : 1);
+            }
         }
     };
     useEffect(() => {

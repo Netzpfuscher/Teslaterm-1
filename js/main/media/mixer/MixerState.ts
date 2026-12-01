@@ -1,7 +1,7 @@
 import {CoilID} from "../../../common/constants";
 import {DroppedFile} from "../../../common/IPCConstantsToMain";
 import {ChannelID, FaderID} from "../../../common/IPCConstantsToRenderer";
-import {MediaFileType} from "../../../common/MediaTypes";
+import {MediaFileType, PlayerActivity} from "../../../common/MediaTypes";
 import {
     EndOfSongMode, MixerLayer, MixerSnapshot, TrackInfo, VolumeChannel, VolumeKey, VolumeUpdate,
 } from "../../../common/MixerTypes";
@@ -192,13 +192,21 @@ export class MixerState {
         this.sendSongList();
     }
 
-    /** Loads the previous / next song of the playlist; stops at the ends (no wrapping) */
+    /**
+     * Loads the previous / next song of the playlist; stops at the ends (no wrapping). Not while a song plays or is
+     * paused (X-Touch up / down, arrow keys): stop it first.
+     * @return false if it was blocked because a song is playing
+     */
     public async stepPlaylist(step: number) {
+        if (media_state.state !== PlayerActivity.idle) {
+            return false;
+        }
         const {current, songs} = this.playlist.getSyncState();
         const next = Math.max(0, Math.min(songs.length - 1, current + step));
         if (songs.length > 0 && next !== current) {
             await this.setPlaylistIndex(next);
         }
+        return true;
     }
 
     public updatePhysicalMixer() {

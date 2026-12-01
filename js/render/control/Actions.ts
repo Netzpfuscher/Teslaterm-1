@@ -12,6 +12,7 @@ export const actions = {
     emergencyStop: () => processIPC.send(IPC_CONSTANTS_TO_MAIN.commands.emergencyStop, undefined),
     exportFlightRecording: (coil: CoilID) => processIPC.send(getToMainIPCPerCoil(coil).dumpFlightRecorder, coil),
     loadSong: (index: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.loadIndex, index),
+    stepSong: (step: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.step, step),
     moveSong: (from: number, to: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.move, [from, to]),
     reconnect: (coil: CoilID) => processIPC.send(getToMainIPCPerCoil(coil).menu.reconnect, undefined),
     removeSong: (index: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.remove, index),

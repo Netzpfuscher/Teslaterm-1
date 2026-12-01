@@ -55,6 +55,8 @@ export const IPC_CONSTANTS_TO_MAIN = {
     midiMessage: makeKey<Uint8Array>('midi-message'),
     playback: {
         loadIndex: makeKey<number>('playlist-load-index'),
+        // Previous (-1) / next (+1) song, only while stopped (arrow keys)
+        step: makeKey<number>('playlist-step'),
         move: makeKey<[from: number, to: number]>('playlist-move'),
         remove: makeKey<number>('playlist-remove'),
         setEndMode: makeKey<EndOfSongMode>('playlist-end-mode'),
