@@ -105,7 +105,9 @@ export function formatDisplay(info: UnitInfo, model: number) {
 
 export function valueText(value: ConstantOrValue, info: UnitInfo) {
     if (value.type === 'value') {
-        return `from ${targetInfo(value.value).name}`;
+        const name = targetInfo(value.value).name;
+        const helper = value.value >= KnownValue.circ1 && value.value <= KnownValue.circ4;
+        return helper && value.rangeStart === value.rangeEnd ? `= ${name}` : `from ${name}`;
     }
     return formatDisplay(info, value.value);
 }

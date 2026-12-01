@@ -420,6 +420,14 @@
 .tt-vi-variable-row { display: flex; flex-direction: column; gap: 4px; }
 .tt-vi-range { display: inline-flex; align-items: center; gap: 4px; }
 .tt-vi-range .form-control { width: 70px; }
+.tt-vi-mode { align-self: flex-start; }
+.tt-vi-warning {
+    padding: 4px 6px;
+    border-radius: 5px;
+    color: var(--tt-warn-text);
+    background: var(--tt-warn-tint);
+    font-size: 11px;
+}
 .tt-vi-links { display: flex; flex-wrap: wrap; gap: 4px; }
 .tt-vi-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 

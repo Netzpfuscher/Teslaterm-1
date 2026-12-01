@@ -14,12 +14,14 @@ import {
 import {makeInitialModulation, MIN_PERIOD_MS} from "../../../common/vms/VMSOperations";
 import {
     describeBlock,
+    formatDisplay,
     MODULATION_INFO,
     sineFrequencyText,
     targetInfo,
     UnitInfo,
 } from "../../../common/vms/VMSUnits";
 import {BlockRole} from "../../../common/vms/VMSValidation";
+import {AmbiguousValue, getConstantScale} from "../../../common/vms/LegacyVMSParser";
 import {Hint, Icon} from "../../TTWidgets";
 import {GraphSelection} from "./BlockGraph";
 import {NumberField} from "./NumberField";
@@ -36,24 +38,151 @@ const UNITLESS: UnitInfo = {
     decimals: 3, fromDisplay: (d) => d, help: '', name: '', toDisplay: (m) => m, unit: '×',
 };
 
-/** A constant in display units, or "take from a variable" (another value, rescaled to a range) */
+// Firmware limits of a variable's range (12-bit signed fields, VMS.h RangeParameters)
+const RANGE_MIN = -2048;
+const RANGE_MAX = 2047;
+
+type VariableKind = 'helper' | 'cc' | 'frequency' | 'direct';
+
+/**
+ * How the firmware reads a variable (VMS.c, VMS_getParam):
+ * - helper values (circ1..4): as they are if range start = end, else 0..1 is mapped to start..end
+ * - CC 102..119: 0..127 is mapped to start..end
+ * - the current frequency: 0..10 kHz is mapped to start..start + (end - start) / 2
+ * - anything else: as it is, the range is ignored
+ * A mapped result is a raw firmware number (not scaled like a constant), see rawToModel.
+ */
+function variableKind(value: KnownValue): VariableKind {
+    if (value >= KnownValue.circ1 && value <= KnownValue.circ4) {
+        return 'helper';
+    } else if (value >= KnownValue.CC_102 && value <= KnownValue.CC_119) {
+        return 'cc';
+    } else if (value === KnownValue.freqCurrent) {
+        return 'frequency';
+    }
+    return 'direct';
+}
+
+function variableLabel(value: KnownValue) {
+    const kind = variableKind(value);
+    if (kind === 'cc') {
+        return 'MIDI CC ' + KnownValue[value].replace('CC_', '');
+    } else if (kind === 'frequency') {
+        return 'Current frequency';
+    }
+    return targetInfo(value).name;
+}
+
+const clampRange = (v: number) => Math.max(RANGE_MIN, Math.min(RANGE_MAX, Math.round(v)));
+
+/** A constant in display units, or "take from a variable" */
 function ValueField(props: {label: string, help: string, value: ConstantOrValue, info: UnitInfo,
+    // Firmware units per model unit of a constant here (getConstantScale): turns a mapped (raw) result into units
+    scale: number,
+    // The block's target value: warn if a range can only give a tiny part of 1
+    isTarget?: boolean,
     onChange: (v: ConstantOrValue) => any, readOnly: boolean}) {
-    const {value, info} = props;
+    const {value, info, scale} = props;
     const fromVariable = value.type === 'value';
+    const shown = (raw: number) => formatDisplay(info, raw / scale);
+    const variableRow = () => {
+        if (value.type !== 'value') {
+            return null;
+        }
+        const kind = variableKind(value.value);
+        const direct = kind === 'direct' || (kind === 'helper' && value.rangeStart === value.rangeEnd);
+        const pick = (k: KnownValue) => {
+            const newKind = variableKind(k);
+            // Helper values and other values start as "use as it is", CCs and the frequency need a range
+            const range = newKind === 'cc' || newKind === 'frequency' ?
+                (value.rangeStart !== value.rangeEnd ? {rangeEnd: value.rangeEnd, rangeStart: value.rangeStart} :
+                    {rangeEnd: 100, rangeStart: 0}) :
+                {rangeEnd: 0, rangeStart: 0};
+            props.onChange({...value, ...range, value: k});
+        };
+        const setMode = (mapped: boolean) => props.onChange(mapped ?
+            {...value, rangeEnd: 100, rangeStart: 0} : {...value, rangeEnd: 0, rangeStart: 0});
+        const low = value.rangeStart;
+        const high = kind === 'frequency' ? value.rangeStart + (value.rangeEnd - value.rangeStart) / 2 : value.rangeEnd;
+        const input = kind === 'cc' ? ['0', '127'] : kind === 'frequency' ? ['0 Hz', '10 kHz'] : ['0', '1'];
+        // A target value with a big constant scale: a range gives at most 2047 / 1,000,000 of it
+        const tiny = !!props.isTarget && RANGE_MAX / scale < 0.01;
+        return <div className={'tt-vi-variable-row'}>
+            <select
+                className={'form-select form-select-sm'}
+                aria-label={'Variable'}
+                value={value.value}
+                disabled={props.readOnly}
+                onChange={(ev) => pick(Number(ev.target.value))}
+            >
+                <optgroup label={'Helper values'}>
+                    {[KnownValue.circ1, KnownValue.circ2, KnownValue.circ3, KnownValue.circ4].map((k) =>
+                        <option key={k} value={k}>{variableLabel(k)}</option>)}
+                </optgroup>
+                <optgroup label={'MIDI controllers'}>
+                    {KNOWN_VALUES.filter((k) => variableKind(k) === 'cc').map((k) =>
+                        <option key={k} value={k}>{variableLabel(k)}</option>)}
+                </optgroup>
+                <optgroup label={'Values of the note'}>
+                    {KNOWN_VALUES.filter((k) => variableKind(k) === 'direct' || variableKind(k) === 'frequency')
+                        .map((k) => <option key={k} value={k}>{variableLabel(k)}</option>)}
+                </optgroup>
+            </select>
+            {kind === 'helper' && <span className={'tt-seg tt-vi-mode'} role={'group'} aria-label={'How it is used'}>
+                <Hint hint={'The helper value is used exactly as it is: a helper value of 1.5 gives ' +
+                    formatDisplay(info, 1.5) + ' here'}>
+                    <button type={'button'} disabled={props.readOnly} aria-pressed={direct}
+                        className={'tt-seg-btn' + (direct ? ' tt-seg-btn-on' : '')}
+                        onClick={() => setMode(false)}>As it is</button>
+                </Hint>
+                <Hint hint={'A helper value from 0 to 1 is spread over a range (firmware: range start … end, ' +
+                    'whole numbers from -2048 to 2047)'}>
+                    <button type={'button'} disabled={props.readOnly} aria-pressed={!direct}
+                        className={'tt-seg-btn' + (!direct ? ' tt-seg-btn-on' : '')}
+                        onClick={() => setMode(true)}>0…1 to a range</button>
+                </Hint>
+            </span>}
+            {direct ? <div className={'tt-note'}>
+                {kind === 'helper' ?
+                    `${variableLabel(value.value)} is used as it is: 1.5 there gives ${formatDisplay(info, 1.5)} here.` :
+                    `${variableLabel(value.value)} is used as it is (in its own units).`}
+            </div> : <>
+                <Hint hint={'Range start and end are whole numbers from -2048 to 2047 (firmware limit)'}>
+                    <span className={'tt-vi-range'}>
+                        <NumberField label={'Range start'} value={value.rangeStart} step={1} disabled={props.readOnly}
+                            onCommit={(v) => props.onChange({...value, rangeStart: clampRange(v)})}/>
+                        …
+                        <NumberField label={'Range end'} value={value.rangeEnd} step={1} disabled={props.readOnly}
+                            onCommit={(v) => props.onChange({...value, rangeEnd: clampRange(v)})}/>
+                    </span>
+                </Hint>
+                <div className={'tt-note'}>
+                    {variableLabel(value.value)} {input[0]} → {shown(low)}, {input[1]} → {shown(high)}
+                </div>
+                {tiny && <div className={'tt-vi-warning'}>
+                    <Icon name={'exclamation-triangle'}/> A range can give at most {shown(RANGE_MAX)} here.
+                    {kind === 'helper' ? ' Use the helper value as it is instead, and set it to the value you ' +
+                        'need.' : ' Better use a helper value as it is, set by a block from this variable.'}
+                </div>}
+            </>}
+        </div>;
+    };
     return <div className={'tt-vi-field'}>
         <div className={'tt-vi-field-head'}>
             <Hint hint={props.help}><span className={'tt-field-label'}>{props.label}</span></Hint>
-            <label className={'tt-vi-variable'}>
-                <input
-                    type={'checkbox'}
-                    className={'form-check-input'}
-                    checked={fromVariable}
-                    disabled={props.readOnly}
-                    onChange={() => props.onChange(fromVariable ? {type: 'constant', value: 0} :
-                        {rangeEnd: 100, rangeStart: 0, type: 'value', value: KnownValue.CC_102})}
-                /> take from a variable
-            </label>
+            <Hint hint={'Instead of a fixed number: a helper value (set by another block), a MIDI controller or a ' +
+                'value of the note'}>
+                <label className={'tt-vi-variable'}>
+                    <input
+                        type={'checkbox'}
+                        className={'form-check-input'}
+                        checked={fromVariable}
+                        disabled={props.readOnly}
+                        onChange={() => props.onChange(fromVariable ? {type: 'constant', value: 0} :
+                            {rangeEnd: 0, rangeStart: 0, type: 'value', value: KnownValue.circ1})}
+                    /> take from a variable
+                </label>
+            </Hint>
         </div>
         {value.type === 'constant' ?
             <NumberField
@@ -63,26 +192,7 @@ function ValueField(props: {label: string, help: string, value: ConstantOrValue,
                 disabled={props.readOnly}
                 onCommit={(v) => props.onChange({type: 'constant', value: info.fromDisplay(v)})}
             /> :
-            <div className={'tt-vi-variable-row'}>
-                <select
-                    className={'form-select form-select-sm'}
-                    aria-label={'Variable'}
-                    value={value.value}
-                    disabled={props.readOnly}
-                    onChange={(ev) => props.onChange({...value, value: Number(ev.target.value)})}
-                >
-                    {KNOWN_VALUES.map((k) => <option key={k} value={k}>{targetInfo(k).name}</option>)}
-                </select>
-                <Hint hint={'The variable is rescaled to this range (firmware: 12-bit range start and end)'}>
-                    <span className={'tt-vi-range'}>
-                        <NumberField label={'Range start'} value={value.rangeStart} step={1} disabled={props.readOnly}
-                            onCommit={(v) => props.onChange({...value, rangeStart: Math.round(v)})}/>
-                        …
-                        <NumberField label={'Range end'} value={value.rangeEnd} step={1} disabled={props.readOnly}
-                            onCommit={(v) => props.onChange({...value, rangeEnd: Math.round(v)})}/>
-                    </span>
-                </Hint>
-            </div>}
+            variableRow()}
     </div>;
 }
 
@@ -103,6 +213,7 @@ function ModulationFields(props: {block: Block, update: (patch: Partial<Block>) 
                     'The difference to the target is multiplied by this every period (below 1 to get closer)'}
                 value={m.growthFactor}
                 info={UNITLESS}
+                scale={getConstantScale(AmbiguousValue.param1, m.type)}
                 readOnly={props.readOnly}
                 onChange={(growthFactor) => set({...m, growthFactor})}
             />;
@@ -112,20 +223,24 @@ function ModulationFields(props: {block: Block, update: (patch: Partial<Block>) 
                 help={'Added every period; negative to fall'}
                 value={m.slope}
                 info={info}
+                scale={getConstantScale(AmbiguousValue.param1, m.type)}
                 readOnly={props.readOnly}
                 onChange={(slope) => set({...m, slope})}
             />;
         case ModulationType.sine:
             return <>
                 <ValueField label={'Amplitude'} help={'How far the value swings up and down'} value={m.scale}
-                    info={info} readOnly={props.readOnly} onChange={(scale) => set({...m, scale})}/>
+                    info={info} scale={getConstantScale(AmbiguousValue.param1, m.type)} readOnly={props.readOnly}
+                    onChange={(scale) => set({...m, scale})}/>
                 <ValueField label={'Centre'} help={'The value it swings around'} value={m.offset}
-                    info={info} readOnly={props.readOnly} onChange={(offset) => set({...m, offset})}/>
+                    info={info} scale={getConstantScale(AmbiguousValue.param2, m.type)} readOnly={props.readOnly}
+                    onChange={(offset) => set({...m, offset})}/>
                 <ValueField
                     label={'Speed (steps per period)'}
                     help={'One full swing takes 510 steps. Resulting rate: ' + sineFrequencyText(m, block.periodMS)}
                     value={m.timeIncrement}
                     info={{...UNITLESS, decimals: 0, unit: ''}}
+                    scale={getConstantScale(AmbiguousValue.param3, m.type)}
                     readOnly={props.readOnly}
                     onChange={(timeIncrement) => set({...m, timeIncrement})}
                 />
@@ -238,6 +353,8 @@ export function Inspector(props: InspectorProps) {
                 help={'The block is done when the value reaches this. ' + info.help}
                 value={block.targetFactor}
                 info={info}
+                scale={getConstantScale(AmbiguousValue.targetFactor, block.modulation.type)}
+                isTarget
                 readOnly={props.readOnly}
                 onChange={(targetFactor) => update({targetFactor})}
             />}
