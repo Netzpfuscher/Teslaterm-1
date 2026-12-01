@@ -27,7 +27,8 @@ import {
  */
 
 type Bank = {kind: 'coils'} | {kind: 'channels'} | {kind: 'coilChannels', coil: CoilID};
-type EncoderMode = 'pan' | 'program';
+// What the knobs of track strips do; none: nothing (default colours)
+type EncoderMode = 'none' | 'pan' | 'program';
 
 const RENDER_INTERVAL_MS = 50;
 // A value shown on the lower LCD line after moving a fader or knob
@@ -53,7 +54,9 @@ const SCROLL_TRAILING_SPACES = 2;
 let status: SurfaceStatus = {coils: {}, tracks: {}};
 let statusListener: IPCListenerRegistration | undefined;
 
-const ENCODER_COLORS: {[mode in EncoderMode]: SurfaceColor} = {pan: 'cyan', program: 'magenta'};
+// The selected knob function is shown by the LCD colours; without one, tracks are white and coils show their state
+const ENCODER_COLORS: {[mode in EncoderMode]: SurfaceColor} = {none: 'white', pan: 'cyan', program: 'magenta'};
+const COIL_DUTY_COLOR: SurfaceColor = 'blue';
 
 interface StripContent {
     fader?: FaderData;
@@ -102,7 +105,7 @@ export class XTouchSurface {
 
     private bankIndex = 0;
     private page = 0;
-    private encoderMode: EncoderMode = 'pan';
+    private encoderMode: EncoderMode = 'none';
     // Coil strips: the knobs set the duty cycle only after EQ was pressed (EQ again: knobs off)
     private coilDutyKnobs = false;
     private scrub = false;
@@ -223,7 +226,7 @@ export class XTouchSurface {
             const duty = sliders?.dutyFraction ?? 0;
             return {
                 bottom: flash ?? coilStatus?.state ?? '',
-                color: coilStatus?.color ?? 'white',
+                color: this.coilDutyKnobs ? COIL_DUTY_COLOR : coilStatus?.color ?? 'white',
                 fader,
                 mute: coilStatus?.muted ?? false,
                 rec: coilStatus?.preview ?? false,
@@ -253,7 +256,7 @@ export class XTouchSurface {
             const pan = this.mixer.getPan(channel);
             content.bottom = flash ?? panText(pan);
             content.ring = [RingMode.boostCut, 1 + Math.round((pan / 127) * 10), pan === PAN_CENTRE];
-        } else {
+        } else if (this.mode() === 'program') {
             const program = this.mixer.getProgramFor(channel);
             const names = getUIConfig().syncedConfig.midiPrograms;
             content.bottom = flash ?? (program !== undefined ? names[program] ?? `#${program}` : '');
@@ -330,9 +333,10 @@ export class XTouchSurface {
 
         // Keys
         const channelBank = bank.kind !== 'coils';
-        led(Note.ASSIGN_PAN, channelBank && this.mode() === 'pan');
-        led(Note.ASSIGN_PLUGIN, channelBank && this.mode() === 'program');
-        led(Note.ASSIGN_EQ, !channelBank && this.coilDutyKnobs);
+        // Assign keys: lit = has a function here (the selected one shows as the LCD colours)
+        led(Note.ASSIGN_PAN, channelBank);
+        led(Note.ASSIGN_PLUGIN, channelBank && media_state.type === MediaFileType.midi);
+        led(Note.ASSIGN_EQ, !channelBank);
         led(Note.BANK_LEFT, this.bankIndex > 0);
         led(Note.BANK_RIGHT, this.bankIndex < this.banks().length - 1);
         led(Note.CHANNEL_LEFT, this.page > 0);
@@ -475,13 +479,16 @@ export class XTouchSurface {
     private async onKey(note: number) {
         const banks = this.banks();
         switch (note) {
+            // Pressing the selected one again: no function, default colours
             case Note.ASSIGN_PAN:
-                this.encoderMode = 'pan';
+                if (this.currentBank().kind !== 'coils') {
+                    this.encoderMode = this.mode() === 'pan' ? 'none' : 'pan';
+                }
                 break;
             case Note.ASSIGN_PLUGIN:
                 // The VMS program of the tracks, only for MIDI files
-                if (media_state.type === MediaFileType.midi) {
-                    this.encoderMode = 'program';
+                if (this.currentBank().kind !== 'coils' && media_state.type === MediaFileType.midi) {
+                    this.encoderMode = this.mode() === 'program' ? 'none' : 'program';
                 }
                 break;
             case Note.ASSIGN_EQ:
@@ -639,7 +646,7 @@ export class XTouchSurface {
             const pan = Math.max(0, Math.min(127, this.mixer.getPan(key.channel) + ticks));
             this.mixer.setPanForChannel(key.channel, pan);
             this.flash(strip, panText(pan));
-        } else {
+        } else if (this.mode() === 'program') {
             this.programTicks += ticks;
             const steps = Math.trunc(this.programTicks / PROGRAM_TICKS);
             if (steps !== 0) {
@@ -677,9 +684,9 @@ export class XTouchSurface {
         }
     }
 
-    /** What the encoders of track strips do: programs only while a MIDI file is loaded, otherwise pan */
+    /** What the knobs of track strips do; programs only while a MIDI file is loaded (otherwise none) */
     private mode(): EncoderMode {
-        return this.encoderMode === 'program' && media_state.type === MediaFileType.midi ? 'program' : 'pan';
+        return this.encoderMode === 'program' && media_state.type !== MediaFileType.midi ? 'none' : this.encoderMode;
     }
 
     /** The part of a text that fits the LCD now; longer texts scroll through slowly */
