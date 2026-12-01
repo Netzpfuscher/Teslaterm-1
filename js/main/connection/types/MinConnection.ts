@@ -1,3 +1,4 @@
+import {randomBytes} from "crypto";
 import {CoilID, FEATURE_MINSID, FEATURE_NOTELEMETRY} from "../../../common/constants";
 import {FlightEventType} from "../../../common/FlightRecorderTypes";
 import {convertBufferToString, withTimeout} from "../../../common/helper";
@@ -5,14 +6,24 @@ import {SynthType} from "../../../common/MediaTypes";
 import {config} from "../../init";
 import {ipcs} from "../../ipc/IPCProvider";
 import * as microtime from "../../microtime";
-import {MINDataBuffer} from "../../min/MINConstants";
+import {get4ByteBigEndian, MINDataBuffer} from "../../min/MINConstants";
 import {MINTransceiver} from "../../min/MINTransceiver";
 import {ISidConnection} from "../../sid/ISidConnection";
 import {FormatVersion, UD3FormattedConnection} from "../../sid/UD3FormattedConnection";
 import {BootloadableConnection} from "../bootloader/bootloadable_connection";
 import {getFlightRecorder} from "../flightrecorder/FlightRecorder";
 import {TerminalHandle} from "./UD3Connection";
-import {EVENT_GET_INFO, parseEventInfo, SYNTH_CMD_FLUSH, UD3MinIDs} from "./UD3MINConstants";
+import {
+    CMD_HELLO_ACK,
+    CMD_HELLO_REQUIRED,
+    CMD_HELLO_SYN,
+    CMD_HELLO_SYN_ACK,
+    EVENT_GET_INFO,
+    MIN_HANDSHAKE_VERSION,
+    parseEventInfo,
+    SYNTH_CMD_FLUSH,
+    UD3MinIDs,
+} from "./UD3MINConstants";
 
 export abstract class MinConnection extends BootloadableConnection {
     private min_wrapper: MINTransceiver | undefined;
@@ -26,6 +37,14 @@ export abstract class MinConnection extends BootloadableConnection {
     private sidMINChannel: number = UD3MinIDs.SID;
     // TODO not really right point for this...
     private qcwRamp: number[] = [];
+
+    private handshakeEstablished = false;
+    private handshakeInProgress = false;
+    private handshakePromise: Promise<void> | undefined;
+    private handshakeNonce = 0;
+    private handshakeResolve: (() => void) | undefined;
+    private handshakeReject: ((error: Error) => void) | undefined;
+    private handshakeTimer: NodeJS.Timeout | undefined;
 
     protected constructor(coil: CoilID) {
         super(coil);
@@ -47,6 +66,7 @@ export abstract class MinConnection extends BootloadableConnection {
             }
         });
         await this.init_min_wrapper();
+        await this.performHandshake();
         for (const handle of this.terminalCallbacks.keys()) {
             await this.sendTerminal(handle);
         }
@@ -245,6 +265,122 @@ export abstract class MinConnection extends BootloadableConnection {
         }
     }
 
+    private async performHandshake(): Promise<void> {
+        if (this.handshakeEstablished) {
+            return;
+        }
+        if (this.handshakePromise) {
+            return this.handshakePromise;
+        }
+        this.handshakePromise = this.doHandshake().finally(() => {
+            this.handshakePromise = undefined;
+        });
+        return this.handshakePromise;
+    }
+
+    private async doHandshake(): Promise<void> {
+        this.handshakeInProgress = true;
+        try {
+            for (let attempt = 0; attempt < 3; ++attempt) {
+                const nonce = randomBytes(4).readUInt32BE(0) || 1;
+                try {
+                    await new Promise<void>((resolve, reject) => {
+                        this.handshakeNonce = nonce;
+                        this.handshakeResolve = resolve;
+                        this.handshakeReject = reject;
+                        this.handshakeTimer = setTimeout(
+                            () => reject(new Error("MIN handshake timed out")),
+                            1500,
+                        );
+                        this.min_wrapper?.enqueueFrame(UD3MinIDs.COMMAND, [
+                            CMD_HELLO_SYN,
+                            MIN_HANDSHAKE_VERSION,
+                            (nonce >>> 24) & 0xff,
+                            (nonce >>> 16) & 0xff,
+                            (nonce >>> 8) & 0xff,
+                            nonce & 0xff,
+                        ]).catch(reject);
+                    });
+                    this.handshakeEstablished = true;
+                    return;
+                } catch (error) {
+                    this.clearHandshakeRequest();
+                    if (attempt === 2) {
+                        throw error;
+                    }
+                }
+            }
+        } finally {
+            this.handshakeInProgress = false;
+            this.clearHandshakeRequest();
+        }
+    }
+
+    private clearHandshakeRequest() {
+        if (this.handshakeTimer) {
+            clearTimeout(this.handshakeTimer);
+            this.handshakeTimer = undefined;
+        }
+        this.handshakeResolve = undefined;
+        this.handshakeReject = undefined;
+    }
+
+    private async handleMinCommand(data: number[]) {
+        if (data.length < 2) {
+            return;
+        }
+        switch (data[0]) {
+            case CMD_HELLO_SYN_ACK: {
+                if (data.length < 10 || data[1] !== MIN_HANDSHAKE_VERSION || !this.handshakeResolve) {
+                    return;
+                }
+                const peerNonce = get4ByteBigEndian(data, 2) >>> 0;
+                const serverNonce = get4ByteBigEndian(data, 6) >>> 0;
+                if (peerNonce !== this.handshakeNonce) {
+                    return;
+                }
+                const resolve = this.handshakeResolve;
+                const reject = this.handshakeReject;
+                if (this.handshakeTimer) {
+                    clearTimeout(this.handshakeTimer);
+                    this.handshakeTimer = undefined;
+                }
+                this.handshakeResolve = undefined;
+                this.handshakeReject = undefined;
+                try {
+                    await this.min_wrapper?.enqueueFrame(UD3MinIDs.COMMAND, [
+                        CMD_HELLO_ACK,
+                        MIN_HANDSHAKE_VERSION,
+                        (peerNonce >>> 24) & 0xff,
+                        (peerNonce >>> 16) & 0xff,
+                        (peerNonce >>> 8) & 0xff,
+                        peerNonce & 0xff,
+                        (serverNonce >>> 24) & 0xff,
+                        (serverNonce >>> 16) & 0xff,
+                        (serverNonce >>> 8) & 0xff,
+                        serverNonce & 0xff,
+                    ]);
+                    resolve();
+                } catch (error) {
+                    reject?.(error as Error);
+                }
+                return;
+            }
+            case CMD_HELLO_REQUIRED:
+                // The device rebooted or reset its session; start a new handshake.
+                if (!this.handshakeInProgress) {
+                    this.handshakeEstablished = false;
+                    this.min_wrapper?.resetSession();
+                    void this.performHandshake().catch((error) => {
+                        console.warn("MIN handshake restart failed:", error);
+                    });
+                }
+                return;
+            default:
+                return;
+        }
+    }
+
     private async init_min_wrapper(): Promise<void> {
         const sender = (data: number[]) => {
             if (this.isBootloading()) {
@@ -258,7 +394,9 @@ export abstract class MinConnection extends BootloadableConnection {
             });
         };
         const handler = async (id: number, data: number[]) => {
-            if (id === UD3MinIDs.MEDIA) {
+            if (id === UD3MinIDs.COMMAND) {
+                await this.handleMinCommand(data);
+            } else if (id === UD3MinIDs.MEDIA) {
                 if (data[0] === 0x78) {
                     this.sidConnection.setBusy(true);
                 } else if (data[0] === 0x6f) {

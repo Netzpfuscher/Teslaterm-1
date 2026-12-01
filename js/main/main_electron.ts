@@ -95,4 +95,27 @@ app.on("activate", () => {
     }
 });
 
+let disconnectingBeforeQuit = false;
+
+app.on('will-quit', (event: {preventDefault: () => void}) => {
+    if (disconnectingBeforeQuit) {
+        return;
+    }
+    // Load the connection module lazily: importing it at startup creates a
+    // cycle through init(), which can leave the app without a main window.
+    const connection = require("./connection/connection") as typeof import("./connection/connection");
+    const connectedCoils = connection.getConnectedCoils();
+    if (connectedCoils.length === 0) {
+        return;
+    }
+    event.preventDefault();
+    disconnectingBeforeQuit = true;
+    void Promise.all(connectedCoils.map(coil =>
+        connection.disconnectFrom(coil).catch(error => console.warn("Disconnect before quit failed:", error)),
+    )).finally(() => {
+        saveUIConfigNow();
+        app.quit();
+    });
+});
+
 app.on('will-quit', saveUIConfigNow);

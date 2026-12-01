@@ -54,6 +54,11 @@ export class MINTransceiver {
         return this.transport_fifo.enqueueFrame(min_id, payload);
     }
 
+    /** Drop local transport state without sending a RESET to the other side. */
+    public resetSession() {
+        this.resetTransport(false);
+    }
+
     public get_relative_fifo_size() {
         return this.transport_fifo.frames.length / TRANSPORT_MAX_WINDOW_SIZE;
     }
