@@ -18,7 +18,7 @@ import {
     UDPConnectionOptions,
 } from "../common/SingleConnectionOptions";
 import {CachedCoil, CoilMixerState, CoilSettings, FullUIConfig, SavedMixerState, SyncedUIConfig} from "../common/UIConfig";
-import {getOptionalUD3Connection, isMulticoil} from "./connection/connection";
+import {getOptionalUD3Connection} from "./connection/connection";
 import {getDefaultSerialPortForConfig} from "./connection/types/SerialCommon";
 import {ipcs} from "./ipc/IPCProvider";
 import {writeMidiWithMixerState} from "./midi/midi_file";
@@ -172,10 +172,9 @@ export function saveUIConfigNow() {
     if (configDirty) {
         fs.writeFile(FILENAME, JSON.stringify(getUIConfig(), undefined, 2), () => {});
         configDirty = false;
-        if (getUIConfig().syncedConfig.showmodeOptions.saveMixerToMIDI) {
-            writeMidiWithMixerState()
-                .catch((e) => console.error('Failed to save mixer settings to MIDI', e));
-        }
+        // The song's settings always go into the MIDI file too (only written if they changed)
+        writeMidiWithMixerState()
+            .catch((e) => console.error('Failed to save mixer settings to MIDI', e));
     }
 }
 
@@ -233,11 +232,7 @@ export function getDefaultVolumes(mediaFile: string): SavedMixerState {
             sidSpecialSettings: {},
         },
     };
-    if (isMulticoil()) {
-        return getUIConfig().mixerStateBySong[mediaFile] || emptyVolumes;
-    } else {
-        return emptyVolumes;
-    }
+    return getUIConfig().mixerStateBySong[mediaFile] || emptyVolumes;
 }
 
 function updateVolume(

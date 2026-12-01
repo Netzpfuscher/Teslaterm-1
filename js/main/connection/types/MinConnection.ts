@@ -22,6 +22,7 @@ export abstract class MinConnection extends BootloadableConnection {
     private actualUDFeatures: Map<string, string>;
     private connectionsToSetTTerm: TerminalHandle[] = [];
     private udName: string = undefined;
+    private uid: string | undefined = undefined;
     private sidMINChannel: number = UD3MinIDs.SID;
     // TODO not really right point for this...
     private qcwRamp: number[] = [];
@@ -162,6 +163,10 @@ export abstract class MinConnection extends BootloadableConnection {
         return this.udName;
     }
 
+    public getUID(): string | undefined {
+        return this.uid;
+    }
+
     protected abstract send(data: MINDataBuffer, onError: (err) => void): void;
 
     protected abstract registerListener(listener: (data: Buffer) => void): void;
@@ -278,7 +283,12 @@ export abstract class MinConnection extends BootloadableConnection {
                     }
                 }
             } else if (id === UD3MinIDs.EVENT && data[0] === EVENT_GET_INFO) {
-                this.udName = parseEventInfo(data).udName;
+                const info = parseEventInfo(data);
+                this.udName = info.udName;
+                // All zero or all ones: no real ID
+                const words = info.uniqueId.map((w) => w >>> 0);
+                const valid = words.some((w) => w !== 0) && words.some((w) => w !== 0xffffffff);
+                this.uid = valid ? words.map((w) => w.toString(16).padStart(8, '0')).join('') : undefined;
                 ipcs.coilMisc(this.getCoil()).sendUDName(this.getUDName());
             } else if (id === UD3MinIDs.QCW_RAMP) {
                 await ipcs.qcw(this.getCoil()).receiveRampFromCoil(

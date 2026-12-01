@@ -74,12 +74,6 @@ export class ShowSettingsDialog extends TTComponent<ShowSettingsProps, ShowSetti
                             label={'Skip initial silence in MIDI'}
                         />
                     </OverlayTrigger>
-                    <Form.Check
-                        type={'switch'}
-                        checked={settings.saveMixerToMIDI}
-                        onChange={(ev) => this.setSettings({saveMixerToMIDI: ev.target.checked})}
-                        label={'Save Mixer data to MIDI files'}
-                    />
                 </div>
             </div>
 
