@@ -61,6 +61,10 @@ export async function setPlayMode(mode: SliderPlayMode) {
     }
 }
 
+export function getMasterDuty() {
+    return masterDuty;
+}
+
 export async function setMasterDuty(fraction: number) {
     masterDuty = Math.max(0, Math.min(1, fraction));
     await resendAllOntimes();

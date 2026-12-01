@@ -7,6 +7,7 @@ import {PhysicalMixerConfig} from "../../../../common/Options";
 import {SurfaceAction, SurfaceColor, SurfaceStatus, SurfaceToggle} from "../../../../common/SurfaceTypes";
 import {getCoils} from "../../../connection/connection";
 import {IPCListenerRegistration, ipcs, processIPC} from "../../../ipc/IPCProvider";
+import {getMasterDuty, setMasterDuty} from "../../../ipc/sliders";
 import {PAN_CENTRE} from "../../../midi/MidiMessages";
 import {getUIConfig} from "../../../UIConfigHandler";
 import {media_state} from "../../media_player";
@@ -35,6 +36,10 @@ const SEEK_STEP_MS = 5000;
 // Jog wheel with Scrub on: song time per tick
 const SCRUB_MS_PER_TICK = 250;
 const FLIP_MS = 1600;
+// Flip tapped this often in a row (each tap short, all within the window): the window turns
+const FLIP_TAPS = 5;
+const FLIP_TAP_MAX_MS = 350;
+const FLIP_TAPS_WINDOW_MS = 2500;
 // Encoder ticks per program step (programs are a short list, one per tick is too fast)
 const PROGRAM_TICKS = 3;
 // Text longer than the LCD scrolls: it waits at the start, moves one character per step until its end (plus a little
@@ -107,6 +112,14 @@ export class XTouchSurface {
     private scrollTicks = 0;
     private scrubTicks = 0;
     private flipUntil = 0;
+    // While Flip is held, the master fader is the master duty (Music mode) instead of the master volume
+    private flipHeld = false;
+    private flipPressedAt = 0;
+    private flipChangedDuty = false;
+    private readonly flipTaps: number[] = [];
+    // Flip changed while the master fader was being touched: its values are ignored until it is let go (they belong
+    // to the other function and would make it jump)
+    private masterIgnoredUntilRelease = false;
 
     // What the device shows now (undefined: unknown, sent with the next render)
     private readonly sentFaders: number[] = [];
@@ -117,6 +130,7 @@ export class XTouchSurface {
     private readonly scrolling: Array<{text: string, since: number} | undefined> = [];
     private sentColors: string = '';
     private sentTimecode: string = '';
+    private sentTimecodeIsTime = true;
     private sentAssignment: string = '';
 
     constructor(config: PhysicalMixerConfig, mixer: MixerState) {
@@ -301,7 +315,8 @@ export class XTouchSurface {
             }
             colors.push(content.color);
         }
-        fader(MASTER_FADER, this.mixer.getFaderStatesFor('coilMaster').masterVolumePercent);
+        fader(MASTER_FADER, this.flipHeld ? getMasterDuty() * 100 :
+            this.mixer.getFaderStatesFor('coilMaster').masterVolumePercent);
         if (colors.join() !== this.sentColors) {
             this.sentColors = colors.join();
             out.push(colorMessage(colors));
@@ -316,7 +331,7 @@ export class XTouchSurface {
         led(Note.BANK_RIGHT, this.bankIndex < this.banks().length - 1);
         led(Note.CHANNEL_LEFT, this.page > 0);
         led(Note.CHANNEL_RIGHT, this.page < this.pageCount(bank) - 1);
-        led(Note.FLIP, Date.now() < this.flipUntil);
+        led(Note.FLIP, this.flipHeld || Date.now() < this.flipUntil);
         led(Note.SCRUB, this.scrub);
         const state = media_state.state;
         led(Note.PLAY, state === PlayerActivity.playing ? LED.on : state === PlayerActivity.paused ? LED.flash : LED.off);
@@ -324,16 +339,25 @@ export class XTouchSurface {
         led(Note.RECORD, media_state.cueMs !== undefined);
 
         // Displays
-        const assignment = bankID(bank) + (this.page > 0 ? '.' : '');
+        const assignment = this.flipHeld ? 'DU' : bankID(bank) + (this.page > 0 ? '.' : '');
         if (assignment !== this.sentAssignment) {
             this.sentAssignment = assignment;
             out.push(assignmentDigitMessage(0, assignment[0]), assignmentDigitMessage(1, assignment[1], this.page > 0));
         }
-        const timecode = this.timecodeText();
+        // While Flip is held: the master duty instead of the play time
+        const showsTime = !this.flipHeld;
+        if (showsTime !== this.sentTimecodeIsTime) {
+            // The dots differ between the two
+            this.sentTimecodeIsTime = showsTime;
+            this.sentTimecode = '';
+        }
+        const timecode = showsTime ? this.timecodeText() :
+            'DUTY' + `${(getMasterDuty() * 100).toFixed(1).replace('.', '')}`.padStart(6);
         for (let digit = 0; digit < 10; ++digit) {
             if (timecode[digit] !== this.sentTimecode[digit]) {
                 // Dots after minutes and seconds
-                out.push(timecodeDigitMessage(digit, timecode[digit], digit === 4 || digit === 6));
+                const dot = showsTime ? digit === 4 || digit === 6 : digit === 8;
+                out.push(timecodeDigitMessage(digit, timecode[digit], dot));
             }
         }
         this.sentTimecode = timecode;
@@ -384,7 +408,14 @@ export class XTouchSurface {
         this.sentFaders[index] = value;
         const volumePercent = faderToPercent(value);
         if (index === MASTER_FADER) {
-            this.mixer.updateVolume({}, {volumePercent}, false);
+            if (this.masterIgnoredUntilRelease) {
+                return;
+            } else if (this.flipHeld) {
+                this.flipChangedDuty = true;
+                setMasterDuty(volumePercent / 100).catch((e) => console.error('X-Touch: master duty', e));
+            } else {
+                this.mixer.updateVolume({}, {volumePercent}, false);
+            }
             return;
         }
         const fader = this.stripFader(index);
@@ -401,12 +432,19 @@ export class XTouchSurface {
             if (!pressed) {
                 // Let go: back to the value Teslaterm has (it may have changed meanwhile)
                 this.sentFaders[index] = undefined;
+                if (index === MASTER_FADER) {
+                    this.masterIgnoredUntilRelease = false;
+                }
             } else if (index < STRIPS) {
                 const fader = this.stripFader(index);
                 if (fader) {
                     this.flash(index, `${Math.round(fader.volume.volumePercent)} %`.padStart(6));
                 }
             }
+            return;
+        }
+        if (note === Note.FLIP) {
+            this.onFlip(pressed);
             return;
         }
         if (!pressed) {
@@ -461,12 +499,6 @@ export class XTouchSurface {
             case Note.CHANNEL_RIGHT:
                 this.page = Math.min(this.pageCount(this.currentBank()) - 1, this.page + 1);
                 break;
-            case Note.FLIP:
-                if (Date.now() >= this.flipUntil) {
-                    this.flipUntil = Date.now() + FLIP_MS;
-                    this.sendAction({kind: 'flip'});
-                }
-                break;
             case Note.SCRUB:
                 this.scrub = !this.scrub;
                 break;
@@ -503,6 +535,41 @@ export class XTouchSurface {
             case Note.DOWN:
                 await this.mixer.stepPlaylist(1);
                 break;
+        }
+    }
+
+    /**
+     * Held: the master fader sets the master duty (it moves there, and back to the master volume when Flip is let go).
+     * Tapped five times quickly: the window turns.
+     */
+    private onFlip(pressed: boolean) {
+        const now = Date.now();
+        if (this.flipHeld === pressed) {
+            return;
+        }
+        this.flipHeld = pressed;
+        // The motor goes to the other value
+        this.sentFaders[MASTER_FADER] = undefined;
+        if (this.touched[MASTER_FADER]) {
+            this.masterIgnoredUntilRelease = true;
+        }
+        if (pressed) {
+            this.flipPressedAt = now;
+            this.flipChangedDuty = false;
+            return;
+        }
+        if (now - this.flipPressedAt > FLIP_TAP_MAX_MS || this.flipChangedDuty) {
+            this.flipTaps.length = 0;
+            return;
+        }
+        this.flipTaps.push(now);
+        while (this.flipTaps.length > 0 && now - this.flipTaps[0] > FLIP_TAPS_WINDOW_MS) {
+            this.flipTaps.shift();
+        }
+        if (this.flipTaps.length >= FLIP_TAPS && now >= this.flipUntil) {
+            this.flipTaps.length = 0;
+            this.flipUntil = now + FLIP_MS;
+            this.sendAction({kind: 'flip'});
         }
     }
 
