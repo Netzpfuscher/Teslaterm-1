@@ -137,11 +137,9 @@ export function getCoilStatus(
     const make = (label: string, reason: string, shape: StatusShape, color: string, ready = false) =>
         ({label, reason, shape, color, ready});
     if (preview.simulated) {
-        return preview.playing ?
-            make('Previewing', 'Simulated: playing on the PC with the settings cached at the last connect',
-                'headphones', 'var(--tt-warn)') :
-            make('Simulated', 'Simulated from the settings cached at the last connect; it plays on the PC and ' +
-                'can\'t be armed', 'ring', 'var(--tt-sim)');
+        // One text whether a note sounds or not (switching texts flickered with short notes)
+        return make('Simulated', 'Simulated from the settings cached at the last connect; it plays on the PC and ' +
+            'can\'t be armed', 'headphones', 'var(--tt-sim)');
     }
     switch (coil.connection) {
         case ConnectionStatus.CONNECTING:
@@ -156,10 +154,8 @@ export function getCoilStatus(
     const hot = isHot(coil);
     const armed = coil.ud.busActive;
     if (preview.on && !coil.ud.killBitSet) {
-        return preview.playing ?
-            make('Previewing', 'Playing on the PC, the coil is not firing', 'headphones', 'var(--tt-warn)') :
-            make('Preview mode', 'Preview mode: plays on the PC, the coil does not fire', 'headphones',
-                'var(--tt-warn)');
+        return make('Preview mode', 'Preview mode: plays on the PC, the coil does not fire', 'headphones',
+            'var(--tt-warn)');
     } else if (coil.ud.killBitSet) {
         // The UD3's status bit is set for any fault for now (firmware to-do: separate kill bit and fault bits)
         return make(armed ? 'Armed · killed' : 'Killed', 'Kill bit set: the coil will not fire. "Reset kill" clears ' +
