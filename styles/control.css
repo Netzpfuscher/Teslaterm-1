@@ -1922,6 +1922,7 @@
 
 .tt-preview-badge {
     display: inline-flex;
+    font-variant-numeric: tabular-nums;
     align-items: center;
     gap: 6px;
     height: 34px;

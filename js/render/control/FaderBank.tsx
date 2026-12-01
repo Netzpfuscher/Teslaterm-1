@@ -141,10 +141,19 @@ export function PreviewToggle(props: {model: ScreenModel, coil: CoilInfo, big?: 
  * "n in preview" with a one-click way back to firing; shown in the top bar (compact: the action is in the hint) and
  * the master strip
  */
-export function PreviewBadge(props: {model: ScreenModel, className?: string, compact?: boolean}) {
+export function PreviewBadge(props: {
+    model: ScreenModel, className?: string, compact?: boolean,
+    // Keep its space while no coil is in preview (the strip keeps its size)
+    reserveSpace?: boolean,
+}) {
     const count = props.model.preview.sync.coils.length;
     if (count === 0) {
-        return null;
+        return props.reserveSpace ?
+            <span className={'tt-preview-badge tt-invisible ' + (props.className || '')} aria-hidden={true}>
+                <Icon name={'headphones'}/>0<span className={'tt-preview-badge-text'}>in preview</span>
+                {!props.compact && <span className={'tt-preview-badge-action'}>All back to coils</span>}
+            </span> :
+            null;
     }
     return <Hint
         placement={props.compact ? 'bottom' : undefined}
@@ -208,6 +217,11 @@ function CoilStrip(props: {model: ScreenModel, coil: CoilInfo}) {
                     Simulated · cached {cacheDate(model.preview.sync.cached[coil.id])}
                 </span>
             </Hint>)}
+        {!previewOn && !simulated &&
+            // Same space as the banner, so the strip doesn't change size when preview is switched on
+            <span className={'tt-strip-banner tt-invisible'} aria-hidden={true}>
+                <Icon name={'headphones'}/> Preview · not firing
+            </span>}
         <Hint hint={'Open the tab of this coil'}>
             <button type={'button'} className={'tt-strip-name'} onClick={() => model.openTab(coil.id)}>
                 {coilName(coil)} <Icon name={'chevron-right'}/>
@@ -330,7 +344,7 @@ function MasterStrip(props: {model: ScreenModel}) {
             </span>
         </Hint>
         <div className={'tt-strip-telemetry'}>{armed} armed · {live} live</div>
-        <PreviewBadge model={model} className={'tt-preview-badge-small'}/>
+        <PreviewBadge model={model} className={'tt-preview-badge-small'} reserveSpace/>
         <div className={'tt-strip-buttons'}>
             <Hint hint={'Mute all coils at once (the master volume stays where it is)'}>
                 <button
