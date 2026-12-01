@@ -13,7 +13,7 @@ import {media_state} from "../../media_player";
 import type {MixerState} from "../MixerState";
 import {AppleMidiSession, MidiMessage} from "./AppleMidiSession";
 import {
-    assignmentDigitMessage, buttonMessage, CC_JOG, CC_VPOT, colorMessage, FADER_MAX, faderMessage, lcdMessage, LED,
+    asciiText, assignmentDigitMessage, buttonMessage, CC_JOG, CC_VPOT, colorMessage, FADER_MAX, faderMessage, lcdMessage, LCD_WIDTH, LED,
     MASTER_FADER, Note, relativeTicks, RingMode, ringMessage, STRIPS, timecodeDigitMessage,
 } from "./MackieControl";
 
@@ -37,6 +37,12 @@ const SCRUB_MS_PER_TICK = 250;
 const FLIP_MS = 1600;
 // Encoder ticks per program step (programs are a short list, one per tick is too fast)
 const PROGRAM_TICKS = 3;
+// Text longer than the LCD scrolls: it waits at the start, moves one character per step until its end (plus a little
+// space) is visible, waits there and jumps back
+const SCROLL_HOLD_START_MS = 1500;
+const SCROLL_STEP_MS = 350;
+const SCROLL_HOLD_END_MS = 1200;
+const SCROLL_TRAILING_SPACES = 2;
 
 // Mute / solo / preview from the screen. Kept across surfaces (the screen only sends it when it changes).
 let status: SurfaceStatus = {coils: {}, tracks: {}};
@@ -105,6 +111,8 @@ export class XTouchSurface {
     private readonly sentLEDs = new Map<number, LED>();
     private readonly sentRings: number[] = [];
     private readonly sentLCD: string[] = [];
+    // Scrolling LCD lines: the text and when it appeared (index: line * STRIPS + strip)
+    private readonly scrolling: Array<{text: string, since: number} | undefined> = [];
     private sentColors: string = '';
     private sentTimecode: string = '';
     private sentAssignment: string = '';
@@ -209,7 +217,7 @@ export class XTouchSurface {
         const track = status.tracks[String(channel)];
         const content: StripContent = {
             bottom: flash ?? '',
-            color: ENCODER_COLORS[this.encoderMode],
+            color: ENCODER_COLORS[this.mode()],
             fader,
             // Tracks of one coil: Mute = the track does not play on that coil (routing)
             mute: bank.kind === 'coilChannels' ? fader.volume.muted : track?.muted ?? false,
@@ -222,7 +230,7 @@ export class XTouchSurface {
             content.color = 'white';
             return content;
         }
-        if (this.encoderMode === 'pan') {
+        if (this.mode() === 'pan') {
             const pan = this.mixer.getPan(channel);
             content.bottom = flash ?? panText(pan);
             content.ring = [RingMode.boostCut, 1 + Math.round((pan / 127) * 10), pan === PAN_CENTRE];
@@ -282,7 +290,7 @@ export class XTouchSurface {
             }
             for (const [line, text] of [[0, content.top], [1, content.bottom]] as const) {
                 const index = line * STRIPS + strip;
-                const shown = lcdMessage(strip, line, text);
+                const shown = lcdMessage(strip, line, this.scrolled(index, text));
                 const asString = shown.join(',');
                 if (this.sentLCD[index] !== asString) {
                     this.sentLCD[index] = asString;
@@ -299,8 +307,8 @@ export class XTouchSurface {
 
         // Keys
         const channelBank = bank.kind !== 'coils';
-        led(Note.ASSIGN_PAN, channelBank && this.encoderMode === 'pan');
-        led(Note.ASSIGN_INST, channelBank && this.encoderMode === 'program');
+        led(Note.ASSIGN_PAN, channelBank && this.mode() === 'pan');
+        led(Note.ASSIGN_PLUGIN, channelBank && this.mode() === 'program');
         led(Note.BANK_LEFT, this.bankIndex > 0);
         led(Note.BANK_RIGHT, this.bankIndex < this.banks().length - 1);
         led(Note.CHANNEL_LEFT, this.page > 0);
@@ -423,8 +431,11 @@ export class XTouchSurface {
             case Note.ASSIGN_PAN:
                 this.encoderMode = 'pan';
                 break;
-            case Note.ASSIGN_INST:
-                this.encoderMode = 'program';
+            case Note.ASSIGN_PLUGIN:
+                // The VMS program of the tracks, only for MIDI files
+                if (media_state.type === MediaFileType.midi) {
+                    this.encoderMode = 'program';
+                }
                 break;
             case Note.BANK_LEFT:
             case Note.BANK_RIGHT: {
@@ -516,7 +527,7 @@ export class XTouchSurface {
 
     private resetEncoder(strip: number) {
         const fader = this.stripFader(strip);
-        if (fader && this.currentBank().kind !== 'coils' && this.encoderMode === 'pan' &&
+        if (fader && this.currentBank().kind !== 'coils' && this.mode() === 'pan' &&
             typeof fader.key.channel === 'number') {
             this.mixer.setPanForChannel(fader.key.channel, PAN_CENTRE);
             this.flash(strip, panText(PAN_CENTRE));
@@ -542,7 +553,7 @@ export class XTouchSurface {
         if (typeof key.channel !== 'number') {
             return;
         }
-        if (this.encoderMode === 'pan') {
+        if (this.mode() === 'pan') {
             const pan = Math.max(0, Math.min(127, this.mixer.getPan(key.channel) + ticks));
             this.mixer.setPanForChannel(key.channel, pan);
             this.flash(strip, panText(pan));
@@ -582,6 +593,31 @@ export class XTouchSurface {
             }
             this.scrubTicks = 0;
         }
+    }
+
+    /** What the encoders of track strips do: programs only while a MIDI file is loaded, otherwise pan */
+    private mode(): EncoderMode {
+        return this.encoderMode === 'program' && media_state.type === MediaFileType.midi ? 'program' : 'pan';
+    }
+
+    /** The part of a text that fits the LCD now; longer texts scroll through slowly */
+    private scrolled(index: number, text: string) {
+        const ascii = asciiText(text);
+        if (ascii.length <= LCD_WIDTH) {
+            this.scrolling[index] = undefined;
+            return ascii;
+        }
+        let entry = this.scrolling[index];
+        if (!entry || entry.text !== ascii) {
+            entry = this.scrolling[index] = {since: Date.now(), text: ascii};
+        }
+        const padded = ascii + ' '.repeat(SCROLL_TRAILING_SPACES);
+        const steps = padded.length - LCD_WIDTH;
+        const cycle = SCROLL_HOLD_START_MS + steps * SCROLL_STEP_MS + SCROLL_HOLD_END_MS;
+        const t = (Date.now() - entry.since) % cycle;
+        const offset = t < SCROLL_HOLD_START_MS ? 0 :
+            Math.min(steps, Math.floor((t - SCROLL_HOLD_START_MS) / SCROLL_STEP_MS) + 1);
+        return padded.slice(offset, offset + LCD_WIDTH);
     }
 
     private flash(strip: number, text: string) {
