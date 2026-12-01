@@ -27,7 +27,8 @@ export function playingEventTime(): number | undefined {
 /**
  * Plays a MIDI file in real time: every event is due at its absolute time from the tempo map, so timing doesn't drift.
  * Supports pause, resume and seek; after a seek the state of every channel (programs, controllers, pitch bend) is
- * sent again ("chased") so the song continues with the right sounds.
+ * sent again ("chased") so the song continues with the right sounds. Notes that started before the new position and
+ * are still held there start again when playback continues from it (e.g. from a cue point in the middle of a note).
  */
 export class MidiPlayer {
     public readonly tempo: TempoMap;
@@ -101,9 +102,12 @@ export class MidiPlayer {
 
     public resume() {
         if (this.pausedAt !== undefined) {
-            this.wallAtZero = Date.now() - this.pausedAt;
+            const position = this.pausedAt;
+            this.wallAtZero = Date.now() - position;
             this.pausedAt = undefined;
             this.active = true;
+            // Pausing silenced the notes that were on
+            this.playHeldNotes(position);
             this.schedule();
         }
     }
@@ -116,6 +120,7 @@ export class MidiPlayer {
         this.seekInternal(target);
         if (playing) {
             this.wallAtZero = Date.now() - target;
+            this.playHeldNotes(target);
             this.schedule();
         } else {
             this.pausedAt = target;
@@ -161,6 +166,23 @@ export class MidiPlayer {
         this.nextIndex = index;
         for (const event of [...programs.values(), ...controllers.values(), ...bends.values()]) {
             this.playCallback(event);
+        }
+    }
+
+    /** Note on for every note that started before `position` and is still held there */
+    private playHeldNotes(position: number) {
+        const held = new Map<string, MidiEvent>();
+        for (let i = 0; i < this.events.length && this.events[i].ms < position; i++) {
+            const event = this.events[i].event;
+            if (event.type === 'noteOn' && event.velocity > 0) {
+                held.set(`${event.channel}:${event.noteNumber}`, event);
+            } else if (event.type === 'noteOff' || event.type === 'noteOn') {
+                held.delete(`${event.channel}:${event.noteNumber}`);
+            }
+        }
+        const due = this.wallAtZero + position;
+        for (const event of held.values()) {
+            eventTime.run(due, () => this.playCallback(event));
         }
     }
 
