@@ -63,6 +63,8 @@ export interface SavedMixerState {
     channelPrograms: string[];
     // Pan per MIDI channel set by the user (CC 10 value 0..127), overrides the file's own pan
     channelPans?: number[];
+    // Cue point in ms (songs that can jump, MIDI): loading and stopping the song go there
+    cueMs?: number;
 }
 
 export interface FullUIConfig {

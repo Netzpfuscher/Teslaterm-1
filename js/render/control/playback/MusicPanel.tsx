@@ -18,6 +18,7 @@ import {
     BarRuler, clampWindow, defaultWindow, NoteLane, Playhead, TrackViewWindow, ZoomBar, zoomWindow,
 } from "./TrackView";
 import {isTyping} from "../MainScreen";
+import {useSurfaceScroll} from "../SurfaceBridge";
 import {MidiSourceSelect} from "../sliders/MidiSourceSelect";
 
 /** Track mute/solo, kept in the UI; the effective mute is sent to the mixer */
@@ -287,6 +288,32 @@ export function PlayPauseButton(props: {media: MediaState, className?: string}) 
     </Hint>;
 }
 
+/**
+ * Cue point: the song goes back there when it is loaded or stopped (Stop twice: the real start). Sets the cue at the
+ * current position; at the cue point itself it removes it. Also the Record key of the X-Touch.
+ */
+function CueButton(props: {media: MediaState, position: number | undefined}) {
+    const {media, position} = props;
+    const cue = media.cueMs;
+    const atCue = cue !== undefined && position !== undefined && Math.abs(position - cue) < 250;
+    const hint = !media.canSeek ? 'Cue points need a song that can jump around in (MIDI files)' :
+        atCue ? `Remove the cue point at ${formatTime(cue)}` :
+            cue !== undefined ? `Move the cue point (now at ${formatTime(cue)}) to the current position. Loading and ` +
+                'stopping the song go to the cue point, Stop twice to the real start.' :
+                'Set a cue point at the current position: loading and stopping the song go there, Stop twice to the ' +
+                'real start.';
+    return <Hint hint={hint}>
+        <button
+            type={'button'}
+            className={'tt-transport-btn' + (cue !== undefined ? ' tt-transport-on' : '')}
+            aria-label={atCue ? 'Remove cue point' : 'Set cue point'}
+            aria-pressed={cue !== undefined}
+            disabled={!media.canSeek || position === undefined}
+            onClick={() => actions.setCue(atCue ? undefined : position)}
+        ><Icon name={cue !== undefined ? 'bookmark-fill' : 'bookmark'}/></button>
+    </Hint>;
+}
+
 function Transport(props: {model: ScreenModel}) {
     const {media, songs, timeline} = props.model;
     const playing = isPlaying(media);
@@ -317,15 +344,17 @@ function Transport(props: {model: ScreenModel}) {
             ><Icon name={'skip-start-fill'}/></button>
         </Hint>
         <PlayPauseButton media={media}/>
-        <Hint hint={'Stop (Space)'}>
+        <Hint hint={media.cueMs !== undefined ?
+            'Stop (Space): back to the cue point. Press again while stopped for the real start.' : 'Stop (Space)'}>
             <button
                 type={'button'}
                 className={'tt-transport-btn'}
                 aria-label={'Stop'}
-                disabled={!active}
+                disabled={!active && !(media.canSeek && position)}
                 onClick={actions.stopMedia}
             ><Icon name={'stop-fill'}/></button>
         </Hint>
+        <CueButton media={media} position={position}/>
         <Hint hint={songs.loop ? 'Loop is on: the song starts again when it ends' : 'Loop: play the song again when it ends'}>
             <button
                 type={'button'}
@@ -638,6 +667,10 @@ function TrackList(props: MusicPanelProps) {
     const [view, setView] = useState<TrackViewWindow>(() => defaultWindow(timeline));
     useEffect(() => setView(defaultWindow(timeline)), [timeline]);
     const lanes = !!timeline && timeline.durationMs > 0 && width >= MIN_WIDTH_FOR_LANES;
+    // X-Touch jog wheel (Scrub off): scrolls the lanes, 1/32 of the visible part per tick
+    useSurfaceScroll((ticks) => setView((old) => clampWindow(timeline, {
+        lengthMs: old.lengthMs, startMs: old.startMs + ticks * old.lengthMs / 32,
+    })), lanes);
     const [headWidth, setHeadWidth] = useStoredState('tt.tracks.headWidth', TRACK_HEAD_WIDTH);
     // Clicking or dragging over the lanes moves the song position (only while not playing; no sound)
     const playing = isPlaying(model.media);

@@ -8,6 +8,7 @@ import {TTConfig} from "./TTConfig";
 import {SyncedUIConfig} from "./UIConfig";
 import {FullVMSData} from "./vms/VMS";
 import {StereoSettings} from "./Stereo";
+import {SurfaceAction} from "./SurfaceTypes";
 
 // The type parameter is purely a compile-time safeguard to make sure both sides agree on what data should be sent over
 // this channel
@@ -54,6 +55,8 @@ export const IPC_CONSTANTS_TO_RENDERER = {
         uploadProblems: makeKey<VMSUploadProblem[]>('vms-upload-problems'),
     },
     redrawMedia: makeKey<MediaState>('scope-draw-media'),
+    // Control surface (X-Touch) keys that act on screen state
+    surfaceAction: makeKey<SurfaceAction>('surface-action'),
     registerCoil: makeKey<[coil: CoilID, multicoil: boolean]>('register-coil'),
     script: {
         requestConfirm: makeKey<ConfirmationRequest>('script-request-confirm'),
@@ -181,6 +184,8 @@ export interface MediaState {
     // The loaded song can be paused / jumped around in (MIDI)
     readonly canPause?: boolean;
     readonly canSeek?: boolean;
+    // Cue point of the song (ms): loading and stopping go there
+    readonly cueMs?: number;
     // .sid files: composer, release info and subtunes
     readonly sidInfo?: SidInfo;
     // The song may go on after durationMs (a SID tune still playing at the end of the preview scan, e.g. a loop)

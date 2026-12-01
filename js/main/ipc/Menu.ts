@@ -89,7 +89,8 @@ export class CommonMenuIPC {
     constructor(processIPC: MainIPC) {
         this.processIPC = processIPC;
         processIPC.on(IPC_CONSTANTS_TO_MAIN.menu.startMedia, () => media_state.startPlaying());
-        processIPC.on(IPC_CONSTANTS_TO_MAIN.menu.stopMedia, () => media_state.stopPlaying());
+        processIPC.on(IPC_CONSTANTS_TO_MAIN.menu.stopMedia, () => media_state.stopButton());
+        processIPC.on(IPC_CONSTANTS_TO_MAIN.menu.setCue, (ms) => media_state.setCue(ms));
         processIPC.on(IPC_CONSTANTS_TO_MAIN.menu.pauseMedia, () => media_state.pausePlaying());
         processIPC.on(IPC_CONSTANTS_TO_MAIN.menu.seekMedia, (ms) => media_state.seek(ms));
     }

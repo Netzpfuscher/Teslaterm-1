@@ -304,6 +304,21 @@ export function updateDefaultPan(mediaFile: string, channel: ChannelID, pan: num
     configDirty = true;
 }
 
+/** Cue point of a song (undefined: none) */
+export function setSongCue(mediaFile: string, cueMs: number | undefined) {
+    if (!mediaFile) {
+        return;
+    }
+    const newDefaults: SavedMixerState = {...getDefaultVolumes(mediaFile)};
+    if (cueMs === undefined) {
+        delete newDefaults.cueMs;
+    } else {
+        newDefaults.cueMs = Math.max(0, Math.round(cueMs));
+    }
+    uiConfig.mixerStateBySong[mediaFile] = newDefaults;
+    configDirty = true;
+}
+
 export function updateDefaultProgram(mediaFile: string, channel: ChannelID, programID: number) {
     if (!mediaFile) {
         return;

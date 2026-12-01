@@ -5,6 +5,7 @@ import {StereoSettings} from "./Stereo";
 import {ConnectRequest} from "./ConnectionConfig";
 import {ChannelID, FaderID} from "./IPCConstantsToRenderer";
 import {SyncedUIConfig} from "./UIConfig";
+import {SurfaceStatus} from "./SurfaceTypes";
 
 // The type parameter is purely a compile-time safeguard to make sure both sides agree on what data should be sent over
 // this channel
@@ -48,6 +49,8 @@ export const IPC_CONSTANTS_TO_MAIN = {
         pauseMedia: makeKey<undefined>('pause-media'),
         // Jump to a song position in ms (MIDI)
         seekMedia: makeKey<number>('seek-media'),
+        // Cue point of the loaded song at this position (ms), undefined removes it
+        setCue: makeKey<number | undefined>('set-media-cue'),
     },
     midiMessage: makeKey<Uint8Array>('midi-message'),
     playback: {
@@ -96,6 +99,8 @@ export const IPC_CONSTANTS_TO_MAIN = {
         setSimulated: makeKey<[CoilID, boolean]>('preview-set-simulated'),
     },
     requestFullSync: makeKey<undefined>('request-full-sync'),
+    // Mute, solo and preview of the coils and tracks for the control surface (X-Touch)
+    surfaceStatus: makeKey<SurfaceStatus>('surface-status'),
     script: {
         confirmOrDeny: makeKey<ConfirmReply>('script-confirm'),
         startScript: makeKey<undefined>('start-script'),

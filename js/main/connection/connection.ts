@@ -7,7 +7,7 @@ import {FlightEventType} from "../../common/FlightRecorderTypes";
 import {ConnectionStatus, ToastSeverity} from "../../common/IPCConstantsToRenderer";
 import {PlayerActivity} from "../../common/MediaTypes";
 import {ConnectRequest, toUD3Options} from "../../common/ConnectionConfig";
-import {AdvancedOptions, PhysicalMixerType} from "../../common/Options";
+import {AdvancedOptions} from "../../common/Options";
 import {MultiConnectionOptions, SingleConnectionOptions} from "../../common/SingleConnectionOptions";
 import {sleep} from "../../common/helper";
 import {ipcs} from "../ipc/IPCProvider";
@@ -208,12 +208,8 @@ export async function connectToCoils(request: ConnectRequest) {
     setUIConfig({advancedOptions: request.advanced, connectionList: request.targets});
     const ud3Options = request.targets.map(toUD3Options);
     if (ud3Options.length === 1) {
-        // The physical mixer is only shown/useful in show mode. Do not change the stored setting though.
-        const advanced: AdvancedOptions = {
-            ...request.advanced,
-            mixerOptions: {...request.advanced.mixerOptions, type: PhysicalMixerType.none},
-        };
-        await singleConnect({...ud3Options[0], advanced});
+        // The X-Touch works with a single coil too (transport, playlist, coil and track faders)
+        await singleConnect({...ud3Options[0], advanced: request.advanced});
     } else {
         await multiConnect({advanced: request.advanced, ud3Options});
     }

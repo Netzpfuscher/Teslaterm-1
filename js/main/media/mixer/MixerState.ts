@@ -98,6 +98,11 @@ export class MixerState {
         this.syncFaderStatesToRenderer();
     }
 
+    /** Pan of a channel (CC 10 value): the user's, the file's or the centre */
+    public getPan(channel: ChannelID): number {
+        return this.panByVoice.get(channel) ?? PAN_CENTRE;
+    }
+
     public getPanOverride(channel: ChannelID): number | undefined {
         return this.userPans.has(channel) ? this.panByVoice.get(channel) : undefined;
     }
@@ -187,9 +192,26 @@ export class MixerState {
         this.sendSongList();
     }
 
+    /** Loads the previous / next song of the playlist; stops at the ends (no wrapping) */
+    public async stepPlaylist(step: number) {
+        const {current, songs} = this.playlist.getSyncState();
+        const next = Math.max(0, Math.min(songs.length - 1, current + step));
+        if (songs.length > 0 && next !== current) {
+            await this.setPlaylistIndex(next);
+        }
+    }
+
     public updatePhysicalMixer() {
-        this.physicalMixer.movePhysicalSliders(this.getFaderStates());
-        this.physicalMixer.updateLayer(this.currentLayer);
+        this.physicalMixer.refresh();
+    }
+
+    /** The faders of a layer, independent of the layer shown on screen (control surface banks) */
+    public getFaderStatesFor(layer: MixerLayer) {
+        return this.volumes.getFaderStates(
+            layer,
+            this.nameByVoice,
+            media_state.type === MediaFileType.midi && this.programByVoice,
+        );
     }
 
     public resetBeforeSongLoad() {

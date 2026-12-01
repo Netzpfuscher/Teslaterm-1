@@ -773,6 +773,21 @@
     background: var(--tt-sunken);
 }
 
+/* Cue point marker (songs go back there when loaded or stopped) */
+.tt-progress {
+    position: relative;
+}
+
+.tt-progress-cue {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    transform: translateX(-50%);
+    background: var(--tt-warn-strong);
+    pointer-events: none;
+}
+
 .tt-progress-played {
     height: 100%;
     border-radius: 5px 0 0 5px;
@@ -2265,3 +2280,24 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
 .tt-submenu { margin: 0 6px 4px 18px; border-left: 2px solid var(--tt-border-strong); }
 .tt-submenu .dropdown-item { padding-left: 10px; }
 .tt-invisible { visibility: hidden; }
+
+/* X-Touch Flip key: the whole window turns once (SurfaceBridge.ts) */
+@keyframes tt-flip-turn {
+    from {
+        transform: perspective(2400px) rotateY(0deg);
+    }
+    to {
+        transform: perspective(2400px) rotateY(360deg);
+    }
+}
+
+#root.tt-flip {
+    animation: tt-flip-turn 1.4s ease-in-out;
+    transform-origin: 50% 50%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #root.tt-flip {
+        animation-duration: 0.01s;
+    }
+}

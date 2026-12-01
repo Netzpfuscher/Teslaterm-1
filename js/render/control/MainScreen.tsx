@@ -20,6 +20,7 @@ import {useDropCallback} from "../ScreenWithDrop";
 import {SongTimeline} from "../../common/SongTimeline";
 import {usePreview} from "../preview/TwinHost";
 import {useIPCListener} from "../TTComponent";
+import {useSurfaceBridge} from "./SurfaceBridge";
 import {useConfirm} from "../TTWidgets";
 import {actions} from "./Actions";
 import {CoilPanel} from "./CoilPanel";
@@ -295,6 +296,9 @@ export function MainScreen(props: MainScreenProps) {
         timeline,
         ui,
     };
+
+    // X-Touch: its Mute / Solo / Rec keys act on the screen's state, and see it
+    useSurfaceBridge(model, trackUI, setTrackUI);
 
     // E-stop and flight log (saved from the top bar menu; alarms are common, so there is no prompt to save one)
     const emergencyStop = () => {

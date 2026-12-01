@@ -1,0 +1,40 @@
+import {CoilID} from "./constants";
+
+/*
+ * The control surface (Behringer X-Touch, main/media/mixer/xtouch) and the screen: mute, solo and preview of coils and
+ * tracks are screen state, so the surface asks the screen to toggle them and the screen reports them back.
+ */
+
+// The X-Touch's scribble strip backlights
+export type SurfaceColor = 'off' | 'red' | 'green' | 'yellow' | 'blue' | 'magenta' | 'cyan' | 'white';
+
+export interface SurfaceStripStatus {
+    // Muted by hand (not by another strip's solo)
+    muted: boolean;
+    solo: boolean;
+    // Coil: plays on the PC instead of firing (or simulated); track: listened to on the PC
+    preview: boolean;
+}
+
+export interface SurfaceCoilStatus extends SurfaceStripStatus {
+    name: string;
+    // Short state for the display (at most 7 characters) and its colour, like the status on the screen
+    state: string;
+    color: SurfaceColor;
+}
+
+export interface SurfaceStatus {
+    coils: {[coil: number]: SurfaceCoilStatus};
+    // By track (channel) id as a string
+    tracks: {[track: string]: SurfaceStripStatus};
+}
+
+export type SurfaceToggle = 'mute' | 'solo' | 'preview';
+
+export type SurfaceAction =
+    {kind: 'toggle', what: SurfaceToggle, coil: CoilID} |
+    {kind: 'toggle', what: SurfaceToggle, track: string} |
+    // Jog wheel without scrub: scroll the song view (ticks, positive = later)
+    {kind: 'scroll', ticks: number} |
+    // The Flip key
+    {kind: 'flip'};

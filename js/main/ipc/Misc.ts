@@ -131,6 +131,7 @@ export class CommonMiscIPC {
                 durationMs: media_state.durationMs,
                 canPause: media_state.canPause,
                 canSeek: media_state.canSeek,
+                cueMs: media_state.cueMs,
                 positionAt: Date.now(),
                 positionMs: media_state.positionMs,
                 sidInfo: media_state.sidInfo,

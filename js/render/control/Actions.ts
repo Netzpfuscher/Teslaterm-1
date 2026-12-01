@@ -58,4 +58,5 @@ export const actions = {
     // Keeps the position; Play continues from there (MIDI)
     pauseMedia: () => processIPC.send(IPC_CONSTANTS_TO_MAIN.menu.pauseMedia, undefined),
     seekMedia: (ms: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.menu.seekMedia, ms),
+    setCue: (ms: number | undefined) => processIPC.send(IPC_CONSTANTS_TO_MAIN.menu.setCue, ms),
 };

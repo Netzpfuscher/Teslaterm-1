@@ -19,7 +19,7 @@ import {clearMidiFile, currentMidiFile, guessMicrosecondsPerQuarter, loadMidiFil
 import * as scripting from "../scripting";
 import {clearSidFile, loadSidFile} from "../sid/sid";
 import {songSettingsKey} from "./SongSettingsKey";
-import {getDefaultVolumes, getUIConfig, overwriteStoredMixerState} from "../UIConfigHandler";
+import {getDefaultVolumes, getUIConfig, overwriteStoredMixerState, setSongCue} from "../UIConfigHandler";
 import {MixerState} from "./mixer/MixerState";
 
 export function isSID(type: MediaFileType): boolean {
@@ -173,10 +173,40 @@ export class PlayerState {
         return this.durationMs !== undefined ? this.durationMs * this.progress / 100 : undefined;
     }
 
+    /** Cue point of the loaded song (ms), only for songs that can jump (MIDI). Loading and stopping go there. */
+    public get cueMs(): number | undefined {
+        if (!this.canSeek || !this.settingsKey) {
+            return undefined;
+        }
+        const cue = getDefaultVolumes(this.settingsKey).cueMs;
+        return cue !== undefined && (this.durationMs === undefined || cue < this.durationMs) ? cue : undefined;
+    }
+
+    /** Sets the cue point to the current position, or removes it (undefined) */
+    public setCue(ms: number | undefined) {
+        if (!this.canSeek || !this.settingsKey) {
+            return;
+        }
+        setSongCue(this.settingsKey, ms);
+        ipcs.misc.updateMediaInfo();
+    }
+
+    /**
+     * The Stop button: stops playback (back to the cue point, if the song has one). While stopped it goes to the real
+     * start of the song, so pressing Stop twice always gets there.
+     */
+    public stopButton() {
+        if (this.state !== PlayerActivity.idle) {
+            this.stopPlaying();
+        } else if (this.canSeek && this.startAtMs !== 0) {
+            this.seek(0);
+        }
+    }
+
     /** Where the next start begins (MIDI: a position chosen while stopped) */
     public takeStartPosition() {
         const result = this.startAtMs;
-        this.startAtMs = 0;
+        this.startAtMs = this.cueMs ?? 0;
         return result;
     }
 
@@ -220,6 +250,7 @@ export class PlayerState {
         const loadedState = adjustMixerState(mixerBaseState);
         applyMixerState(loadedState);
         overwriteStoredMixerState(this.settingsKey, loadedState.faders);
+        this.goToCue();
     }
 
     public async startPlaying(): Promise<void> {
@@ -255,9 +286,8 @@ export class PlayerState {
             return;
         }
         this.stopCallback();
-        this.startAtMs = 0;
-        this.progress = 0;
         this.setState(PlayerActivity.idle);
+        this.goToCue();
         ipcs.misc.updateMediaInfo();
         scripting.onMediaStopped();
     }
@@ -303,6 +333,13 @@ export class PlayerState {
         const index = this.listeners.indexOf(mediaUpdateCallback);
         this.listeners[index] = this.listeners[this.listeners.length - 1];
         this.listeners.pop();
+    }
+
+    // Stopped: the next start begins at the cue point (or the start)
+    private goToCue() {
+        const cue = this.cueMs ?? 0;
+        this.startAtMs = cue;
+        this.progress = this.durationMs ? 100 * cue / this.durationMs : 0;
     }
 
     private setState(state: PlayerActivity) {

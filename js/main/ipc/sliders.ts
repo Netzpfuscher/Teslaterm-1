@@ -179,6 +179,23 @@ export class SlidersIPC {
         return this.state.burstOfftime;
     }
 
+    public get dutyFraction() {
+        return this.state.dutyFraction;
+    }
+
+    public get maxDutyPercent() {
+        return this.state.maxDutyPercent;
+    }
+
+    /** Duty from the control surface: sent with the next slider batch, like the on-screen fader */
+    public queueDutyFraction(fraction: number) {
+        const value = Math.max(0, Math.min(1, fraction));
+        // Right away, so that the next encoder step builds on it
+        this.state.dutyFraction = value;
+        const key = getToMainIPCPerCoil(this.coil).sliders.setDutyFraction.channel;
+        this.delayedCommands.set(key, () => this.setDutyFraction(value));
+    }
+
     public async setAbsoluteOntime(val: number) {
         this.state.ontimeAbs = val;
         await this.commands.setOntime(this.state.ontime);
