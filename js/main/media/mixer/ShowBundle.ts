@@ -1,5 +1,6 @@
 import JSZip from "jszip";
 import * as path from "path";
+import {songSettingsKey} from "../SongSettingsKey";
 import {DroppedFile} from "../../../common/IPCConstantsToMain";
 import {EndOfSongMode} from "../../../common/MixerTypes";
 import {SavedMixerState} from "../../../common/UIConfig";
@@ -37,10 +38,6 @@ export interface LoadedShow {
     loop?: boolean;
 }
 
-/** The title the mixer settings of a song are stored under (MIDI: the file name without extension) */
-function settingsKey(name: string) {
-    return path.basename(name).replace(/\.[^.]*$/, '');
-}
 
 export async function buildShowBundle(songs: DroppedFile[], endMode: EndOfSongMode, loop: boolean): Promise<Uint8Array> {
     const zip = new JSZip();
@@ -51,7 +48,7 @@ export async function buildShowBundle(songs: DroppedFile[], endMode: EndOfSongMo
         const file = `songs/${String(i + 1).padStart(2, '0')} ${path.basename(song.name)}`;
         zip.file(file, song.bytes);
         show.songs.push({file, name: path.basename(song.name)});
-        const key = settingsKey(song.name);
+        const key = songSettingsKey(song);
         if (stored[key]) {
             show.settings[key] = stored[key];
         }

@@ -18,6 +18,7 @@ import {CommonMenuIPC} from "../ipc/Menu";
 import {clearMidiFile, currentMidiFile, guessMicrosecondsPerQuarter, loadMidiFile} from "../midi/midi_file";
 import * as scripting from "../scripting";
 import {clearSidFile, loadSidFile} from "../sid/sid";
+import {songSettingsKey} from "./SongSettingsKey";
 import {getDefaultVolumes, getUIConfig, overwriteStoredMixerState} from "../UIConfigHandler";
 import {MixerState} from "./mixer/MixerState";
 
@@ -154,6 +155,9 @@ export class PlayerState {
     }
 
     /** Song position in ms (estimated from the progress for players without exact positions) */
+    // Key of the loaded song's settings (MixerState, show bundles), see SongSettingsKey.ts
+    public settingsKey: string = '';
+
     // Position reported by a player without controls (SID: time since the first frame)
     public externalPositionMs?: number;
 
@@ -200,6 +204,7 @@ export class PlayerState {
         this.titleInt = title;
         this.typeInt = type;
         this.currentFileInt = file;
+        this.settingsKey = songSettingsKey(file);
         this.startCallback = startCallback;
         this.stopCallback = stopCallback;
         this.progress = 0;
@@ -211,10 +216,10 @@ export class PlayerState {
                 await getUD3Connection(coil).setSynthByFiletype(type, false);
             }
         });
-        const mixerBaseState = structuredClone(getDefaultVolumes(title));
+        const mixerBaseState = structuredClone(getDefaultVolumes(this.settingsKey));
         const loadedState = adjustMixerState(mixerBaseState);
         applyMixerState(loadedState);
-        overwriteStoredMixerState(this.title, loadedState.faders);
+        overwriteStoredMixerState(this.settingsKey, loadedState.faders);
     }
 
     public async startPlaying(): Promise<void> {

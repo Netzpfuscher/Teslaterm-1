@@ -56,7 +56,7 @@ export class MixerState {
 
     public setProgramForChannel(channel: ChannelID, program: number) {
         this.programByVoice.set(channel, program);
-        updateDefaultProgram(media_state.title, channel, program);
+        updateDefaultProgram(media_state.settingsKey, channel, program);
         sendProgramChange(channel, getForcedProgram() ?? program)
             .catch((x) => console.error('Sending program change', x));
         this.syncFaderStatesToRenderer();
@@ -89,7 +89,7 @@ export class MixerState {
         this.panByVoice.set(channel, value);
         this.userPans.add(channel);
         if (save) {
-            updateDefaultPan(media_state.title, channel, value);
+            updateDefaultPan(media_state.settingsKey, channel, value);
         }
         sendPan(channel, value).catch((x) => console.error('Sending pan', x));
         this.syncFaderStatesToRenderer();
@@ -140,7 +140,7 @@ export class MixerState {
         this.volumes.applyVolumeUpdate(key, update);
         this.markForUpdate(key);
         if (updateDefault) {
-            updateDefaultVolumes(media_state.title, key, update);
+            updateDefaultVolumes(media_state.settingsKey, key, update);
         }
     }
 

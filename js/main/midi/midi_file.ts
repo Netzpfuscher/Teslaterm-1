@@ -135,7 +135,7 @@ export async function writeMidiWithMixerState() {
     if (!currentMidiSource || !currentMidiFile) {
         return;
     }
-    const mixerData = getDefaultVolumes(media_state.title);
+    const mixerData = getDefaultVolumes(media_state.settingsKey);
     const previous = getStoredMixerData(currentMidiFile);
     // Coils in the file that aren't connected now keep their entries; connected ones get their current settings
     const coils: StoredCoil[] = [...(previous?.coils || [])];
