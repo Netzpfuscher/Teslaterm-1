@@ -16,6 +16,7 @@ import {updateDefaultPan, updateDefaultProgram, updateDefaultVolumes} from "../.
 import {isSID, media_state, setSongFinishedHandler} from "../media_player";
 import {NUM_SPECIFIC_FADERS, VolumeMap} from "../VolumeMap";
 import {makeMixer, PhysicalMixer} from "./PhysicalMixer";
+import {SendThrottle} from "../../SendThrottle";
 import {Playlist} from "./Playlist";
 import {buildShowBundle, LoadedShow} from "./ShowBundle";
 
@@ -32,6 +33,7 @@ export class MixerState {
     private readonly changedVolumes = new Map<VolumeChannel, Set<CoilID>>();
     private readonly playlist = new Playlist();
     private readonly physicalMixer: PhysicalMixer;
+    private readonly panThrottle = new SendThrottle<ChannelID>();
 
     constructor(config: PhysicalMixerConfig) {
         this.physicalMixer = makeMixer(config, this);
@@ -91,7 +93,8 @@ export class MixerState {
         if (save) {
             updateDefaultPan(media_state.settingsKey, channel, value);
         }
-        sendPan(channel, value).catch((x) => console.error('Sending pan', x));
+        // Turning the knob sends many values; to the coils at most every 20 ms
+        this.panThrottle.run(channel, () => sendPan(channel, value).catch((x) => console.error('Sending pan', x)));
         this.syncFaderStatesToRenderer();
     }
 
