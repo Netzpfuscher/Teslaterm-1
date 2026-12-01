@@ -2,6 +2,7 @@ import {convertBufferToString, Endianness, from_32_bit_bytes} from "../../../com
 
 export enum UD3MinIDs {
     WATCHDOG = 10,
+    COMMAND = 12,
     MEDIA = 20,
     SID = 21,
     SOCKET = 13,
@@ -15,6 +16,12 @@ export enum UD3MinIDs {
 
 export const SYNTH_CMD_FLUSH = 0x01;
 export const EVENT_GET_INFO = 1;
+
+export const CMD_HELLO_SYN = 0x10;
+export const CMD_HELLO_SYN_ACK = 0x11;
+export const CMD_HELLO_ACK = 0x12;
+export const CMD_HELLO_REQUIRED = 0x13;
+export const MIN_HANDSHAKE_VERSION = 1;
 
 export function parseEventInfo(fullMinPacket: number[]) {
     // https://github.com/Netzpfuscher/UD3/blob/892b8c25da2784e880c0c2617d417b14c3421ecd/common/ud3core/tasks/tsk_min.c#L216-L221
