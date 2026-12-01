@@ -229,12 +229,15 @@ export function ResizeHandle(props: ResizeHandleProps) {
             drag.current = {width: props.width, x: ev.clientX};
         }}
         onPointerMove={(ev) => {
-            if (drag.current) {
+            if (drag.current && !(ev.buttons & 1)) {
+                drag.current = undefined;
+            } else if (drag.current) {
                 props.setWidth(clamp(drag.current.width + sign * (ev.clientX - drag.current.x)));
             }
         }}
         onPointerUp={() => drag.current = undefined}
         onPointerCancel={() => drag.current = undefined}
+        onLostPointerCapture={() => drag.current = undefined}
         onDoubleClick={() => props.defaultWidth !== undefined && props.setWidth(props.defaultWidth)}
         onKeyDown={(ev) => {
             const step = ev.shiftKey ? 50 : 10;

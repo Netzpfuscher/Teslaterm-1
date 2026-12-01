@@ -300,12 +300,24 @@ export function ZoomBar(props: {
             <div
                 className={'tt-overview'}
                 onPointerDown={(ev) => {
+                    if (ev.button !== 0) {
+                        return;
+                    }
+                    ev.preventDefault();
                     ev.currentTarget.setPointerCapture(ev.pointerId);
                     dragging.current = true;
                     moveTo(ev.clientX);
                 }}
-                onPointerMove={(ev) => dragging.current && moveTo(ev.clientX)}
+                onPointerMove={(ev) => {
+                    if (dragging.current && !(ev.buttons & 1)) {
+                        dragging.current = false;
+                    } else if (dragging.current) {
+                        moveTo(ev.clientX);
+                    }
+                }}
                 onPointerUp={() => dragging.current = false}
+                onPointerCancel={() => dragging.current = false}
+                onLostPointerCapture={() => dragging.current = false}
             >
                 <canvas ref={overview} className={'tt-overview-notes'} aria-hidden={true}/>
                 <span className={'tt-overview-window'} style={{left: `${left}%`, width: `${width}%`}}/>

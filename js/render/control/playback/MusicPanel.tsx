@@ -192,6 +192,11 @@ export function Playlist(props: {model: ScreenModel, openFiles: () => any, overl
                         if (!drag || drag.settling || drag.from !== i) {
                             return;
                         }
+                        if (!(ev.buttons & 1)) {
+                            // Released without a pointerup reaching the row
+                            setDrag(undefined);
+                            return;
+                        }
                         const dy = ev.clientY - drag.startY;
                         const active = drag.active || Math.abs(dy) > 4;
                         const to = Math.max(0, Math.min(songs.songs.length - 1, drag.from + Math.round(dy / drag.pitch)));
@@ -373,16 +378,24 @@ function Knob(props: {
             aria-valuenow={props.value}
             aria-valuetext={props.format?.(props.value)}
             onPointerDown={(ev) => {
+                if (ev.button !== 0) {
+                    return;
+                }
+                ev.preventDefault();
                 (ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId);
                 drag.current = {value: props.value, y: ev.clientY};
             }}
             onPointerMove={(ev) => {
-                if (drag.current) {
+                if (drag.current && !(ev.buttons & 1)) {
+                    drag.current = undefined;
+                } else if (drag.current) {
                     const v = drag.current.value + (drag.current.y - ev.clientY) / 120 * (max - min);
                     props.onChange(clampValue(v));
                 }
             }}
             onPointerUp={() => drag.current = undefined}
+            onPointerCancel={() => drag.current = undefined}
+            onLostPointerCapture={() => drag.current = undefined}
             onDoubleClick={() => (props.allowReset?.(props.value, props.defaultValue) ?? true) &&
                 props.onChange(props.defaultValue)}
             onKeyDown={(ev) => {
@@ -704,7 +717,13 @@ function TrackList(props: MusicPanelProps) {
             ev.currentTarget.setPointerCapture(ev.pointerId);
             scrubTo(ev.clientX, false);
         }}
-        onPointerMove={(ev) => scrubMs !== undefined && scrubTo(ev.clientX, false)}
+        onPointerMove={(ev) => {
+            if (scrubMs !== undefined && !(ev.buttons & 1)) {
+                setScrubMs(undefined);
+            } else if (scrubMs !== undefined) {
+                scrubTo(ev.clientX, false);
+            }
+        }}
         onPointerUp={(ev) => scrubMs !== undefined && scrubTo(ev.clientX, true)}
         onPointerCancel={() => setScrubMs(undefined)}
     >

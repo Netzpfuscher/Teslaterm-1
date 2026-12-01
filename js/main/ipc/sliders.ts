@@ -145,6 +145,19 @@ export class SlidersIPC {
         this.delayedCommands.clear();
     }
 
+    /**
+     * Sends the waiting slider changes and the ontime now. Before "tr start": the TR buttons set the master to 0 just
+     * before starting, and with the 100 ms batching TR briefly ran with the old ontime.
+     */
+    public async flushNow() {
+        const setters = [...this.delayedCommands.values()];
+        this.delayedCommands.clear();
+        for (const setter of setters) {
+            await setter();
+        }
+        await this.commands.setOntime(this.state.ontime);
+    }
+
     public get bps() {
         return this.state.bps;
     }

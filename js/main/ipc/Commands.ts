@@ -49,7 +49,13 @@ export class CommandIPC {
         );
         processIPC.onAsync(
             channels.commands.setTRState,
-            (enable) => commands.setTransientEnabled(enable),
+            async (enable) => {
+                if (enable) {
+                    // The ontime the TR buttons just set has to be on the coil before TR starts
+                    await ipcs.sliders(coil).flushNow();
+                }
+                await commands.setTransientEnabled(enable);
+            },
         );
         processIPC.onAsync(channels.commands.setParms, async (parms) => {
             for (const [key, value] of parms) {

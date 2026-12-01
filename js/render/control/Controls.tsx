@@ -144,12 +144,24 @@ function useDrag(
             if (props.disabled || ev.button !== 0) {
                 return;
             }
+            // No text selection / native drag starting from the fader (those cancel the pointer)
+            ev.preventDefault();
+            (ev.currentTarget as HTMLElement).focus({preventScroll: true});
             (ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId);
             dragging.current = true;
             set(ev);
         },
-        onPointerMove: (ev: React.PointerEvent) => dragging.current && set(ev),
+        onPointerMove: (ev: React.PointerEvent) => {
+            if (dragging.current && !(ev.buttons & 1)) {
+                // The button was released without a pointerup reaching the fader: don't follow the mouse any more
+                dragging.current = false;
+            } else if (dragging.current) {
+                set(ev);
+            }
+        },
         onPointerUp: () => dragging.current = false,
+        onPointerCancel: () => dragging.current = false,
+        onLostPointerCapture: () => dragging.current = false,
     };
 }
 

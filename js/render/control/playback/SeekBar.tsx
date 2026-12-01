@@ -44,7 +44,13 @@ export function SeekBar(props: {media: MediaState, className?: string}) {
                     setDrag(fractionAt(ev.clientX));
                 }
             }}
-            onPointerMove={(ev) => drag !== undefined && setDrag(fractionAt(ev.clientX))}
+            onPointerMove={(ev) => {
+                if (drag !== undefined && !(ev.buttons & 1)) {
+                    setDrag(undefined);
+                } else if (drag !== undefined) {
+                    setDrag(fractionAt(ev.clientX));
+                }
+            }}
             onPointerUp={(ev) => {
                 if (drag !== undefined) {
                     actions.seekMedia(fractionAt(ev.clientX) * duration);
