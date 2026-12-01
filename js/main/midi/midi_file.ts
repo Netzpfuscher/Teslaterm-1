@@ -1,3 +1,6 @@
+import {IPC_CONSTANTS_TO_RENDERER} from "../../common/IPCConstantsToRenderer";
+import {SongTimeline} from "../../common/SongTimeline";
+import {TempoMap} from "./TempoMap";
 import fs from "fs";
 import {MidiData, MidiTextEvent, parseMidi, writeMidi} from "midi-file";
 import {DroppedFile} from "../../common/IPCConstantsToMain";
@@ -6,11 +9,11 @@ import {MediaFileType} from "../../common/MediaTypes";
 import {VolumeSetting} from "../../common/MixerTypes";
 import {SavedMixerState} from "../../common/UIConfig";
 import {getMixer, isMulticoil} from "../connection/connection";
-import {ipcs} from "../ipc/IPCProvider";
+import {ipcs, processIPC} from "../ipc/IPCProvider";
 import {LoadedMixerState, media_state} from "../media/media_player";
 import {getDefaultVolumes, getUIConfig} from "../UIConfigHandler";
-import {startCurrentMidiFile, stopMidiFile} from "./MidiComms";
-import {VOLUME_CC_KEY} from "./MidiMessages";
+import {midiControls, startCurrentMidiFile, stopMidiFile} from "./MidiComms";
+import {PAN_CC_KEY, VOLUME_CC_KEY} from "./MidiMessages";
 
 export let currentMidiFile: MidiData;
 let currentMidiSource: string;
@@ -212,6 +215,9 @@ function updateMixerState(mixer: SavedMixerState): LoadedMixerState {
 export async function loadMidiFile(file: DroppedFile) {
     currentMidiFile = parseMidi(file.bytes);
     currentMidiSource = file.path;
+    currentTempoMap = new TempoMap(currentMidiFile);
+    currentTimeline = currentTempoMap.buildTimeline(currentMidiFile);
+    sendSongTimeline();
     ipcs.misc.updateMediaInfo();
     await media_state.loadFile(
         file,
@@ -220,10 +226,44 @@ export async function loadMidiFile(file: DroppedFile) {
         startCurrentMidiFile,
         stopMidiFile,
         updateMixerState,
+        currentTempoMap.durationMs,
+        midiControls,
     );
+    getMixer()?.setFilePans(findFilePans(currentMidiFile));
+    ipcs.misc.updateMediaInfo();
+}
+
+/** The first pan (CC 10) of every channel in the file */
+function findFilePans(data: MidiData): Map<ChannelID, number> {
+    const pans = new Map<ChannelID, number>();
+    for (const track of data.tracks) {
+        for (const event of track) {
+            if (event.type === 'controller' && event.controllerType === PAN_CC_KEY && !pans.has(event.channel)) {
+                pans.set(event.channel, event.value);
+            }
+        }
+    }
+    return pans;
 }
 
 export function clearMidiFile() {
     currentMidiFile = undefined;
     currentMidiSource = undefined;
+    currentTempoMap = undefined;
+    currentTimeline = undefined;
+    sendSongTimeline();
+}
+
+// Tempo map and note view of the loaded MIDI file
+export let currentTempoMap: TempoMap | undefined;
+let currentTimeline: SongTimeline | undefined;
+
+/** The note view of a song that is not a MIDI file (SID) */
+export function setSongTimeline(timeline: SongTimeline | undefined) {
+    currentTimeline = timeline;
+    sendSongTimeline();
+}
+
+export function sendSongTimeline() {
+    processIPC?.send(IPC_CONSTANTS_TO_RENDERER.centralTab.songTimeline, currentTimeline);
 }

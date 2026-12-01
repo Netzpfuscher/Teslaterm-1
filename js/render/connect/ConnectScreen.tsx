@@ -1,74 +1,30 @@
-import React from "react";
-import {Button, Toast, ToastContainer} from "react-bootstrap";
-import Dropdown from "react-bootstrap/Dropdown";
-import {UD3ConnectionType} from "../../common/constants";
-import {AdvancedOptions} from "../../common/Options";
+import React, {useEffect, useMemo, useState} from "react";
+import {Button} from "react-bootstrap";
 import {
-    SerialConnectionOptions,
-    UD3ConnectionOptions,
-    UDPConnectionOptions,
-} from "../../common/SingleConnectionOptions";
+    ConnectionSetup,
+    ConnectionTarget,
+    ConnectRequest,
+    describeTarget,
+    Favourite,
+    getTargetProblem,
+    makeDefaultTarget,
+    makeId,
+    targetsEqual,
+} from "../../common/ConnectionConfig";
+import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
+import {IPC_CONSTANTS_TO_RENDERER} from "../../common/IPCConstantsToRenderer";
+import {AdvancedOptions} from "../../common/Options";
 import {SyncedUIConfig} from "../../common/UIConfig";
 import {ExtraScreen, TopScreen} from "../App";
 import {selectFileForFRViewer} from "../flightrecord/FlightRecordingScreen";
-import {TTComponent} from "../TTComponent";
-import {ConnectForm} from "./ConnectForm";
-import {TTDropdown} from "../TTDropdown";
-import {ConnectionPresets} from "./ConnectionPresets";
-
-export interface MergedConnectionOptions extends SerialConnectionOptions, UDPConnectionOptions {
-    currentType: UD3ConnectionType;
-}
-
-export function areOptionsValid(options: MergedConnectionOptions): boolean {
-    const isNonEmpty = (toCheck: string) => toCheck.trim().length > 0;
-    switch (options.currentType) {
-        case UD3ConnectionType.udp_min:
-            return isNonEmpty(options.remoteIP) && options.udpMinPort > 0;
-        case UD3ConnectionType.serial_min:
-        case UD3ConnectionType.serial_plain:
-            if (options.autoconnect) {
-                return isNonEmpty(options.autoVendorID) && isNonEmpty(options.autoProductID);
-            } else {
-                return isNonEmpty(options.serialPort);
-            }
-    }
-}
-
-export function toSingleOptions(merged: MergedConnectionOptions): UD3ConnectionOptions {
-    switch (merged.currentType) {
-        case UD3ConnectionType.udp_min:
-            return {
-                connectionType: merged.currentType,
-                options: {
-                    remoteDesc: merged.remoteDesc,
-                    remoteIP: merged.remoteIP,
-                    udpMinPort: merged.udpMinPort,
-                    useDesc: merged.useDesc,
-                },
-            };
-        case UD3ConnectionType.serial_min:
-        case UD3ConnectionType.serial_plain:
-            return {
-                connectionType: merged.currentType,
-                options: {
-                    autoProductID: merged.autoProductID,
-                    autoVendorID: merged.autoVendorID,
-                    autoconnect: merged.autoconnect,
-                    baudrate: merged.baudrate,
-                    serialPort: merged.serialPort,
-                },
-            };
-    }
-}
-
-interface ConnectScreenState {
-    error: string;
-    showingError: boolean;
-
-    currentOptions: MergedConnectionOptions;
-    currentAdvancedOptions: AdvancedOptions;
-}
+import {processIPC} from "../ipc/IPCProvider";
+import {useIPCListener} from "../TTComponent";
+import {Hint, Icon, useConfirm} from "../TTWidgets";
+import {AdvancedOptionsForm} from "./AdvancedOptionsForm";
+import {CoilEntry, CoilList, entryDisplayName, findFavourite} from "./CoilList";
+import {Favourites} from "./Favourites";
+import {SetupPicker} from "./SetupPicker";
+import {DeviceSuggestions} from "./TargetForm";
 
 export interface ConnectScreenProps {
     config: SyncedUIConfig;
@@ -77,115 +33,319 @@ export interface ConnectScreenProps {
     openExtraScreen: (screen: ExtraScreen) => void;
 }
 
-export class ConnectScreen extends TTComponent<ConnectScreenProps, ConnectScreenState> {
-    constructor(props: ConnectScreenProps) {
-        super(props);
-        const connectOptions = this.props.config.lastConnectOptions;
-        this.state = {
-            currentAdvancedOptions: this.props.config.advancedOptions,
-            currentOptions: {
-                currentType: connectOptions.type,
-                ...connectOptions.udpOptions,
-                ...connectOptions.serialOptions,
-            },
-            error: '',
-            showingError: false,
-        };
-    }
+function makeEntry(target: ConnectionTarget, pristine: boolean): CoilEntry {
+    return {key: makeId(), pristine, target: structuredClone(target)};
+}
 
-    public render(): React.ReactNode {
-        const setOptions = (opts: Partial<MergedConnectionOptions>) => this.setState(
-            (oldState) => ({currentOptions: {...oldState.currentOptions, ...opts}}),
-        );
-        const setAdvancedOptions = (opts: Partial<AdvancedOptions>) => this.setState(
-            (oldState) => ({currentAdvancedOptions: {...oldState.currentAdvancedOptions, ...opts}}),
-        );
-        return <div className={'tt-connect-screen'}>
-            <div className={'tt-connect-backdrop'}/>
-            <header className={'tt-connect-header'}>
-                <div className={'tt-brand'}>
-                    <div className={'tt-brand-mark'}>UD3</div>
-                    <div>
-                        <div className={'tt-brand-name'}>Teslaterm</div>
-                        <div className={'tt-brand-tagline'}>DRSSTC / QCW CONTROL</div>
-                    </div>
-                </div>
-                <div className={'tt-connect-header-actions'}>
-                    {this.makeDarkmodeToggle()}
-                    {this.makeExtraScreens()}
-                </div>
-            </header>
-            <main className={'tt-connect-layout'}>
-                <section className={'tt-connect-card'}>
-                    <div className={'tt-connect-card-heading'}>
-                        <span>Connection</span>
-                        <small>Choose a transport and connect</small>
-                    </div>
-                    <ConnectForm
-                        currentOptions={this.state.currentOptions}
-                        currentAdvancedOptions={this.state.currentAdvancedOptions}
-                        setOptions={setOptions}
-                        setAdvancedOptions={setAdvancedOptions}
-                        connecting={this.props.connecting}
-                    />
-                </section>
-                <aside className={'tt-connect-card'}>
-                    <div className={'tt-connect-card-heading'}>
-                        <span>Presets</span>
-                        <small>Saved connection targets</small>
-                    </div>
-                    <ConnectionPresets
-                        mainAdvanced={this.state.currentAdvancedOptions}
-                        setMainAdvanced={setAdvancedOptions}
-                        mainOptions={this.state.currentOptions}
-                        setMainOptions={setOptions}
-                        connecting={this.props.connecting}
-                        presets={this.props.config.connectionPresets}
-                    />
-                </aside>
-            </main>
-            {this.makeToast()}
-        </div>;
-    }
+function sameList(targets: ConnectionTarget[], entries: CoilEntry[]) {
+    return targets.length === entries.length && targets.every((t, i) => targetsEqual(t, entries[i].target));
+}
 
-    private makeToast() {
-        return <ToastContainer position={'bottom-end'}>
-            <Toast
-                show={this.state.showingError}
-                onClose={() => this.setState({showingError: false})}
-                bg={'danger'}
-            >
-                <Toast.Header>Failed to connect</Toast.Header>
-                <Toast.Body>{this.state.error}</Toast.Body>
-            </Toast>
-        </ToastContainer>;
-    }
+const saveConfig = (update: Partial<SyncedUIConfig>) => processIPC.send(IPC_CONSTANTS_TO_MAIN.setUIConfig, update);
 
-    private makeDarkmodeToggle() {
-        const otherMode = this.props.config.darkMode ? 'light' : 'dark';
-        return <Button
-            className={'tt-darkmode-toggle'}
-            onClick={() => this.props.setDarkMode(!this.props.config.darkMode)}
-            variant={otherMode}
+function uniqueName(base: string, taken: string[]) {
+    if (!taken.includes(base)) {
+        return base;
+    }
+    for (let i = 2; ; ++i) {
+        const candidate = `${base} (${i})`;
+        if (!taken.includes(candidate)) {
+            return candidate;
+        }
+    }
+}
+
+/** Polls the main process for serial ports / UD3s on the network to suggest in the forms */
+function useDeviceSuggestions(): DeviceSuggestions {
+    const [serialPorts, setSerialPorts] = useState([]);
+    const [udpDevices, setUDPDevices] = useState([]);
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.connect.setSerialSuggestions, setSerialPorts);
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.connect.setUDPSuggestions, setUDPDevices);
+    useEffect(() => {
+        const request = () => processIPC.send(IPC_CONSTANTS_TO_MAIN.connect.requestSuggestions, undefined);
+        request();
+        const timer = setInterval(request, 10000);
+        return () => clearInterval(timer);
+    }, []);
+    return useMemo(() => ({serialPorts, udpDevices}), [serialPorts, udpDevices]);
+}
+
+function TopBar(props: ConnectScreenProps) {
+    const dark = props.config.darkMode;
+    return <header className={'tt-connect-topbar'}>
+        <Hint
+            hint={'Open a flight recording (.zip file) to look at the telemetry and events of an earlier session, ' +
+                'e.g. after a fault. Recordings are saved while connected via Commands → Export Flight Recording.'}
+            placement={'bottom'}
         >
-            Switch to {otherMode} mode
-        </Button>;
-    }
-
-    private makeExtraScreens() {
-        const makeItem = (title: string, screen: ExtraScreen) => {
-            return <Dropdown.Item onClick={() => {
-                this.props.openExtraScreen(screen);
-                if (screen === TopScreen.flight_recording) {
+            <Button
+                variant={'outline-secondary'}
+                size={'sm'}
+                onClick={() => {
+                    props.openExtraScreen(TopScreen.flight_recording);
                     selectFileForFRViewer();
-                }
-            }}>{title}</Dropdown.Item>;
+                }}
+            >
+                <Icon name={'activity'}/> Open flight recording…
+            </Button>
+        </Hint>
+        <Hint hint={dark ? 'Switch to light mode' : 'Switch to dark mode'} placement={'bottom-end'}>
+            <Button
+                variant={'outline-secondary'}
+                size={'sm'}
+                className={'tt-square-btn'}
+                onClick={() => props.setDarkMode(!dark)}
+                aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+            >
+                <Icon name={dark ? 'sun' : 'moon-stars'}/>
+            </Button>
+        </Hint>
+    </header>;
+}
+
+export function ConnectScreen(props: ConnectScreenProps) {
+    const config = props.config;
+    const suggestions = useDeviceSuggestions();
+    const [entries, setEntries] = useState<CoilEntry[]>(
+        () => config.connectionList.map((target) => makeEntry(target, false)),
+    );
+    const [selectedKey, setSelectedKey] = useState(() => entries[0]?.key);
+    const [advanced, setAdvanced] = useState<AdvancedOptions>(config.advancedOptions);
+    const [activeSetupId, setActiveSetupId] = useState<string>();
+    const [renamingFavId, setRenamingFavId] = useState<string>();
+    const [confirmDialog, confirm] = useConfirm();
+
+    const firstProblem = (() => {
+        for (let i = 0; i < entries.length; ++i) {
+            const problem = getTargetProblem(entries[i].target);
+            if (problem) {
+                const which = entries.length > 1 ? `Coil ${i + 1} ("${entryDisplayName(config.favourites, entries[i].target)}")` : 'Coil';
+                return `${which}: ${problem.charAt(0).toLowerCase()}${problem.substring(1)}`;
+            }
+        }
+        return undefined;
+    })();
+    const activeSetup = config.setups.find((setup) => setup.id === activeSetupId);
+    const setupModified = activeSetup !== undefined && (
+        !sameList(activeSetup.targets, entries) || JSON.stringify(activeSetup.advanced) !== JSON.stringify(advanced)
+    );
+
+    // ---- Coil list ----
+    const setTarget = (key: string, target: ConnectionTarget) => setEntries((old) => old.map(
+        (entry) => entry.key === key ? {...entry, pristine: false, target} : entry,
+    ));
+    const addEntry = (target?: ConnectionTarget, pristine: boolean = true) => {
+        const defaultPort = suggestions.serialPorts[0]?.path || '';
+        const entry = makeEntry(target || makeDefaultTarget(defaultPort), pristine);
+        setEntries((old) => [...old, entry]);
+        setSelectedKey(entry.key);
+    };
+    const removeEntry = (key: string) => {
+        const index = entries.findIndex((entry) => entry.key === key);
+        const remaining = entries.filter((entry) => entry.key !== key);
+        setEntries(remaining);
+        if (selectedKey === key) {
+            setSelectedKey(remaining[Math.min(index, remaining.length - 1)]?.key);
+        }
+    };
+    const connect = (targets: ConnectionTarget[], advancedOptions: AdvancedOptions) => {
+        const request: ConnectRequest = {advanced: advancedOptions, targets};
+        processIPC.send(IPC_CONSTANTS_TO_MAIN.connect.connect, request);
+    };
+
+    // ---- Favourites ----
+    const addFavouriteToList = (fav: Favourite) => {
+        const selected = entries.find((entry) => entry.key === selectedKey);
+        if (selected?.pristine) {
+            // Fill the empty slot the user just added instead of adding yet another coil
+            setEntries((old) => old.map((entry) => entry.key === selected.key ?
+                {...entry, pristine: false, target: structuredClone(fav.target)} :
+                entry,
+            ));
+        } else {
+            addEntry(fav.target, false);
+        }
+    };
+    const toggleFavourite = async (entry: CoilEntry) => {
+        const existing = findFavourite(config.favourites, entry.target);
+        if (existing) {
+            const ok = await confirm({
+                body: <>Remove <strong>{existing.name}</strong> from the favourites? The coil stays in the list.</>,
+                confirmLabel: 'Remove',
+                danger: true,
+                title: 'Remove favourite',
+            });
+            if (ok) {
+                saveConfig({favourites: config.favourites.filter((fav) => fav.id !== existing.id)});
+            }
+        } else {
+            const fav: Favourite = {
+                id: makeId(),
+                name: uniqueName(describeTarget(entry.target), config.favourites.map((f) => f.name)),
+                target: structuredClone(entry.target),
+            };
+            saveConfig({favourites: [...config.favourites, fav]});
+            // Let the user type a name right away, like a new folder in a file manager
+            setRenamingFavId(fav.id);
+        }
+    };
+    const updateFavourite = (fav: Favourite) => saveConfig({
+        favourites: config.favourites.map((old) => old.id === fav.id ? fav : old),
+    });
+    const removeFavourite = async (fav: Favourite) => {
+        const ok = await confirm({
+            body: <>Delete the favourite <strong>{fav.name}</strong>?</>,
+            confirmLabel: 'Delete',
+            danger: true,
+            title: 'Delete favourite',
+        });
+        if (ok) {
+            saveConfig({favourites: config.favourites.filter((old) => old.id !== fav.id)});
+        }
+    };
+
+    // ---- Setups ----
+    const loadSetup = (setup: ConnectionSetup) => {
+        const newEntries = setup.targets.map((target) => makeEntry(target, false));
+        setEntries(newEntries);
+        setSelectedKey(newEntries[0]?.key);
+        setAdvanced(structuredClone(setup.advanced));
+        setActiveSetupId(setup.id);
+    };
+    const saveNewSetup = () => {
+        const setup: ConnectionSetup = {
+            advanced: structuredClone(advanced),
+            id: makeId(),
+            name: uniqueName('New setup', config.setups.map((s) => s.name)),
+            targets: entries.map((entry) => structuredClone(entry.target)),
         };
-        return <div className={'tt-extra-screens'}>
-            <TTDropdown title={'Tools'}>
-                {makeItem('VMS Editor', TopScreen.vms_edit)}
-                {makeItem('Flight Recording Viewer', TopScreen.flight_recording)}
-            </TTDropdown>
-        </div>;
-    }
+        saveConfig({setups: [...config.setups, setup]});
+        setActiveSetupId(setup.id);
+        return setup.id;
+    };
+    const overwriteSetup = async (setup: ConnectionSetup) => {
+        const coils = entries.length === 1 ? '1 coil' : `${entries.length} coils`;
+        const ok = await confirm({
+            body: <>Replace what is saved in <strong>{setup.name}</strong> with the current list ({coils}) and the
+                current advanced options?</>,
+            confirmLabel: 'Update setup',
+            title: 'Update setup',
+        });
+        if (ok) {
+            saveConfig({
+                setups: config.setups.map((old) => old.id === setup.id ? {
+                    ...old,
+                    advanced: structuredClone(advanced),
+                    targets: entries.map((entry) => structuredClone(entry.target)),
+                } : old),
+            });
+            setActiveSetupId(setup.id);
+        }
+    };
+    const removeSetup = async (setup: ConnectionSetup) => {
+        const ok = await confirm({
+            body: <>Delete the setup <strong>{setup.name}</strong>? The coils in it stay in your favourites.</>,
+            confirmLabel: 'Delete',
+            danger: true,
+            title: 'Delete setup',
+        });
+        if (ok) {
+            saveConfig({setups: config.setups.filter((old) => old.id !== setup.id)});
+            if (activeSetupId === setup.id) {
+                setActiveSetupId(undefined);
+            }
+        }
+    };
+
+    const multiple = entries.length > 1;
+    const connectLabel = multiple ? `Connect ${entries.length} coils` : 'Connect';
+    return <div className={'tt-connect-screen'}>
+        <TopBar {...props}/>
+        <main className={'tt-connect-layout'}>
+            <section className={'tt-card tt-coils-card'} aria-label={'Coils to connect'}>
+                <div className={'tt-card-heading'}>
+                    <div>
+                        <h2 className={'tt-card-title'}>Coils to connect</h2>
+                        <div className={'tt-card-subtitle'}>Click a coil to show its settings</div>
+                    </div>
+                    <SetupPicker
+                        setups={config.setups}
+                        activeId={activeSetupId}
+                        modified={setupModified}
+                        canSave={!firstProblem}
+                        load={loadSetup}
+                        connect={(setup) => connect(setup.targets, setup.advanced)}
+                        overwrite={overwriteSetup}
+                        rename={(setup, name) => saveConfig({
+                            setups: config.setups.map((old) => old.id === setup.id ? {...old, name} : old),
+                        })}
+                        remove={removeSetup}
+                        saveNew={saveNewSetup}
+                    />
+                </div>
+                <div className={'tt-card-scroll'}>
+                    <form onSubmit={(ev) => {
+                        ev.preventDefault();
+                        if (!firstProblem) {
+                            connect(entries.map((entry) => entry.target), advanced);
+                        }
+                    }}>
+                        <CoilList
+                            entries={entries}
+                            selectedKey={selectedKey}
+                            select={setSelectedKey}
+                            setTarget={setTarget}
+                            remove={removeEntry}
+                            add={() => addEntry()}
+                            toggleFavourite={toggleFavourite}
+                            favourites={config.favourites}
+                            suggestions={suggestions}
+                        />
+                        {/* Lets Enter in any field connect */}
+                        <button type={'submit'} hidden/>
+                    </form>
+                    <AdvancedOptionsForm options={advanced} setOptions={setAdvanced} multipleCoils={multiple}/>
+                </div>
+                <div className={'tt-connect-footer'}>
+                    <div className={'tt-connect-footer-info'}>
+                        {multiple && <><Icon name={'collection-play'}/> <span>
+                            <strong>Show mode:</strong> all coils are controlled together, with a mixer.
+                        </span></>}
+                    </div>
+                    <Hint hint={firstProblem} placement={'top-end'}>
+                        <Button
+                            size={'lg'}
+                            className={'tt-connect-button'}
+                            disabled={!!firstProblem}
+                            onClick={() => connect(entries.map((entry) => entry.target), advanced)}
+                        >
+                            <Icon name={'plug-fill'}/> {connectLabel}
+                        </Button>
+                    </Hint>
+                </div>
+            </section>
+            <aside className={'tt-card tt-fav-card'} aria-label={'Favourites'}>
+                <div className={'tt-card-heading'}>
+                    <div>
+                        <h2 className={'tt-card-title'}><Icon name={'heart-fill'} className={'tt-heart-title'}/> Favourites</h2>
+                        <div className={'tt-card-subtitle'}>Click to add to the list · Ctrl+click to connect</div>
+                    </div>
+                </div>
+                <div className={'tt-card-scroll'}>
+                    <Favourites
+                        favourites={config.favourites}
+                        listTargets={entries.map((entry) => entry.target)}
+                        renamingId={renamingFavId}
+                        setRenamingId={setRenamingFavId}
+                        addToList={addFavouriteToList}
+                        connectOnly={(fav) => connect([fav.target], advanced)}
+                        update={updateFavourite}
+                        remove={removeFavourite}
+                        suggestions={suggestions}
+                    />
+                </div>
+            </aside>
+        </main>
+        {confirmDialog}
+    </div>;
 }

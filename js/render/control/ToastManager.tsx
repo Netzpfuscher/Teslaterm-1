@@ -15,7 +15,7 @@ export interface ToastManager {
 
 export type ToastUpdater = (replacer: (old: ToastManager) => ToastManager) => any;
 
-export function addToast(updater: ToastUpdater, newToastData: ToastData, coil?: CoilID) {
+export function addToast(updater: ToastUpdater, newToastData: ToastData, coil?: CoilID, hideAllAfterMs?: number) {
     updater((oldManager) => {
         const newToasts: ShownToastData[] = [...oldManager.allToasts];
         let occurrences = 1;
@@ -33,7 +33,9 @@ export function addToast(updater: ToastUpdater, newToastData: ToastData, coil?: 
             }
         }
         const newToast: ShownToastData = {...newToastData, occurrences, coil, uniqueIndex: oldManager.nextIndex};
-        if (newToast.level === ToastSeverity.info) {
+        if (hideAllAfterMs !== undefined) {
+            newToast.hideTimeout = setTimeout(() => removeToast(updater, newToast), hideAllAfterMs);
+        } else if (newToast.level === ToastSeverity.info) {
             // Manual implementation of autohide, since the default one seems to have issues with dynamic
             // indices
             newToast.hideTimeout = setTimeout(() => removeToast(updater, newToast), 3000);

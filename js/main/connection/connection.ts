@@ -1,24 +1,28 @@
+import {resetMasterOntime} from "../ipc/sliders";
+import {checkCoilVMS, startupFileChanged} from "../vms/SessionVMS";
 import {CoilID} from "../../common/constants";
 import {FlightEventType} from "../../common/FlightRecorderTypes";
 import {ConnectionStatus, ToastSeverity} from "../../common/IPCConstantsToRenderer";
 import {PlayerActivity} from "../../common/MediaTypes";
-import {AdvancedOptions} from "../../common/Options";
+import {ConnectRequest, toUD3Options} from "../../common/ConnectionConfig";
+import {AdvancedOptions, PhysicalMixerType} from "../../common/Options";
 import {MultiConnectionOptions, SingleConnectionOptions} from "../../common/SingleConnectionOptions";
 import {sleep} from "../../common/helper";
 import {ipcs} from "../ipc/IPCProvider";
-import {setRelativeOntime} from "../ipc/sliders";
 import * as media from "../media/media_player";
 import {media_state, resetMediaPlayer} from "../media/media_player";
 import {MixerState} from "../media/mixer/MixerState";
 import {clearMidiFile} from "../midi/midi_file";
+import {previewRouter} from "../preview/PreviewRouter";
 import {clearSidFile} from "../sid/sid";
-import {setLastConnectionOptions, setUIConfig} from "../UIConfigHandler";
+import {setUIConfig} from "../UIConfigHandler";
 import {CommandInterface} from "./commands";
 import {ExtraConnections} from "./ExtraConnections";
 import {getFlightRecorder} from "./flightrecorder/FlightRecorder";
 import {IConnectionState} from "./state/IConnectionState";
 import {Idle} from "./state/Idle";
 import {resetAllAlarms} from "./telemetry/Alarms";
+import {requestConfig} from "./telemetry/TelemetryFrame";
 import {UD3Connection} from "./types/UD3Connection";
 
 const connectionState: Map<CoilID, IConnectionState> = new Map<CoilID, IConnectionState>();
@@ -66,6 +70,7 @@ export function clearCoils() {
     clearMidiFile();
     clearSidFile();
     resetMediaPlayer();
+    previewRouter.clear();
 }
 
 export function getMixer(): MixerState | undefined {
@@ -94,6 +99,7 @@ export function setConnectionState(coil: CoilID, newState: IConnectionState) {
         console.log('Update on ', coil, ':', newStatus);
         ipcs.coilMisc(coil).setConnectionState(newStatus);
         getFlightRecorder(coil).addEvent(FlightEventType.connection_state_change, [newStatus]);
+        previewRouter.connectionChanged(coil);
     }
 }
 
@@ -110,6 +116,17 @@ export async function startConf(coil: CoilID) {
     await commands.resetKill();
     await commands.startTelemetry();
     getMixer()?.sendVolumesTo(coil);
+    // Does the coil hold the session's VMS presets?
+    checkCoilVMS(coil);
+    // The coil's max duty, to show the Music mode duty faders in %
+    requestConfig(coil, (config) => {
+        const maxDuty = config.find((option) => option.name === 'max_tr_duty');
+        if (maxDuty) {
+            sliderIPC.setMaxDutyPercent(Number.parseFloat(maxDuty.current));
+        }
+        // For simulating the coil while it is offline
+        previewRouter.cacheConfig(coil, config);
+    });
 }
 
 export async function disconnectFrom(coil: CoilID) {
@@ -167,17 +184,36 @@ export function hasUD3Connection(coil: CoilID): boolean {
     return connectionState && connectionState.getActiveConnection() !== undefined;
 }
 
-export async function singleConnect(args: SingleConnectionOptions) {
-    setUIConfig({advancedOptions: args.advanced});
-    setLastConnectionOptions(args);
-    await setRelativeOntime(100);
+/**
+ * Entry point of the connect screen. A single coil is connected "normally", more than one starts show (multicoil) mode
+ * with central controls and the mixer. The list is remembered so the connect screen shows it again next time.
+ */
+export async function connectToCoils(request: ConnectRequest) {
+    resetMasterOntime();
+    startupFileChanged(request.advanced?.vmsFile);
+    if (request.targets.length === 0) {
+        return;
+    }
+    setUIConfig({advancedOptions: request.advanced, connectionList: request.targets});
+    const ud3Options = request.targets.map(toUD3Options);
+    if (ud3Options.length === 1) {
+        // The physical mixer is only shown/useful in show mode. Do not change the stored setting though.
+        const advanced: AdvancedOptions = {
+            ...request.advanced,
+            mixerOptions: {...request.advanced.mixerOptions, type: PhysicalMixerType.none},
+        };
+        await singleConnect({...ud3Options[0], advanced});
+    } else {
+        await multiConnect({advanced: request.advanced, ud3Options});
+    }
+}
+
+async function singleConnect(args: SingleConnectionOptions) {
     initializeExtraConnections(args.advanced, false);
     await new Idle(args).connect(makeNewCoilID());
 }
 
-export async function multiConnect(args: MultiConnectionOptions) {
-    setUIConfig({advancedOptions: args.advanced});
-    await setRelativeOntime(0);
+async function multiConnect(args: MultiConnectionOptions) {
     initializeExtraConnections(args.advanced, true);
     await Promise.all(args.ud3Options.map(
         async (coilArg, i) => {

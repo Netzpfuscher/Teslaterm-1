@@ -1,8 +1,8 @@
+import {ConnectionSetup, ConnectionTarget, Favourite} from "./ConnectionConfig";
 import {SimpleQCWPulseKey} from "./IPCConstantsToMain";
-import {ConnectionPreset} from "./IPCConstantsToRenderer";
 import {VolumeSetting} from "./MixerTypes";
 import {AdvancedOptions} from "./Options";
-import {FullConnectionOptions} from "./SingleConnectionOptions";
+import {StereoSettings} from "./Stereo";
 
 export interface PrecountSettings {
     enabled: boolean;
@@ -27,13 +27,21 @@ export interface QCWUIConfig {
     simpleRamp: SimpleQCWUIConfig;
 }
 
+export type MainView = 'standard' | 'advanced';
+
 export interface SyncedUIConfig {
-    connectionPresets: ConnectionPreset[];
+    // Single coils saved by the user ("heart" button on the connect screen)
+    favourites: Favourite[];
+    // Saved lists of coils + extra services, for quickly starting e.g. a show
+    setups: ConnectionSetup[];
+    // The coil list as it was last connected, restored on the connect screen
+    connectionList: ConnectionTarget[];
     darkMode: boolean;
+    // Main screen after connecting: simplified "standard" view or the full "advanced" one
+    mainView: MainView;
     centralTelemetry: string[];
     midiPrograms: string[];
 
-    lastConnectOptions: FullConnectionOptions;
     advancedOptions: AdvancedOptions;
     showmodeOptions: ShowModeOptions;
     qcwOptions: QCWUIConfig;
@@ -49,9 +57,32 @@ export interface SavedMixerState {
     coilSettings: { [coilName: string]: CoilMixerState; };
     masterSettings: CoilMixerState;
     channelPrograms: string[];
+    // Pan per MIDI channel set by the user (CC 10 value 0..127), overrides the file's own pan
+    channelPans?: number[];
 }
 
 export interface FullUIConfig {
     syncedConfig: SyncedUIConfig;
     mixerStateBySong: { [filename: string]: SavedMixerState};
+    // The VMS map last sent to the coils from this PC (file name and content). The PC preview plays with it, because
+    // Teslaterm can't read the map back from a UD3.
+    lastSentVMS?: {name: string, content: string};
+    // Settings of each coil (by UD3 name) from its last connect, for simulating it while it is offline
+    coilCache?: {[coilName: string]: CachedCoil};
+    // Hash of the VMS presets Teslaterm last sent to each coil (by UD3 name), see main/vms/SessionVMS.ts
+    vmsSentHash?: {[coilName: string]: string};
+    // Teslaterm's own settings per coil (by UD3 name)
+    coilSettings?: {[coilName: string]: CoilSettings};
+}
+
+export interface CoilSettings {
+    // Stereo placement (common/Stereo.ts). Not used by the UD3 firmware yet (see the firmware to-do list)
+    stereo?: Partial<StereoSettings>;
+}
+
+export interface CachedCoil {
+    // ISO time of the last connect
+    savedAt: string;
+    // Configuration parameters as [name, value]
+    config: Array<[string, string]>;
 }

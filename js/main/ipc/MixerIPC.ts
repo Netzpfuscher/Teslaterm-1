@@ -1,7 +1,9 @@
 import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER, SongListData} from "../../common/IPCConstantsToRenderer";
-import {AllFaders, MixerLayer} from "../../common/MixerTypes";
+import {AllFaders, MixerLayer, MixerSnapshot} from "../../common/MixerTypes";
 import {getMixer} from "../connection/connection";
+import {setSidSubtune} from "../sid/sid";
+import {saveShowBundle} from "./SaveShow";
 import {MainIPC} from "./IPCProvider";
 
 export class MixerIPC {
@@ -23,12 +25,19 @@ export class MixerIPC {
                 getMixer()?.updateVolume(key, volume, true);
             },
         );
-        processIPC.onAsync(
-            IPC_CONSTANTS_TO_MAIN.centralTab.setVolume,
-            async ([key, volume]) => {
-                getMixer()?.updateVolume(key, volume, true);
-            },
-        );
+        const playback = IPC_CONSTANTS_TO_MAIN.playback;
+        processIPC.onAsync(playback.loadIndex, async (index) => getMixer()?.setPlaylistIndex(index));
+        processIPC.onAsync(playback.remove, async (index) => getMixer()?.removeFromPlaylist(index));
+        processIPC.on(playback.move, ([from, to]) => getMixer()?.movePlaylistEntry(from, to));
+        processIPC.on(playback.setEndMode, (mode) => getMixer()?.setEndOfSongMode(mode));
+        processIPC.on(playback.setLoop, (loop) => getMixer()?.setLoop(loop));
+        processIPC.on(playback.setShuffle, (shuffle) => getMixer()?.setShuffle(shuffle));
+        processIPC.on(playback.setForcedProgram, (program) => getMixer()?.setForcedProgram(program));
+        processIPC.on(playback.setVolumeTemporary, ([key, volume]) => getMixer()?.updateVolume(key, volume, false));
+        processIPC.on(playback.setProgram, ([channel, program]) => getMixer()?.setProgramForChannel(channel, program));
+        processIPC.on(playback.setPan, ([channel, pan]) => getMixer()?.setPanForChannel(channel, pan));
+        processIPC.onAsync(playback.setSidSubtune, (subtune) => setSidSubtune(subtune));
+        processIPC.onAsync(playback.saveShow, () => saveShowBundle());
         processIPC.onAsync(
             IPC_CONSTANTS_TO_MAIN.centralTab.setPlaylistIndex,
             (choice) => getMixer()?.setPlaylistIndex(choice),
@@ -37,6 +46,10 @@ export class MixerIPC {
 
     public sendSongList(songlist: SongListData) {
         this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.centralTab.setSongList, songlist);
+    }
+
+    public sendSnapshot(snapshot: MixerSnapshot) {
+        this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.centralTab.mixerSnapshot, snapshot);
     }
 
     public sendMixerLayer(currentLayer: MixerLayer, faderStates: AllFaders) {

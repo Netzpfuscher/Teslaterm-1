@@ -4,7 +4,7 @@ import * as vm from 'vm';
 import {ToastSeverity} from "../common/IPCConstantsToRenderer";
 import {forEachCoil, getCoilCommands} from "./connection/connection";
 import {ipcs} from "./ipc/IPCProvider";
-import {setRelativeOntime} from "./ipc/sliders";
+import {setMasterOntimePercent} from "./ipc/sliders";
 import * as media_player from "./media/media_player";
 import {isMediaFile} from "./media/media_player";
 
@@ -48,7 +48,8 @@ export class Script {
             setBurstOntime: this.wrapForSandboxNonPromise(
                 d => forEachCoil(coil => ipcs.sliders(coil).setBurstOntime(d)),
             ),
-            setOntime: this.wrapForSandboxNonPromise(setRelativeOntime),
+            // Scripts set the ontime in percent (of the highest coil limit), as before
+            setOntime: this.wrapForSandboxNonPromise(setMasterOntimePercent),
             setTransientMode: this.wrapForSandboxNonPromise(
                 enabled => forEachCoil(coil => getCoilCommands(coil).setTransientEnabled(enabled)),
             ),

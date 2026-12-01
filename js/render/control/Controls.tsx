@@ -1,0 +1,277 @@
+import React, {CSSProperties, useEffect, useRef, useState} from "react";
+import {Placement} from "react-bootstrap/types";
+import {Hint, Icon} from "../TTWidgets";
+import {CoilStatus, statusIcon} from "./CoilModel";
+
+/**
+ * True if a click came from the keyboard (Enter/Space on a focused button). Buttons that start output ignore those:
+ * starting output never happens from a stray key.
+ */
+export function isKeyboardClick(ev: React.MouseEvent) {
+    return ev.detail === 0;
+}
+
+export interface HoldButtonProps {
+    holdMs: number;
+    onComplete: () => any;
+    // A click that was released too early, e.g. to show "hold the button" hint
+    onTooShort?: () => any;
+    className?: string;
+    // Direction the fill grows in
+    fill?: 'up' | 'right';
+    hint?: React.ReactNode;
+    placement?: Placement;
+    disabled?: boolean;
+    label?: string;
+    children: React.ReactNode;
+}
+
+/** Button that has to be held down until the fill completes (deliberate actions like arming) */
+export function HoldButton(props: HoldButtonProps) {
+    const [progress, setProgress] = useState(0);
+    const timer = useRef<number>(undefined);
+    const start = useRef(0);
+    const stop = (completed: boolean) => {
+        if (timer.current !== undefined) {
+            window.clearInterval(timer.current);
+            timer.current = undefined;
+            if (!completed && Date.now() - start.current < 300) {
+                props.onTooShort?.();
+            }
+        }
+        setProgress(0);
+    };
+    useEffect(() => () => stop(true), []);
+    const fillStyle: CSSProperties = props.fill === 'up' ?
+        {height: `${progress}%`, left: 0, right: 0, bottom: 0} :
+        {width: `${progress}%`, left: 0, top: 0, bottom: 0};
+    return <Hint hint={props.hint} placement={props.placement}>
+        <button
+            type={'button'}
+            className={'tt-hold ' + (props.className || '')}
+            disabled={props.disabled}
+            aria-label={props.label}
+            onPointerDown={(ev) => {
+                if (ev.button !== 0) {
+                    return;
+                }
+                start.current = Date.now();
+                window.clearInterval(timer.current);
+                timer.current = window.setInterval(() => {
+                    const p = Math.min(100, (Date.now() - start.current) / props.holdMs * 100);
+                    if (p >= 100) {
+                        stop(true);
+                        props.onComplete();
+                    } else {
+                        setProgress(p);
+                    }
+                }, 25);
+            }}
+            onPointerUp={() => stop(false)}
+            onPointerLeave={() => stop(false)}
+            onKeyDown={(ev) => {
+                // Never arm from the keyboard
+                if (ev.key === 'Enter' || ev.key === ' ') {
+                    ev.preventDefault();
+                    props.onTooShort?.();
+                }
+            }}
+        >
+            <span className={'tt-hold-fill'} style={fillStyle}/>
+            <span className={'tt-hold-content'}>{props.children}</span>
+        </button>
+    </Hint>;
+}
+
+export interface FaderProps {
+    label: string;
+    value: number;
+    min: number;
+    max: number;
+    // Double-click resets to this value
+    defaultValue: number;
+    onChange: (value: number) => any;
+    // Value text under the fader
+    format: (value: number) => string;
+    // Live output, 0..1 of the range; shown as a meter next to the fader
+    meter?: number;
+    // Second line under the value, e.g. "real 200 µs"
+    real?: string;
+    // The real value is limited by the master
+    realLimited?: boolean;
+    color?: string;
+    disabled?: boolean;
+    hint?: React.ReactNode;
+    step?: number;
+    // Return false to refuse a double-click reset (e.g. it would raise the output while armed)
+    allowReset?: (current: number, target: number) => boolean;
+}
+
+function clamp(value: number, min: number, max: number) {
+    return Math.min(max, Math.max(min, value));
+}
+
+function useDrag(
+    props: FaderProps, fraction: (ev: React.PointerEvent, rect: DOMRect) => number,
+) {
+    const dragging = useRef(false);
+    const set = (ev: React.PointerEvent) => {
+        const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+        const raw = props.min + fraction(ev, rect) * (props.max - props.min);
+        const step = props.step || 1;
+        props.onChange(clamp(Math.round(raw / step) * step, props.min, props.max));
+    };
+    return {
+        onDoubleClick: () => {
+            if (!props.disabled && (props.allowReset?.(props.value, props.defaultValue) ?? true)) {
+                props.onChange(props.defaultValue);
+            }
+        },
+        onKeyDown: (ev: React.KeyboardEvent) => {
+            if (props.disabled) {
+                return;
+            }
+            const step = (props.step || 1) * (ev.shiftKey ? 10 : 1);
+            if (ev.key === 'ArrowUp' || ev.key === 'ArrowRight') {
+                props.onChange(clamp(props.value + step, props.min, props.max));
+                ev.preventDefault();
+            } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowLeft') {
+                props.onChange(clamp(props.value - step, props.min, props.max));
+                ev.preventDefault();
+            }
+        },
+        onPointerDown: (ev: React.PointerEvent) => {
+            if (props.disabled || ev.button !== 0) {
+                return;
+            }
+            (ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId);
+            dragging.current = true;
+            set(ev);
+        },
+        onPointerMove: (ev: React.PointerEvent) => dragging.current && set(ev),
+        onPointerUp: () => dragging.current = false,
+    };
+}
+
+function percent(props: FaderProps) {
+    return props.max > props.min ? clamp((props.value - props.min) / (props.max - props.min) * 100, 0, 100) : 0;
+}
+
+/** Vertical fader with an optional live output meter, value and "real" line. Double-click resets. */
+export function VFader(props: FaderProps) {
+    const handlers = useDrag(props, (ev, rect) => clamp((rect.bottom - ev.clientY) / rect.height, 0, 1));
+    const p = percent(props);
+    const color = props.color || 'var(--tt-accent)';
+    return <div className={'tt-vfader' + (props.disabled ? ' tt-disabled' : '')}>
+        <div className={'tt-fader-label'}>{props.label}</div>
+        <Hint hint={props.hint} placement={'top'}>
+            <div className={'tt-vfader-body'}>
+                <div
+                    className={'tt-vfader-track'}
+                    role={'slider'}
+                    tabIndex={props.disabled ? -1 : 0}
+                    aria-label={props.label}
+                    aria-valuemin={props.min}
+                    aria-valuemax={props.max}
+                    aria-valuenow={props.value}
+                    {...handlers}
+                >
+                    <div className={'tt-vfader-groove'}/>
+                    <div className={'tt-vfader-level'} style={{background: color, height: `${p}%`}}/>
+                    <div className={'tt-vfader-cap'} style={{bottom: `${p}%`}}/>
+                </div>
+                {props.meter !== undefined &&
+                    <div className={'tt-vfader-meter'} role={'img'} aria-label={'Live output'}>
+                        <div style={{background: color, height: `${clamp(props.meter, 0, 1) * 100}%`}}/>
+                    </div>}
+            </div>
+        </Hint>
+        <div className={'tt-fader-value'} onDoubleClick={handlers.onDoubleClick}>{props.format(props.value)}</div>
+        {props.real !== undefined &&
+            <div className={'tt-fader-real' + (props.realLimited ? ' tt-limited' : '')}>{props.real}</div>}
+    </div>;
+}
+
+export interface HFaderProps extends FaderProps {
+    unit?: string;
+    // Marks on the track, e.g. the limits of the selected coils
+    marks?: Array<{value: number, color: string, title: string}>;
+}
+
+/** Horizontal fader with a big value readout */
+export function HFader(props: HFaderProps) {
+    const handlers = useDrag(props, (ev, rect) => clamp((ev.clientX - rect.left) / rect.width, 0, 1));
+    const p = percent(props);
+    const range = props.max - props.min;
+    return <div className={'tt-hfader' + (props.disabled ? ' tt-disabled' : '')}>
+        <div className={'tt-hfader-head'}>
+            <Hint hint={props.hint}><span className={'tt-hfader-label'}>{props.label}</span></Hint>
+            <span className={'tt-hfader-value'} onDoubleClick={handlers.onDoubleClick}>
+                {props.format(props.value)} {props.unit && <span className={'tt-unit'}>{props.unit}</span>}
+            </span>
+        </div>
+        <div
+            className={'tt-hfader-track'}
+            role={'slider'}
+            tabIndex={props.disabled ? -1 : 0}
+            aria-label={props.label}
+            aria-valuemin={props.min}
+            aria-valuemax={props.max}
+            aria-valuenow={props.value}
+            {...handlers}
+        >
+            <div className={'tt-hfader-level'} style={{width: `${p}%`, background: props.color}}/>
+            {(props.marks || []).map((mark, i) => range > 0 && <div
+                key={i}
+                className={'tt-hfader-mark'}
+                title={mark.title}
+                style={{left: `${clamp((mark.value - props.min) / range * 100, 0, 100)}%`, background: mark.color}}
+            />)}
+            <div className={'tt-hfader-cap'} style={{left: `${p}%`}}/>
+        </div>
+    </div>;
+}
+
+/** Combined coil status: icon + text pill (fader strips, coil tab header) */
+export function StatusPill(props: {status: CoilStatus}) {
+    return <Hint hint={props.status.reason}>
+        <span className={'tt-status-pill'} style={{background: props.status.color}}>
+            <Icon name={statusIcon(props.status.shape)}/>{props.status.label}
+        </span>
+    </Hint>;
+}
+
+export interface ArcGaugeProps {
+    name: string;
+    value: number;
+    min: number;
+    max: number;
+    unit?: string;
+    // Outline / tint
+    color: string;
+    // Colour of the arc; defaults to color
+    arcColor?: string;
+    coilName?: string;
+}
+
+/** Semicircle gauge */
+export function ArcGauge(props: ArcGaugeProps) {
+    const range = props.max - props.min;
+    const p = range > 0 ? clamp((props.value - props.min) / range * 100, 0, 100) : 0;
+    const shown = Math.abs(props.value) >= 100 ? props.value.toFixed(0) : props.value.toFixed(1);
+    return <div className={'tt-arc-gauge'} style={{borderColor: props.color}}>
+        <svg viewBox={'0 0 120 68'} role={'img'} aria-label={props.name}>
+            <path d={'M10 62A50 50 0 0 1 110 62'} className={'tt-arc-bg'}/>
+            <path
+                d={'M10 62A50 50 0 0 1 110 62'}
+                stroke={props.arcColor || props.color}
+                className={'tt-arc-value'}
+                pathLength={100}
+                strokeDasharray={`${p} 100`}
+            />
+        </svg>
+        <div className={'tt-arc-value-text'}>{shown}{props.unit ? ' ' + props.unit : ''}</div>
+        <div className={'tt-arc-name'}>{props.name}</div>
+        {props.coilName && <div className={'tt-arc-coil'} style={{color: props.color}}>{props.coilName}</div>}
+    </div>;
+}

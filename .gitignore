@@ -9,3 +9,15 @@ config.ini
 tt-ui-config.json
 Teslaterm.wiki/**
 tsconfig.tsbuildinfo
+
+# Local clone of the UD3 firmware repo (separate git repo, see github.com/Netzpfuscher/UD3)
+/UD3/
+
+# UI design docs and mockups (kept locally)
+/docs/
+
+# Build output of the UD3 synth preview (ud3synth/build.js, build-native.sh); the .wasm goes to assets/ud3synth/
+/ud3synth/build-native/
+/ud3synth/build-wasm/
+# Zig downloaded by ud3synth/build.js (compiler for the preview engine)
+/ud3synth/.zig/

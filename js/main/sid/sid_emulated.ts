@@ -27,6 +27,9 @@ class SidFileInfo {
     public readonly initAddr: number;
     public readonly playAddr: number;
     public readonly timing: TimingStandard;
+    // Number of subtunes and the default one (1-based), from the PSID header
+    public readonly songs: number;
+    public readonly startSong: number;
 
     constructor(
         title: string,
@@ -36,6 +39,8 @@ class SidFileInfo {
         initAddr: number,
         playAddr: number,
         timing: TimingStandard,
+        songs: number,
+        startSong: number,
     ) {
         this.title = title;
         this.author = author;
@@ -44,6 +49,8 @@ class SidFileInfo {
         this.initAddr = initAddr;
         this.playAddr = playAddr;
         this.timing = timing;
+        this.songs = songs;
+        this.startSong = startSong;
     }
 }
 
@@ -66,9 +73,16 @@ export class EmulationSidSource implements ISidSource {
     private SP: number;
     private A: number;
 
-    constructor(file: number[]) {
+    /** @param subtune 0-based; default: the file's start song */
+    constructor(file: number[], subtune?: number) {
         this.sid_info = this.load(file);
+        this.subtune = Math.max(0, Math.min(this.sid_info.songs - 1, subtune ?? this.sid_info.startSong - 1));
         this.init(this.sid_info);
+    }
+
+    /** The playing subtune, 0-based */
+    public get currentSubtune() {
+        return this.subtune;
     }
 
     public getTotalFrameCount(): number | null {
@@ -167,6 +181,8 @@ export class EmulationSidSource implements ISidSource {
                 timing = NTSC;
             }
         }
+        const songs = Math.max(1, Math.min(256, filedata[0x0E] * 256 + filedata[0x0F]));
+        const startSong = Math.max(1, Math.min(songs, filedata[0x10] * 256 + filedata[0x11]));
         return new SidFileInfo(
             convertBufferToString(sidTitle),
             convertBufferToString(sidAuthor),
@@ -175,11 +191,12 @@ export class EmulationSidSource implements ISidSource {
             initaddr,
             playaddr,
             timing,
+            songs,
+            startSong,
         );
     }
 
     private init(info: SidFileInfo) {
-        this.subtune = 0; // TODO?
         this.initCPU(info.initAddr);
         this.A = this.subtune;
         this.memory[1] = 0x37;

@@ -1,268 +1,484 @@
 import React, {useEffect, useRef, useState} from "react";
-import {Button, ButtonGroup, ButtonToolbar, Col, Modal, Nav, OverlayTrigger, Row, Tab, Tooltip} from "react-bootstrap";
-import {CoilID, coilSuffix} from "../../common/constants";
-import {ConfirmReply, getToMainIPCPerCoil, IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
+import {Button, Modal} from "react-bootstrap";
+import {CoilID} from "../../common/constants";
+import {ConfirmReply, IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {
     ConfirmationRequest,
-    ConnectionStatus, DEFAULT_UD3_STATE, getToRenderIPCPerCoil,
+    ConnectionStatus,
     IPC_CONSTANTS_TO_RENDERER,
-    UD3State,
+    MediaState,
+    SongListData,
+    ToastSeverity,
 } from "../../common/IPCConstantsToRenderer";
+import {MediaFileType, PlayerActivity} from "../../common/MediaTypes";
+import {DEFAULT_VOLUME, MixerSnapshot} from "../../common/MixerTypes";
 import {TTConfig} from "../../common/TTConfig";
-import {SyncedUIConfig} from "../../common/UIConfig";
+import {MainView, SyncedUIConfig} from "../../common/UIConfig";
 import {FileUploadIPC} from "../ipc/FileUpload";
 import {processIPC} from "../ipc/IPCProvider";
 import {useDropCallback} from "../ScreenWithDrop";
-import {useIPCListener, useIPCListeners} from "../TTComponent";
-import {CentralControlTab} from "./showmode/CentralControlTab";
+import {SongTimeline} from "../../common/SongTimeline";
+import {usePreview} from "../preview/TwinHost";
+import {useIPCListener} from "../TTComponent";
+import {useConfirm} from "../TTWidgets";
+import {actions} from "./Actions";
+import {CoilPanel} from "./CoilPanel";
+import {
+    CoilUIState,
+    coilName,
+    DEFAULT_COIL_UI,
+    getCoilStatus,
+    isArmed,
+    isConnected,
+    useCoilInfos,
+} from "./CoilModel";
+import {CoilTabs} from "./CoilTabs";
+import {VMSSyncDialog} from "./VMSSyncDialog";
+import {FaderBank} from "./FaderBank";
+import {MusicPanel, TrackUIState} from "./playback/MusicPanel";
+import {TRPanel} from "./playback/TRPanel";
+import {AlarmEntry, AlarmLevel, isPaused, isPlaying, PlayMode, ScreenModel, TabKey, useOptimistic} from "./ScreenModel";
 import {ShowSettingsDialog} from "./showmode/ShowSettingsDialog";
-import {SingleCoilTab} from "./SingleCoilTab";
+import {AlarmBell, AlarmSidebar, GaugeSidebar} from "./Sidebars";
+import {StandardView} from "./StandardView";
 import {addToast, getToasts, makeToastRemover, ToastManager} from "./ToastManager";
-import {ToastsProps} from "./Toasts";
+import {Toasts} from "./Toasts";
+import {TopBar} from "./TopBar";
 
-export interface CoilState {
-    connection: ConnectionStatus;
-    id: CoilID;
-    ud: UD3State;
-    name?: string;
-}
-
-interface CommonProps {
+export interface MainScreenProps {
     ttConfig: TTConfig;
     config: SyncedUIConfig;
-    returnToConnect: () => any;
-}
-
-interface SingleCoilProps {
-    status: CoilState;
-    toasts: ToastsProps;
-}
-
-interface MulticoilProps extends CommonProps {
-    coils: CoilID[];
-    getCoilProps: (coil: CoilID) => SingleCoilProps;
-    genericToasts: ToastsProps;
-}
-
-export interface MainScreenProps extends CommonProps {
-    ttConfig: TTConfig;
     coils: CoilID[];
     multicoil: boolean;
-    config: SyncedUIConfig;
+    returnToConnect: () => any;
+    openVMSEditor: () => any;
+    setDarkMode: (dark: boolean) => any;
+    setView: (view: MainView) => any;
 }
 
-function renderTabTitle(coil: CoilID, coilState: CoilState) {
-    const coilTitle = coilState?.name || 'Unknown UD3';
-    const [color, tooltip] = (() => {
-        if (coilState.connection === ConnectionStatus.IDLE) {
-            return ['blue', 'Connection lost'];
-        } else if (coilState?.ud.killBitSet) {
-            return ['red', 'Killbit set'];
-        } else {
-            return ['green', 'Operational'];
-        }
-    })();
-    const renderTooltip = (props) => <Tooltip {...props}>{tooltip}</Tooltip>;
-    return <Nav.Item>
-        <Nav.Link eventKey={"coil" + coilSuffix(coil)}>
-            <OverlayTrigger placement={'right'} overlay={renderTooltip}>
-                <div className={'tt-dot'} style={{background: color}}/>
-            </OverlayTrigger> {coilTitle}
-        </Nav.Link>
-    </Nav.Item>;
+const EMPTY_MEDIA: MediaState = {progressPercent: 0, state: PlayerActivity.idle, title: '', type: MediaFileType.none};
+const EMPTY_MIXER: MixerSnapshot = {coils: {}, master: DEFAULT_VOLUME, tracks: []};
+const EMPTY_SONGS: SongListData = {current: -1, endMode: 'none', loop: false, next: -1, shuffle: false, songs: []};
+
+function alarmLevel(severity: ToastSeverity): AlarmLevel {
+    switch (severity) {
+        case ToastSeverity.error: return 'err';
+        case ToastSeverity.warning: return 'warn';
+        default: return 'info';
+    }
 }
 
-function SingleTab(props: SingleCoilProps & CommonProps & {coil: CoilID, type: 'single-coil' | 'combined'}) {
-    return <SingleCoilTab
-        allowInteraction={props.status.connection === ConnectionStatus.CONNECTED}
-        ttConfig={props.ttConfig}
-        connectionStatus={props.status.connection}
-        config={props.config}
-        coil={props.coil}
-        ud3State={props.status.ud}
-        toasts={props.toasts}
-        level={props.type}
-        returnToConnect={props.returnToConnect}
-    />;
-}
-
-function MultiCoilTabs(props: MulticoilProps) {
-    type CoilEntry = [CoilID, SingleCoilProps];
-
-    const [showShowSettings, setShowShowSettings] = useState(false);
-    const coilProps = props.coils.map((c): CoilEntry => [c, props.getCoilProps(c)]);
-    const tabs = coilProps.map(([coil, state]) => renderTabTitle(coil, state.status));
-    tabs.unshift(<Nav.Item>
-        <Nav.Link eventKey="control">Control</Nav.Link>
-    </Nav.Item>);
-    const coils = coilProps.map(([coil, singleProps]) => {
-        return <Tab.Pane eventKey={"coil" + coilSuffix(coil)} style={{
-            height: '100%',
-            overflow: 'hidden',
-        }}>{<SingleTab {...props} {...singleProps} coil={coil} type='single-coil'/>}</Tab.Pane>;
-    });
-    const closeButton = (() => {
-        const anyConnected = !coilProps.every(
-            ([_, coilProps]) => coilProps.status.connection === ConnectionStatus.IDLE,
-        );
-        if (anyConnected) {
-            const disconnectCoil = (id: CoilID) => processIPC.send(getToMainIPCPerCoil(id).menu.disconnect, undefined);
-            return <Button
-                variant={"warning"}
-                onClick={() => props.coils.forEach(disconnectCoil)}
-            >Disconnect All</Button>;
-        } else {
-            return <Button variant={"warning"} onClick={props.returnToConnect}>Close</Button>;
-        }
-    })();
-
-
-    return (
-        <div className={'tt-main-screen'}>
-            <Tab.Container transition={false} defaultActiveKey={'control'}>
-                <Col className={'tt-coil-tabs'}>
-                    <Row className={'tt-coil-tab-bar'}>
-                        <ButtonToolbar className="justify-content-between">
-                            <Nav variant={'tabs'}>
-                                {...tabs}
-                            </Nav>
-                            <ButtonGroup>
-                                <Button variant={'info'} onClick={() => setShowShowSettings(true)}>Settings</Button>
-                                {closeButton}
-                            </ButtonGroup>
-                        </ButtonToolbar>
-                    </Row>
-                    <Row className={'tt-coil-tab-main'}>
-                        <Tab.Content style={{
-                            display: 'flex',
-                            flex: '1 1 auto',
-                            flexDirection: 'column',
-                            overflow: 'hidden',
-                        }}>
-                            <Tab.Pane eventKey="control" style={{
-                                height: '100%',
-                                overflow: 'hidden',
-                            }}>
-                                <CentralControlTab
-                                    coils={coilProps.map(([_, cProps]) => cProps.status)}
-                                    ttConfig={props.ttConfig}
-                                    config={props.config}
-                                    toasts={props.genericToasts}
-                                />
-                            </Tab.Pane>
-                            {...coils}
-                        </Tab.Content>
-                    </Row>
-                </Col>
-                <ShowSettingsDialog
-                    visible={showShowSettings}
-                    darkMode={props.config.darkMode}
-                    close={() => setShowShowSettings(false)}
-                    globalShowSettings={props.config.showmodeOptions}
-                />
-            </Tab.Container>
-        </div>
-    );
+/** True if a key press should be left to the focused element (text fields, the console) */
+export function isTyping(target: EventTarget | null) {
+    const el = target as HTMLElement | null;
+    if (!el || !el.closest) {
+        return false;
+    }
+    return !!el.closest('input, textarea, select, [contenteditable="true"], .xterm');
 }
 
 export function MainScreen(props: MainScreenProps) {
-    const [coilStates, setCoilStates] = useState(new Map<CoilID, CoilState>());
-    const [scriptRequest, setScriptRequest] = useState<ConfirmationRequest>(
-        {confirmationID: 0, message: "", title: undefined},
-    );
-    const [scriptPopupShown, setScriptPopupShown] = useState(false);
-    const [toasts, setToasts] = useState<ToastManager>({allToasts: [], nextIndex: 0});
+    const coils = useCoilInfos(props.coils);
+    const single = props.coils.length === 1;
 
-    const getCoilStatus = (coil: CoilID, state?: Map<CoilID, CoilState>) => {
-        return (state || coilStates).get(coil) || {connection: ConnectionStatus.IDLE, id: coil, ud: DEFAULT_UD3_STATE};
-    }
-    const toastsForCoil = (coil?: CoilID): ToastsProps => {
-        return {
-            closeToast: makeToastRemover(setToasts),
-            toasts: getToasts(toasts, (c) => getCoilStatus(c).name, coil),
-        };
+    // UI-only state per coil (keep off, mute, solo)
+    const [uiStates, setUIStates] = useState(new Map<CoilID, CoilUIState>());
+    const ui = (coil: CoilID) => uiStates.get(coil) || DEFAULT_COIL_UI;
+    const setUI = (coil: CoilID, patch: Partial<CoilUIState>) => setUIStates((old) => {
+        const result = new Map(old);
+        result.set(coil, {...(old.get(coil) || DEFAULT_COIL_UI), ...patch});
+        return result;
+    });
+
+    const [mode, setMode] = useState<PlayMode>('music');
+    useEffect(() => actions.setPlayMode(mode), [mode]);
+    const [tab, setTab] = useState<TabKey>('play');
+    const [media, setMedia] = useState<MediaState>(EMPTY_MEDIA);
+    const [mixer, setMixer] = useState<MixerSnapshot>(EMPTY_MIXER);
+    const [songs, setSongs] = useState<SongListData>(EMPTY_SONGS);
+    const [scriptName, setScriptName] = useState<string>();
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.redrawMedia, setMedia);
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.centralTab.mixerSnapshot, setMixer);
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.centralTab.setSongList, setSongs);
+    const [timeline, setTimeline] = useState<SongTimeline>();
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.centralTab.songTimeline, setTimeline);
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.menu.setScriptName, (name) => {
+        const stripped = name.replace(/^Script: /, '');
+        setScriptName(stripped === 'none' ? undefined : stripped);
+    });
+
+    // Master ontime limit, the same on all coils
+    const syncedMaster = coils.find((c) => c.sliders)?.sliders.masterOntime ?? 0;
+    const [masterOntime, setMasterLocal] = useOptimistic(syncedMaster);
+    const setMasterOntime = (us: number) => {
+        setMasterLocal(us);
+        actions.setMasterOntime(us);
+    };
+    const maxOntime = Math.max(0, ...coils.map((c) => c.sliders?.maxOntime || 0));
+    // Music mode: the faders set the duty cycle (the UD3 turns "pw" into a duty there), TR mode: the ontime
+    const syncedMasterDuty = coils.find((c) => c.sliders)?.sliders.masterDuty ?? 0;
+    const [masterDuty, setMasterDutyLocal] = useOptimistic(syncedMasterDuty);
+    const setMasterDuty = (fraction: number) => {
+        setMasterDutyLocal(fraction);
+        actions.setMasterDuty(fraction);
     };
 
-    const onConnectionChange = (coil: CoilID, newState: Partial<CoilState>) => {
-        setCoilStates((oldState) => {
-            const oldCoilState = getCoilStatus(coil, oldState);
-            const newStates = new Map<CoilID, CoilState>(oldState);
-            newStates.set(coil, {...oldCoilState, ...newState});
-            return newStates;
-        });
-    }
-
-    useIPCListener(
-        IPC_CONSTANTS_TO_RENDERER.script.requestConfirm,
-        (req: ConfirmationRequest) => {
-            setScriptRequest(req);
-            setScriptPopupShown(true);
-        },
+    // Alarm log (left sidebar) and toasts
+    const [alarms, setAlarms] = useState<AlarmEntry[]>([]);
+    const log = (level: AlarmLevel, message: string, coil?: CoilID) => setAlarms(
+        (old) => [{coil, level, message, time: new Date()}, ...old].slice(0, 500),
     );
-    useIPCListener(IPC_CONSTANTS_TO_RENDERER.openToastOn, ([toast, coil]) => addToast(setToasts, toast, coil));
-    useIPCListeners<CoilID, ConnectionStatus>(props.coils, (coil) => ({
-        channel: getToRenderIPCPerCoil(coil).updateConnectionState,
-        listener: (status) => onConnectionChange(coil, {connection: status}),
-    }));
-    useIPCListeners<CoilID, UD3State>(props.coils, (coil) => ({
-        channel: getToRenderIPCPerCoil(coil).udState,
-        listener: (state) => onConnectionChange(coil, {ud: state}),
-    }));
-    useIPCListeners<CoilID, string>(props.coils, (coil) => ({
-        channel: getToRenderIPCPerCoil(coil).udName,
-        listener: (name) => onConnectionChange(coil, {name}),
-    }));
+    const [toasts, setToasts] = useState<ToastManager>({allToasts: [], nextIndex: 0});
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.openToastOn, ([toast, coil]) => {
+        // Info only goes to the alarm log; warnings and errors also pop up for a few seconds
+        if (toast.level !== ToastSeverity.info) {
+            addToast(setToasts, toast, coil, 6000);
+        }
+        const text = toast.title === 'UD3 alarm' ? toast.message : `${toast.title}: ${toast.message}`;
+        log(alarmLevel(toast.level), text, coil);
+    });
+    const lastConnection = useRef(new Map<CoilID, ConnectionStatus>());
+    useEffect(() => {
+        for (const coil of coils) {
+            const previous = lastConnection.current.get(coil.id);
+            if (previous !== coil.connection) {
+                lastConnection.current.set(coil.id, coil.connection);
+                // Lost connections are reported by the main process already
+                if (coil.connection === ConnectionStatus.CONNECTED) {
+                    log('info', 'Connected', coil.id);
+                } else if (coil.connection === ConnectionStatus.IDLE && previous === ConnectionStatus.CONNECTED) {
+                    log('info', 'Disconnected', coil.id);
+                }
+            }
+        }
+    }, [coils.map((c) => c.connection).join()]);
 
-    useEffect(() => processIPC.send(IPC_CONSTANTS_TO_MAIN.requestFullSync, undefined), []);
+    // Short message at the bottom ("Hold the button to arm")
+    const [flashText, setFlashText] = useState<string>();
+    const flashTimer = useRef<number>(undefined);
+    const flash = (text: string) => {
+        setFlashText(text);
+        window.clearTimeout(flashTimer.current);
+        flashTimer.current = window.setTimeout(() => setFlashText(undefined), 1800);
+    };
+
+    // Effective mute of the coils: muted by hand, or another coil is soloed
+    const anyCoilSolo = props.coils.some((c) => ui(c).solo);
+    const sentCoilMute = useRef(new Map<CoilID, boolean>());
+    useEffect(() => {
+        for (const coil of props.coils) {
+            const muted = ui(coil).muted || (anyCoilSolo && !ui(coil).solo);
+            if (sentCoilMute.current.get(coil) !== muted) {
+                sentCoilMute.current.set(coil, muted);
+                actions.setVolume({coil}, {muted});
+            }
+        }
+    }, [uiStates, props.coils]);
+
+    // Track mute/solo, reset for every song; seeded from the stored mute state of the song
+    const [trackUI, setTrackUIState] = useState(new Map<string, TrackUIState>());
+    const seededSong = useRef<string>(undefined);
+    const sentTrackMute = useRef(new Map<string, boolean>());
+    useEffect(() => {
+        if (seededSong.current !== media.title && mixer.tracks.length > 0) {
+            seededSong.current = media.title;
+            const seeded = new Map<string, TrackUIState>();
+            sentTrackMute.current.clear();
+            for (const track of mixer.tracks) {
+                if (track.id !== 'sidSpecial') {
+                    seeded.set(String(track.id), {muted: track.volume.muted, solo: false});
+                    sentTrackMute.current.set(String(track.id), track.volume.muted);
+                }
+            }
+            setTrackUIState(seeded);
+        }
+    }, [media.title, mixer]);
+    // Standard view, "Ignore them": unmute all tracks, without saving that as the song's setting
+    const ignoreCustomSettings = () => {
+        const cleared = new Map<string, TrackUIState>();
+        for (const track of mixer.tracks) {
+            if (track.id !== 'sidSpecial') {
+                cleared.set(String(track.id), {muted: false, solo: false});
+                sentTrackMute.current.set(String(track.id), false);
+                actions.setVolumeTemporary({channel: track.id}, {muted: false});
+            }
+        }
+        setTrackUIState(cleared);
+    };
+    const setTrackUI = (track: string, patch: Partial<TrackUIState>) => setTrackUIState((old) => {
+        const result = new Map(old);
+        result.set(track, {...(old.get(track) || {muted: false, solo: false}), ...patch});
+        return result;
+    });
+    useEffect(() => {
+        const anySolo = [...trackUI.values()].some((t) => t.solo);
+        for (const track of mixer.tracks) {
+            const key = String(track.id);
+            const state = trackUI.get(key);
+            if (track.id === 'sidSpecial' || !state) {
+                continue;
+            }
+            const muted = state.muted || (anySolo && !state.solo);
+            if (sentTrackMute.current.get(key) !== muted) {
+                sentTrackMute.current.set(key, muted);
+                actions.setVolume({channel: track.id}, {muted});
+            }
+        }
+    }, [trackUI]);
+
+    // TR targets: all coils by default
+    const [trTargets, setTrTargets] = useState(new Set<CoilID>(props.coils));
+    useEffect(() => setTrTargets((old) => {
+        const result = new Set(old);
+        props.coils.forEach((c) => result.add(c));
+        return result;
+    }), [props.coils]);
+    // PC preview: coils in preview play on the PC (their TR too) and never count as firing
+    const preview = usePreview();
+    const inPreview = (coil: CoilID) => preview.sync.coils.includes(coil) || preview.sync.simulated.includes(coil);
+    const trRunning = coils.some((c) => isConnected(c) && c.ud.transientActive) || preview.sync.trCoils.length > 0;
+
+    const firing = (coil: typeof coils[0]) => {
+        const muted = (mixer.coils[coil.id] || DEFAULT_VOLUME).muted || mixer.master.muted;
+        return isArmed(coil) && !muted && !inPreview(coil.id) && (isPlaying(media) || coil.ud.transientActive);
+    };
+    const coilPreview = (coil: CoilID) => ({
+        simulated: preview.sync.simulated.includes(coil),
+        on: inPreview(coil),
+        playing: preview.sounding.includes(coil) || preview.sync.trCoils.includes(coil),
+    });
+
+    // Undefined: automatic (the coil if there is only one, otherwise all)
+    const [gaugeChoice, setGaugeCoil] = useState<CoilID | 'all'>(undefined);
+    const gaugeCoil = gaugeChoice ?? (single ? props.coils[0] : 'all');
+    const openTab = (newTab: TabKey) => {
+        setTab(newTab);
+        if (newTab !== 'play') {
+            setGaugeCoil(newTab);
+        }
+    };
+
+    const allowReset = (current: number, target: number) => {
+        if (target > current && coils.some(isArmed)) {
+            flash('Reset blocked: it would raise the output while a coil is armed');
+            return false;
+        }
+        return true;
+    };
+
+    const model: ScreenModel = {
+        allowReset,
+        coils,
+        firing,
+        flash,
+        log,
+        masterDuty,
+        masterOntime,
+        maxOntime,
+        media,
+        mixer,
+        mode,
+        openTab,
+        setMasterDuty,
+        setMasterOntime,
+        setUI,
+        single,
+        songs,
+        inPreview,
+        preview,
+        status: (coil) => getCoilStatus(coil, ui(coil.id), firing(coil), coilPreview(coil.id)),
+        timeline,
+        ui,
+    };
+
+    // E-stop and flight log (saved from the top bar menu; alarms are common, so there is no prompt to save one)
+    const emergencyStop = () => {
+        actions.emergencyStop();
+        log('err', 'E-stop: kill bit set, all coils disarmed, playback and TR stopped');
+    };
+    const saveFlightLog = () => coils.forEach((c) => actions.exportFlightRecording(c.id));
+    const stopOutput = () => {
+        if (isPlaying(media) || isPaused(media)) {
+            actions.stopMedia();
+        }
+        coils.filter((c) => c.ud.transientActive || preview.sync.trCoils.includes(c.id))
+            .forEach((c) => actions.setTR(c.id, false));
+    };
+
+    // Esc = E-stop, Space = stop playback/TR. No key ever starts output.
+    const keyHandler = useRef<(ev: KeyboardEvent) => any>(undefined);
+    keyHandler.current = (ev: KeyboardEvent) => {
+        if (isTyping(ev.target)) {
+            return;
+        }
+        if (ev.key === 'Escape') {
+            if (!document.querySelector('.modal.show')) {
+                emergencyStop();
+            }
+        } else if (ev.key === ' ') {
+            // Also stops Space from clicking a focused button (which could start something)
+            ev.preventDefault();
+            stopOutput();
+        }
+    };
+    useEffect(() => {
+        const listener = (ev: KeyboardEvent) => keyHandler.current(ev);
+        window.addEventListener('keydown', listener, true);
+        return () => window.removeEventListener('keydown', listener, true);
+    }, []);
+
+    // Coils register one after the other; the state the main process sends together with the registration arrives
+    // before this screen listens to the new coil, so ask for everything again whenever a coil is added
+    useEffect(() => processIPC.send(IPC_CONSTANTS_TO_MAIN.requestFullSync, undefined), [props.coils.length]);
     const mainDiv = useRef<HTMLDivElement>(null);
     useDropCallback(mainDiv, async (e) => {
         const files: File[] = [];
         for (let i = 0; i < e.dataTransfer.files.length; ++i) {
             files.push(e.dataTransfer.files[i]);
         }
-        await FileUploadIPC.uploadFiles(files);
+        await FileUploadIPC.uploadFiles(files, true);
     });
 
-    const scriptPopup = (() => {
-        const confirm = (ok: boolean) => {
-            processIPC.send(
-                IPC_CONSTANTS_TO_MAIN.script.confirmOrDeny,
-                new ConfirmReply(ok, scriptRequest.confirmationID),
-            );
-            setScriptPopupShown(false);
-        };
-        return <Modal
-            show={scriptPopupShown}
-            onHide={() => confirm(false)}
-        >
-            {scriptRequest.title && <Modal.Title>{scriptRequest.title}</Modal.Title>}
-            <Modal.Body>{scriptRequest.message}</Modal.Body>
-            <Modal.Footer>
-                <Button variant={'primary'} onClick={() => confirm(true)}>Confirm</Button>
-                <Button variant={'secondary'} onClick={() => confirm(false)}>Abort script</Button>
-            </Modal.Footer>
-        </Modal>;
-    })();
+    // Scripts can ask for confirmation
+    const [scriptRequest, setScriptRequest] = useState<ConfirmationRequest>();
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.script.requestConfirm, setScriptRequest);
+    const answerScript = (ok: boolean) => {
+        processIPC.send(IPC_CONSTANTS_TO_MAIN.script.confirmOrDeny, new ConfirmReply(ok, scriptRequest.confirmationID));
+        setScriptRequest(undefined);
+    };
 
-    const content = (() => {
-        const getCoilProps = (coil: CoilID): SingleCoilProps => {
-            return {
-                status: getCoilStatus(coil),
-                toasts: toastsForCoil(coil),
-            };
-        };
-        if (props.multicoil) {
-            return <MultiCoilTabs
-                {...props}
-                getCoilProps={getCoilProps}
-                genericToasts={toastsForCoil(undefined)}
-                />;
-        } else {
-            return <SingleTab {...props} {...getCoilProps(props.coils[0])} coil={props.coils[0]} type='combined'/>;
+    const [showOptions, setShowOptions] = useState(false);
+    const [eepromDirty, setEepromDirty] = useState(new Set<CoilID>());
+    const [alarmsPinned, setAlarmsPinned] = useState(false);
+    const [gaugesPinned, setGaugesPinned] = useState(false);
+    const allIdle = coils.every((c) => c.connection === ConnectionStatus.IDLE);
+    const [confirmDialog, ask] = useConfirm();
+    // Warn before disconnecting coils whose settings were applied but not saved to EEPROM
+    const disconnect = async (toDisconnect: CoilID[]) => {
+        const unsaved = coils.filter((c) => toDisconnect.includes(c.id) && eepromDirty.has(c.id));
+        if (unsaved.length > 0) {
+            const names = unsaved.map(coilName).join(', ');
+            const ok = await ask({
+                body: <>The settings of <b>{names}</b> were changed but not saved to EEPROM. They stay in the UD3
+                    only until it is switched off. Save them in the coil tab with "Save to EEPROM".</>,
+                confirmLabel: 'Disconnect anyway',
+                danger: true,
+                title: 'Settings not saved',
+            });
+            if (!ok) {
+                return;
+            }
         }
-    })();
-    return <div className={'tt-main-screen'} ref={mainDiv}>
-        {content}
-        {scriptPopup}
+        toDisconnect.forEach(actions.disconnect);
+    };
+    const view = props.config.mainView;
+    const standard = view === 'standard';
+    // Standard view: all tracks play the first VMS preset ("plain square wave"), program changes are ignored
+    useEffect(() => actions.setForcedProgram(standard ? 0 : undefined), [standard]);
+    const clearInfo = () => setAlarms((old) => old.filter((a) => a.level !== 'info'));
+
+    return <div
+        className={'tt-control' + (standard ? ' tt-control-standard' : '') +
+            (alarmsPinned && !standard ? ' tt-pin-left' : '') + (gaugesPinned && !standard ? ' tt-pin-right' : '')}
+        ref={mainDiv}
+    >
+        {!standard && <AlarmSidebar
+            model={model}
+            alarms={alarms}
+            clearInfo={clearInfo}
+            pinned={alarmsPinned}
+            setPinned={setAlarmsPinned}
+        />}
+        <div className={'tt-control-center'}>
+            <TopBar
+                model={model}
+                setMode={setMode}
+                trRunning={trRunning}
+                onEmergencyStop={emergencyStop}
+                saveFlightLog={saveFlightLog}
+                scriptName={scriptName}
+                startScript={() => processIPC.send(IPC_CONSTANTS_TO_MAIN.script.startScript, undefined)}
+                stopScript={() => processIPC.send(IPC_CONSTANTS_TO_MAIN.script.stopScript, undefined)}
+                darkMode={props.config.darkMode}
+                setDarkMode={props.setDarkMode}
+                openShowOptions={() => setShowOptions(true)}
+                disconnectAll={() => disconnect(
+                    coils.filter((c) => c.connection !== ConnectionStatus.IDLE).map((c) => c.id),
+                )}
+                backToConnect={allIdle ? props.returnToConnect : undefined}
+                view={view}
+                setView={props.setView}
+                alarmBell={standard && <AlarmBell model={model} alarms={alarms} clearInfo={clearInfo}/>}
+            />
+            {allIdle && <div className={'tt-log-prompt tt-log-prompt-neutral'}>
+                All coils are disconnected.
+                <span className={'tt-spacer'}/>
+                <button type={'button'} className={'btn btn-primary btn-sm'} onClick={props.returnToConnect}>
+                    Back to the connection screen
+                </button>
+            </div>}
+            {standard && <StandardView model={model} trRunning={trRunning} ignoreCustomSettings={ignoreCustomSettings}/>}
+            {!standard && <CoilTabs model={model} tab={tab}/>}
+            <div className={'tt-tab-content'} hidden={standard}>
+                {tab === 'play' && (mode === 'music' ?
+                    <MusicPanel
+                        model={model}
+                        trackUI={trackUI}
+                        setTrackUI={setTrackUI}
+                        openVMSEditor={props.openVMSEditor}
+                    /> :
+                    <TRPanel model={model} targets={trTargets} setTargets={setTrTargets} trRunning={trRunning}/>)}
+                {coils.map((coil) => <CoilPanel
+                    key={coil.id}
+                    model={model}
+                    coil={coil}
+                    visible={tab === coil.id}
+                    ttConfig={props.ttConfig}
+                    eepromDirty={eepromDirty.has(coil.id)}
+                    requestDisconnect={() => disconnect([coil.id])}
+                    setEepromDirty={(dirty) => setEepromDirty((old) => {
+                        const result = new Set(old);
+                        if (dirty) {
+                            result.add(coil.id);
+                        } else {
+                            result.delete(coil.id);
+                        }
+                        return result;
+                    })}
+                />)}
+            </div>
+            {!standard && <FaderBank model={model}/>}
+            {flashText && <div className={'tt-flash'} role={'status'}>{flashText}</div>}
+        </div>
+        {!standard && <GaugeSidebar
+            model={model}
+            selected={gaugeCoil}
+            setSelected={setGaugeCoil}
+            pinned={gaugesPinned}
+            setPinned={setGaugesPinned}
+        />}
+        <Toasts
+            closeToast={makeToastRemover(setToasts)}
+            toasts={getToasts(toasts, (c) => {
+                const coil = coils.find((x) => x.id === c);
+                return coil ? coilName(coil) : undefined;
+            }).slice(-3)}
+        />
+        <ShowSettingsDialog
+            visible={showOptions}
+            darkMode={props.config.darkMode}
+            close={() => setShowOptions(false)}
+            globalShowSettings={props.config.showmodeOptions}
+        />
+        {confirmDialog}
+        <VMSSyncDialog/>
+        <Modal show={scriptRequest !== undefined} onHide={() => answerScript(false)}>
+            {scriptRequest?.title && <Modal.Header><Modal.Title>{scriptRequest.title}</Modal.Title></Modal.Header>}
+            <Modal.Body>{scriptRequest?.message}</Modal.Body>
+            <Modal.Footer>
+                <Button variant={'secondary'} onClick={() => answerScript(false)}>Abort script</Button>
+                <Button variant={'primary'} onClick={() => answerScript(true)}>Confirm</Button>
+            </Modal.Footer>
+        </Modal>
     </div>;
 }

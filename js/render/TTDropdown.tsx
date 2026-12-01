@@ -4,9 +4,17 @@ import DropdownMenu from "react-bootstrap/DropdownMenu";
 import {createPortal} from "react-dom";
 
 export interface DropdownProps {
-    children: React.JSX.Element[];
-    title: string;
+    children: React.ReactNode;
+    title: React.ReactNode;
     style?: CSSProperties;
+    // Bootstrap button variant of the toggle, defaults to "primary"
+    variant?: string;
+    className?: string;
+    menuClassName?: string;
+    // Minimum width of the menu in pixels (it is never narrower than the toggle button)
+    menuMinWidth?: number;
+    disabled?: boolean;
+    ariaLabel?: string;
 }
 
 /**
@@ -29,7 +37,7 @@ export function TTDropdown(props: DropdownProps) {
             return;
         }
         const rect = buttonRef.current.getBoundingClientRect();
-        const width = Math.max(rect.width, 190);
+        const width = Math.max(rect.width, props.menuMinWidth ?? 190);
         const maxHeight = Math.min(340, Math.max(160, window.innerHeight - 16));
         let top = rect.bottom + 4;
         if (top + Math.min(maxHeight, 240) > window.innerHeight) {
@@ -78,7 +86,7 @@ export function TTDropdown(props: DropdownProps) {
     const menu = shown && createPortal(
         <div
             ref={menuRef}
-            className={'tt-dropdown-portal'}
+            className={'tt-dropdown-portal ' + (props.menuClassName || '')}
             style={{
                 position: 'fixed',
                 ...menuStyle,
@@ -100,8 +108,11 @@ export function TTDropdown(props: DropdownProps) {
             <Button
                 ref={buttonRef}
                 onClick={() => setShown(!shown)}
-                className={'dropdown-toggle'}
+                className={'dropdown-toggle ' + (props.className || '')}
+                variant={props.variant || 'primary'}
                 aria-expanded={shown}
+                aria-label={props.ariaLabel}
+                disabled={props.disabled}
                 style={props.style}
             >
                 {props.title}

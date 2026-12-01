@@ -19,6 +19,8 @@ import {ScopeSettings} from "./ScopeSettings";
 import {ScopeStatistics} from "./ScopeStatistics";
 import {OscilloscopeTrace, TraceConfig} from "./Trace";
 import {Traces} from "./Traces";
+import {formatTimebase, TriggerControls, useTickRate, useTrigger} from "./Trigger";
+import {Hint} from "../../TTWidgets";
 
 const NUM_TRACES = 7;
 export const TRACE_COLORS: string[] = [
@@ -33,15 +35,23 @@ export const TRACE_COLORS: string[] = [
     "#64748b",
 ];
 
+export type ScopeState = 'live' | 'idle' | 'nolink';
+
 export interface OscilloscopeProps {
     coil: CoilID;
     isQCW: boolean;
+    // Shown as a pill in the toolbar
+    state?: ScopeState;
 }
 
-function useTraces(coil: CoilID): [Array<OscilloscopeTrace | undefined>, () => void] {
+const STATE_LABEL: {[state in ScopeState]: string} = {idle: 'IDLE', live: 'LIVE', nolink: 'NO LINK'};
+
+function useTraces(coil: CoilID): [Array<OscilloscopeTrace | undefined>, () => void, number] {
     const [traces, setTraces] = useState<Array<OscilloscopeTrace | undefined>>(() => {
         return new Array(NUM_TRACES).fill(undefined);
     });
+    // Samples received so far (for the timebase readout and the trigger)
+    const [totalTicks, setTotalTicks] = useState(0);
     const channels = getToRenderIPCPerCoil(coil);
     useIPCListener(channels.scope.configure, (cfg: ScopeTraceConfig) => setTraces((oldTraces) => {
         const newTraces = [...oldTraces];
@@ -50,7 +60,11 @@ function useTraces(coil: CoilID): [Array<OscilloscopeTrace | undefined>, () => v
         newTraces[cfg.id] = oldTrace ? oldTrace.withCfg(newTraceCfg) : new OscilloscopeTrace(newTraceCfg);
         return newTraces;
     }));
-    useIPCListener(channels.scope.addValues, (values: ScopeValues) => setTraces((oldTraces) => {
+    useIPCListener(channels.scope.addValues, (values: ScopeValues) => {
+        setTotalTicks((t) => t + values.values.length);
+        addValues(values);
+    });
+    const addValues = (values: ScopeValues) => setTraces((oldTraces) => {
         const newTraces = [...oldTraces];
         for (const tickData of values.values) {
             for (let i = 0; i < NUM_TRACES; ++i) {
@@ -64,9 +78,9 @@ function useTraces(coil: CoilID): [Array<OscilloscopeTrace | undefined>, () => v
             }
         }
         return newTraces;
-    }));
+    });
     const clearStats = () => setTraces(traces.map((t) => t && t.withClearedStats()));
-    return [traces, clearStats];
+    return [traces, clearStats, totalTicks];
 }
 
 function useControlledDraw(
@@ -140,40 +154,74 @@ function TabWrapper(props: {tabs: TitledTab[], currentTab: number, setTab: (t: n
     </Tab.Container>;
 }
 
-function MainOscilloscope(props: {traces: OscilloscopeTrace[], media: MediaState, clearStats: () => void}) {
+function MainOscilloscope(props: {
+    traces: OscilloscopeTrace[], media: MediaState, clearStats: () => void, state: ScopeState, totalTicks: number,
+}) {
+    const [hidden, setHidden] = useState(new Set<string>());
     const realTraces = props.traces.filter(t => t !== undefined);
+    const trigger = useTrigger(realTraces, props.totalTicks);
+    const tickRate = useTickRate(props.totalTicks);
+    // A trigger holds the picture it caught
+    const displayed = trigger.state.frozen || realTraces;
+    const shown = displayed.filter((t) => !hidden.has(t.config.name));
+    const triggerTrace = trigger.state.settings && trigger.state.phase !== 'off' ?
+        shown.find((t) => t.config.name === trigger.state.settings.channel) : undefined;
+    const latest = new Map<string, number>();
+    realTraces.forEach((t) => t.data.length > 0 && latest.set(t.config.name, t.data[t.data.length - 1]));
+    const toggle = (name: string) => {
+        const next = new Set(hidden);
+        if (next.has(name)) {
+            next.delete(name);
+        } else {
+            next.add(name);
+        }
+        setHidden(next);
+    };
     return <div className={'tt-scope'}>
         <div className={'tt-scope-toolbar'}>
             <div className={'tt-scope-brand'}>
-                <span className={'tt-scope-live-dot'}/>
-                <span className={'tt-scope-title'}>Oscilloscope</span>
-                <span className={'tt-scope-live-label'}>LIVE</span>
+                <span className={'tt-scope-title'}>Scope</span>
+                <span className={'tt-scope-live-label tt-scope-state-' + props.state}>{STATE_LABEL[props.state]}</span>
             </div>
+            <TriggerControls traces={realTraces} trigger={trigger}/>
             <div className={'tt-scope-toolbar-meta'}>
                 <MediaProgress {...props.media}/>
-                <span className={'tt-scope-channel-count'}>{realTraces.length} CH</span>
+                <Hint hint={'Timebase: time per grid division, measured from the telemetry rate of the UD3 ' +
+                    '(one sample per pixel)'}>
+                    <span className={'tt-scope-readout'}>{formatTimebase(tickRate)}</span>
+                </Hint>
+                <span className={'tt-scope-channel-count'}>{shown.length} CH</span>
             </div>
         </div>
         <div className={'tt-scope-middle-row'}>
             <div className={'tt-scope-canvas-panel'}>
-                <div className={'tt-scope-canvas-glow'}/>
-                <Traces traces={realTraces}/>
+                <Traces
+                    traces={shown}
+                    markerFromRight={trigger.state.phase === 'triggered' ? trigger.state.markerFromRight : undefined}
+                    level={triggerTrace ? {config: triggerTrace.config, value: trigger.state.settings.level} : undefined}
+                />
             </div>
-            <ScopeSettings configs={realTraces.map((t) => t.config)}/>
+            <ScopeSettings configs={realTraces.map((t) => t.config)} hidden={hidden} toggle={toggle} latest={latest}/>
         </div>
-        <ScopeStatistics traces={realTraces} clearStats={props.clearStats}/>
+        <ScopeStatistics traces={shown} clearStats={props.clearStats}/>
     </div>;
 }
 
 export function Oscilloscope(props: OscilloscopeProps) {
-    const [traces, clearStats] = useTraces(props.coil);
+    const [traces, clearStats, totalTicks] = useTraces(props.coil);
     const [currentTabWrapping, setCurrentTab] = useState(0);
     const [mediaState, setMediaState] = useState<MediaState>(
         {progressPercent: 0, state: PlayerActivity.idle, title: "", type: MediaFileType.none},
     );
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.redrawMedia, setMediaState);
     const tabContents: TitledTab[] = [{
-        content: <MainOscilloscope traces={traces} media={mediaState} clearStats={clearStats}/>,
+        content: <MainOscilloscope
+            traces={traces}
+            media={mediaState}
+            clearStats={clearStats}
+            state={props.state || 'idle'}
+            totalTicks={totalTicks}
+        />,
         title: "Telemetry",
     }];
     const [qcwRamp, setQcwRamp] = useState<number[]>(undefined);

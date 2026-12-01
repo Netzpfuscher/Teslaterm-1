@@ -2,31 +2,44 @@ import {CoilID} from "../../../common/constants";
 import {DroppedFile} from "../../../common/IPCConstantsToMain";
 import {ChannelID, FaderID} from "../../../common/IPCConstantsToRenderer";
 import {MediaFileType} from "../../../common/MediaTypes";
-import {MixerLayer, VolumeChannel, VolumeKey, VolumeUpdate} from "../../../common/MixerTypes";
+import {
+    EndOfSongMode, MixerLayer, MixerSnapshot, TrackInfo, VolumeChannel, VolumeKey, VolumeUpdate,
+} from "../../../common/MixerTypes";
 import {PhysicalMixerConfig} from "../../../common/Options";
 import {forEachCoil, getCoilCommands} from "../../connection/connection";
 import {ipcs} from "../../ipc/IPCProvider";
-import {sendProgramChange, sendVolume} from "../../midi/MidiComms";
+import {getForcedProgram, sendPan, sendProgramChange, sendVolume, setForcedProgram} from "../../midi/MidiComms";
+import {PAN_CENTRE} from "../../midi/MidiMessages";
+import {notifyPreviewSongChanged, notifyPreviewVolumesChanged} from "../../preview/PreviewState";
 import {getActiveSIDConnection, SidCommand} from "../../sid/ISidConnection";
-import {updateDefaultProgram, updateDefaultVolumes} from "../../UIConfigHandler";
-import {media_state} from "../media_player";
+import {updateDefaultPan, updateDefaultProgram, updateDefaultVolumes} from "../../UIConfigHandler";
+import {isSID, media_state, setSongFinishedHandler} from "../media_player";
 import {NUM_SPECIFIC_FADERS, VolumeMap} from "../VolumeMap";
 import {makeMixer, PhysicalMixer} from "./PhysicalMixer";
 import {Playlist} from "./Playlist";
+import {buildShowBundle, LoadedShow} from "./ShowBundle";
 
 export const UD3_MAX_VOLUME = (1 << 15) - 1;
 
 export class MixerState {
     private programByVoice: Map<ChannelID, number> = new Map<ChannelID, number>();
+    // Pan per channel (CC 10 value): the file's first pan, or the user's (userPans) which then replaces the file's
+    private readonly panByVoice = new Map<ChannelID, number>();
+    private readonly userPans = new Set<ChannelID>();
     private nameByVoice: Map<ChannelID, string> = new Map<ChannelID, string>();
     private readonly volumes: VolumeMap = new VolumeMap();
     private currentLayer: MixerLayer = 'coilMaster';
     private readonly changedVolumes = new Map<VolumeChannel, Set<CoilID>>();
-    private playlist?: Playlist;
+    private readonly playlist = new Playlist();
     private readonly physicalMixer: PhysicalMixer;
 
     constructor(config: PhysicalMixerConfig) {
         this.physicalMixer = makeMixer(config, this);
+        setSongFinishedHandler(() => {
+            this.playlist.onSongFinished()
+                .then(() => this.sendSongList())
+                .catch((e) => console.error('Loading the next song', e));
+        });
     }
 
     public tick100() {
@@ -44,8 +57,46 @@ export class MixerState {
     public setProgramForChannel(channel: ChannelID, program: number) {
         this.programByVoice.set(channel, program);
         updateDefaultProgram(media_state.title, channel, program);
-        sendProgramChange(channel, program).catch((x) => console.error('Sending program change', x));
+        sendProgramChange(channel, getForcedProgram() ?? program)
+            .catch((x) => console.error('Sending program change', x));
         this.syncFaderStatesToRenderer();
+    }
+
+    /** Standard view: all tracks use one program (undefined = back to the programs of the tracks) */
+    public setForcedProgram(program: number | undefined) {
+        setForcedProgram(program);
+        for (const channel of this.volumes.getChannelMap()) {
+            const effective = program ?? this.programByVoice.get(channel);
+            if (effective !== undefined) {
+                sendProgramChange(channel, effective).catch((x) => console.error('Sending program change', x));
+            }
+        }
+    }
+
+    /** Pan values from the loaded file (first CC 10 per channel); channels the user panned keep the user's value */
+    public setFilePans(pans: Map<ChannelID, number>) {
+        for (const [channel, pan] of pans) {
+            if (!this.userPans.has(channel)) {
+                this.panByVoice.set(channel, pan);
+            }
+        }
+        this.syncFaderStatesToRenderer();
+    }
+
+    /** The user turned the pan knob (or a saved setting is applied): sent now and replaces the file's pan changes */
+    public setPanForChannel(channel: ChannelID, pan: number, save: boolean = true) {
+        const value = Math.max(0, Math.min(127, Math.round(pan)));
+        this.panByVoice.set(channel, value);
+        this.userPans.add(channel);
+        if (save) {
+            updateDefaultPan(media_state.title, channel, value);
+        }
+        sendPan(channel, value).catch((x) => console.error('Sending pan', x));
+        this.syncFaderStatesToRenderer();
+    }
+
+    public getPanOverride(channel: ChannelID): number | undefined {
+        return this.userPans.has(channel) ? this.panByVoice.get(channel) : undefined;
     }
 
     public setProgramForFader(fader: FaderID, program: number) {
@@ -68,9 +119,7 @@ export class MixerState {
     public sendFullState() {
         this.setChannels(this.volumes.getChannelMap());
         this.setProgramsByVoice(this.programByVoice);
-        if (this.playlist) {
-            ipcs.mixer.sendSongList(this.playlist.getSyncState());
-        }
+        this.sendSongList();
         this.syncFaderStatesToRenderer();
     }
 
@@ -103,6 +152,23 @@ export class MixerState {
         return this.volumes.getCoilMasterFraction(coil);
     }
 
+    /** MIDI channels of the loaded song */
+    public getChannels(): ChannelID[] {
+        return this.volumes.getChannelMap();
+    }
+
+    /** True if the track plays on the coil (the coil is ticked in the track's coil list) */
+    public isRoutedTo(coil: CoilID, channel: ChannelID) {
+        return !this.volumes.getVolumeSetting({coil, channel}).muted;
+    }
+
+    /** Volume of a track on a coil when listening on the PC: like getVolumeMultiplier, but ignoring mute and solo */
+    public getListenVolume(coil: CoilID, channel: ChannelID) {
+        const track = this.volumes.getVolumeSetting({channel}).volumePercent;
+        const onCoil = this.volumes.getVolumeSetting({coil, channel}).volumePercent;
+        return track / 100 * onCoil / 100;
+    }
+
     public getCurrentLayer() {
         return this.currentLayer;
     }
@@ -114,8 +180,8 @@ export class MixerState {
     }
 
     public async cycleMediaFile(forward: boolean) {
-        await this.playlist?.cycle(forward);
-        ipcs.mixer.sendSongList(this.playlist.getSyncState());
+        await this.playlist.cycle(forward);
+        this.sendSongList();
     }
 
     public updatePhysicalMixer() {
@@ -124,7 +190,10 @@ export class MixerState {
     }
 
     public resetBeforeSongLoad() {
+        notifyPreviewSongChanged();
         this.programByVoice.clear();
+        this.panByVoice.clear();
+        this.userPans.clear();
         this.nameByVoice.clear();
         this.volumes.getNondefaultChannelKeys().forEach((key) => this.markForUpdate(key));
         this.volumes.clearChannelSpecifics();
@@ -140,18 +209,91 @@ export class MixerState {
         this.markForUpdate({coil, channel: 'sidSpecial'});
     }
 
-    public async loadPlaylist(loadedZip: DroppedFile[]) {
-        this.playlist = await Playlist.load(loadedZip);
-        ipcs.mixer.sendSongList(this.playlist.getSyncState());
+    public async addToPlaylist(files: DroppedFile[], load = false) {
+        await this.playlist.add(files, load);
+        this.sendSongList();
+    }
+
+    /** A show bundle (or a zip with songs) was opened */
+    public async loadShow(show: LoadedShow) {
+        if (show.endMode !== undefined || show.loop !== undefined) {
+            await this.playlist.replace(show.songs, show.endMode, show.loop);
+        } else {
+            await this.playlist.add(show.songs);
+        }
+        this.sendSongList();
+    }
+
+    /** The playlist with all its files and song settings as a show bundle (.zip) */
+    public buildShowBundle() {
+        return buildShowBundle(this.playlist.getSongs(), this.playlist.getEndMode(), this.playlist.getLoop());
     }
 
     public async setPlaylistIndex(choice: number) {
         await this.playlist.setIndex(choice);
+        this.sendSongList();
+    }
+
+    public async removeFromPlaylist(index: number) {
+        await this.playlist.remove(index);
+        this.sendSongList();
+        this.syncFaderStatesToRenderer();
+    }
+
+    public movePlaylistEntry(from: number, to: number) {
+        this.playlist.move(from, to);
+        this.sendSongList();
+    }
+
+    public setEndOfSongMode(mode: EndOfSongMode) {
+        this.playlist.setEndMode(mode);
+        this.sendSongList();
+    }
+
+    public setLoop(loop: boolean) {
+        this.playlist.setLoop(loop);
+        this.sendSongList();
+    }
+
+    public setShuffle(shuffle: boolean) {
+        this.playlist.setShuffle(shuffle);
+        this.sendSongList();
+    }
+
+    public sendSongList() {
         ipcs.mixer.sendSongList(this.playlist.getSyncState());
     }
 
     public close() {
+        setSongFinishedHandler(undefined);
         this.physicalMixer.close();
+    }
+
+    /** Volumes of the master, every coil and every track of the loaded song */
+    public getSnapshot(): MixerSnapshot {
+        const coils: {[coil: number]: any} = {};
+        forEachCoil((coil) => coils[coil] = this.volumes.getVolumeSetting({coil}));
+        const trackFor = (id: VolumeChannel, name: string, program?: number, pan?: number): TrackInfo => {
+            const perCoil: {[coil: number]: any} = {};
+            forEachCoil((coil) => perCoil[coil] = this.volumes.getVolumeSetting({coil, channel: id}));
+            return {id, name, pan, perCoil, program, volume: this.volumes.getVolumeSetting({channel: id})};
+        };
+        const tracks: TrackInfo[] = [];
+        if (media_state.type !== MediaFileType.none) {
+            const sid = isSID(media_state.type);
+            for (const channel of this.volumes.getChannelMap()) {
+                const name = this.nameByVoice.get(channel) || (sid ? `Voice ${channel + 1}` : `Channel ${channel + 1}`);
+                tracks.push(trackFor(
+                    channel, name,
+                    sid ? undefined : this.programByVoice.get(channel),
+                    sid ? undefined : this.panByVoice.get(channel) ?? PAN_CENTRE,
+                ));
+            }
+            if (sid) {
+                tracks.push(trackFor('sidSpecial', 'Noise'));
+            }
+        }
+        return {coils, master: this.volumes.getVolumeSetting({}), tracks};
     }
 
     private markForUpdate(changedKey: VolumeKey) {
@@ -170,6 +312,7 @@ export class MixerState {
         if (this.changedVolumes.size > 0) {
             this.updatePhysicalMixer();
             this.syncFaderStatesToRenderer();
+            notifyPreviewVolumesChanged();
         }
         const promises: Array<Promise<any>> = [];
         for (const [channel, updatedCoils] of this.changedVolumes) {
@@ -208,6 +351,7 @@ export class MixerState {
 
     private syncFaderStatesToRenderer() {
         ipcs.mixer.sendMixerLayer(this.currentLayer, this.getFaderStates());
+        ipcs.mixer.sendSnapshot(this.getSnapshot());
     }
 
     private getFaderStates() {

@@ -3,16 +3,18 @@ import {getToMainIPCPerCoil, IPC_CONSTANTS_TO_MAIN, IPCToMainKey} from "../../co
 import {getToRenderIPCPerCoil} from "../../common/IPCConstantsToRenderer";
 import {CommandInterface} from "../connection/commands";
 import {
+    forEachCoil,
     forEachCoilAsync,
     getCoilCommands, getMixer,
 } from "../connection/connection";
 import {ipcs, MainIPC} from "./IPCProvider";
 import {TemporaryIPC} from "./TemporaryIPC";
 
-let relativeOntime: number = 0;
+// Master ontime limit in µs, shared by all coils. Starts at 0 so nothing fires until it is brought up.
+let masterOntime: number = 0;
 
-export async function setRelativeOntime(newRelative: number) {
-    relativeOntime = newRelative;
+export async function setMasterOntime(newMaster: number) {
+    masterOntime = Math.max(0, newMaster);
     await forEachCoilAsync(async (coil) => {
         const coilIPC = ipcs.sliders(coil);
         coilIPC.sendSliderSync();
@@ -20,22 +22,76 @@ export async function setRelativeOntime(newRelative: number) {
     });
 }
 
+/** Sets the master limit to a percentage of the highest ontime any coil allows */
+export async function setMasterOntimePercent(percent: number) {
+    let highest = 0;
+    forEachCoil((coil) => highest = Math.max(highest, ipcs.sliders(coil)?.maxOntime || 0));
+    await setMasterOntime(highest * percent / 100);
+}
+
+// A new connection always starts with the master limit at 0
+export function resetMasterOntime() {
+    masterOntime = 0;
+    masterDuty = 0;
+}
+
+/*
+ * Music mode uses duty faders instead of ontime: the UD3's MIDI/SID synth turns its "pw" parameter into a duty cycle,
+ * duty = max_tr_duty × pw / max_tr_pw (SignalGenerator.c, getFixedDutyOntime). So a duty fader at fraction f of the
+ * coil's max duty, scaled by the master duty, is sent as pw = max_tr_pw × f × master.
+ */
+export type SliderPlayMode = 'music' | 'tr';
+
+let playMode: SliderPlayMode = 'music';
+// Master duty (Music mode) as a fraction of each coil's own max duty. Starts at 0 like the master ontime.
+let masterDuty: number = 0;
+
+async function resendAllOntimes() {
+    await forEachCoilAsync(async (coil) => {
+        const coilIPC = ipcs.sliders(coil);
+        coilIPC.sendSliderSync();
+        coilIPC.scheduleOntimeUpdate();
+    });
+}
+
+export async function setPlayMode(mode: SliderPlayMode) {
+    if (mode !== playMode) {
+        playMode = mode;
+        await resendAllOntimes();
+    }
+}
+
+export async function setMasterDuty(fraction: number) {
+    masterDuty = Math.max(0, Math.min(1, fraction));
+    await resendAllOntimes();
+}
+
 export class SliderState {
     public ontimeAbs: number;
+    // Music mode: duty fader as a fraction of the coil's max duty (max_tr_duty); starts at the maximum like ontimeAbs
+    public dutyFraction: number = 1;
+    // The coil's max_tr_duty in %, once read from its configuration
+    public maxDutyPercent?: number;
     public volumeFraction: number = 1;
     public bps: number = 20;
-    public burstOntime: number = 500;
-    public burstOfftime: number = 0;
+    // Burst mode starts off (bon 0 = off on the UD3); switching it on in the UI uses 500 ms on / 500 ms off
+    public burstOntime: number = 0;
+    public burstOfftime: number = 500;
     public onlyMaxOntimeSettable: boolean = false;
     public maxOntime: number = 400;
     public maxBPS: number = 1000;
 
-    constructor(multicoil: boolean) {
-        this.ontimeAbs = multicoil ? this.maxOntime : 0;
+    constructor() {
+        // The coil fader starts at the coil's maximum; the master limit (initially 0) keeps the real ontime at 0
+        this.ontimeAbs = this.maxOntime;
     }
 
+    // The "pw" sent to the UD3. TR: the coil's ontime limited by the master. Music: the duty (see above).
     public get ontime() {
-        return this.ontimeAbs * relativeOntime / 100;
+        if (playMode === 'music') {
+            return Math.round(this.maxOntime * this.dutyFraction * masterDuty);
+        }
+        return Math.min(this.ontimeAbs, masterOntime);
     }
 
     public updateRanges(maxOntime: number, maxBPS: number): boolean {
@@ -75,6 +131,7 @@ export class SlidersIPC {
         this.commands = getCoilCommands(coil);
         const channels = getToMainIPCPerCoil(coil);
         this.addDelayedListener(channels.sliders.setOntimeAbsolute, (ot) => this.setAbsoluteOntime(ot));
+        this.addDelayedListener(channels.sliders.setDutyFraction, (fraction) => this.setDutyFraction(fraction));
         this.addDelayedListener(channels.sliders.setVolumeFraction, (vol) => this.setVolume(vol));
         this.addDelayedListener(channels.sliders.setBPS, (bps) => this.setBPS(bps));
         this.addDelayedListener(channels.sliders.setBurstOntime, (bon) => this.setBurstOntime(bon));
@@ -96,6 +153,10 @@ export class SlidersIPC {
         return this.state.ontime;
     }
 
+    public get maxOntime() {
+        return this.state.maxOntime;
+    }
+
     public get burstOntime() {
         return this.state.burstOntime;
     }
@@ -108,6 +169,20 @@ export class SlidersIPC {
         this.state.ontimeAbs = val;
         await this.commands.setOntime(this.state.ontime);
         this.sendSliderSync();
+    }
+
+    public async setDutyFraction(fraction: number) {
+        this.state.dutyFraction = Math.max(0, Math.min(1, fraction));
+        await this.commands.setOntime(this.state.ontime);
+        this.sendSliderSync();
+    }
+
+    /** max_tr_duty of the coil in %, from its configuration (only used to show the duty in %) */
+    public setMaxDutyPercent(percent: number) {
+        if (Number.isFinite(percent) && percent > 0 && percent !== this.state.maxDutyPercent) {
+            this.state.maxDutyPercent = percent;
+            this.sendSliderSync();
+        }
     }
 
     public async setVolume(volumeFraction: number) {
@@ -140,7 +215,12 @@ export class SlidersIPC {
     }
 
     public async resetOntimeOnConnect() {
-        await this.setAbsoluteOntime(this.multicoil ? this.state.ontimeAbs : 0);
+        await this.setAbsoluteOntime(this.state.ontimeAbs);
+    }
+
+    /** Sends the current ontime again, e.g. after "kill set" set it to 0 on the UD3 */
+    public async resendOntime() {
+        await this.setAbsoluteOntime(this.state.ontimeAbs);
     }
 
     public async setSliderRanges(maxOntime: number, maxBPS: number) {
@@ -159,13 +239,13 @@ export class SlidersIPC {
         if (this.processIPC) {
             this.processIPC.send(
                 getToRenderIPCPerCoil(this.coil).sliders.syncSettings,
-                {...this.state, ontimeRel: relativeOntime},
+                {...this.state, masterDuty, masterOntime, pw: this.state.ontime},
             );
         }
     }
 
     public reinitState(multicoil: boolean) {
-        this.state = new SliderState(multicoil);
+        this.state = new SliderState();
         this.multicoil = multicoil;
         this.sendSliderSync();
     }
@@ -185,5 +265,7 @@ export function registerCommonSliderIPC(processIPC: MainIPC) {
     processIPC.distributeTo(IPC_CONSTANTS_TO_MAIN.sliders.setBPS, (c) => c.sliders.setBPS);
     processIPC.distributeTo(IPC_CONSTANTS_TO_MAIN.sliders.setBurstOfftime, (c) => c.sliders.setBurstOfftime);
     processIPC.distributeTo(IPC_CONSTANTS_TO_MAIN.sliders.setBurstOntime, (c) => c.sliders.setBurstOntime);
-    processIPC.onAsync(IPC_CONSTANTS_TO_MAIN.sliders.setOntimeRelative, (val) => setRelativeOntime(val));
+    processIPC.onAsync(IPC_CONSTANTS_TO_MAIN.sliders.setMasterOntime, (val) => setMasterOntime(val));
+    processIPC.onAsync(IPC_CONSTANTS_TO_MAIN.sliders.setMasterDuty, (val) => setMasterDuty(val));
+    processIPC.onAsync(IPC_CONSTANTS_TO_MAIN.sliders.setPlayMode, (mode) => setPlayMode(mode));
 }

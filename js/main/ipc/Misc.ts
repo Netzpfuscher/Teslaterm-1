@@ -1,6 +1,8 @@
 import {CoilID} from "../../common/constants";
 import {getToMainIPCPerCoil, IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {
+    VMSSessionState,
+    VMSSyncQuestion,
     ConnectionStatus, getToRenderIPCPerCoil,
     IPC_CONSTANTS_TO_RENDERER, PerCoilRenderIPCs, ToastData,
     ToastSeverity,
@@ -11,7 +13,9 @@ import {getFlightRecorder} from "../connection/flightrecorder/FlightRecorder";
 import {config} from "../init";
 import {media_state} from "../media/media_player";
 import {playMidiData} from "../midi/MidiComms";
+import {sendSongTimeline} from "../midi/midi_file";
 import {getUIConfig, setUIConfig} from "../UIConfigHandler";
+import {sendSessionState} from "../vms/SessionVMS";
 import {ipcs, MainIPC} from "./IPCProvider";
 import {TemporaryIPC} from "./TemporaryIPC";
 
@@ -77,9 +81,12 @@ export class CommonMiscIPC {
         this.processIPC.on(IPC_CONSTANTS_TO_MAIN.requestFullSync, () => {
             ipcs.menu.sendFullState();
             this.syncUIConfig();
+            sendSessionState();
             this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.ttConfig, config);
             forEachCoil(sendCoilSync);
             getMixer()?.sendFullState();
+            sendSongTimeline();
+            this.updateMediaInfo();
         });
         this.processIPC.on(IPC_CONSTANTS_TO_MAIN.midiMessage, (msg) => {
             playMidiData(msg).catch((e) => console.error('Playing MIDI from renderer', e));
@@ -97,6 +104,14 @@ export class CommonMiscIPC {
         );
     }
 
+    public sendVMSState(state: VMSSessionState) {
+        this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.vms.state, state);
+    }
+
+    public askVMSSync(question: VMSSyncQuestion) {
+        this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.vms.syncQuestion, question);
+    }
+
     public syncUIConfig() {
         this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.uiConfig, getUIConfig().syncedConfig);
     }
@@ -108,6 +123,13 @@ export class CommonMiscIPC {
                 state: media_state.state,
                 title: media_state.title,
                 type: media_state.type,
+                durationMs: media_state.durationMs,
+                canPause: media_state.canPause,
+                canSeek: media_state.canSeek,
+                positionAt: Date.now(),
+                positionMs: media_state.positionMs,
+                sidInfo: media_state.sidInfo,
+                durationOpenEnded: media_state.durationOpenEnded,
             });
     }
 

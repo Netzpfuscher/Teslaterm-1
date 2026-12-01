@@ -1,0 +1,188 @@
+import {UD3ConnectionType} from "./constants";
+import {AdvancedOptions} from "./Options";
+import {SerialConnectionOptions, UD3ConnectionOptions, UDPConnectionOptions} from "./SingleConnectionOptions";
+
+/**
+ * Everything needed to connect to one coil. Options for both transport types are kept, so switching the type back and
+ * forth in the UI does not lose what was entered for the other one. Only the options for `type` are used to connect.
+ */
+export interface ConnectionTarget {
+    type: UD3ConnectionType;
+    serialOptions: SerialConnectionOptions;
+    udpOptions: UDPConnectionOptions;
+}
+
+/** A single coil the user saved for quick access. */
+export interface Favourite {
+    id: string;
+    name: string;
+    target: ConnectionTarget;
+}
+
+/** A saved list of coils plus the extra services (MIDI, NetSID, X-Touch) to start with them, e.g. for a show. */
+export interface ConnectionSetup {
+    id: string;
+    name: string;
+    targets: ConnectionTarget[];
+    advanced: AdvancedOptions;
+}
+
+/** Sent by the connect screen: connect to all of these coils (show mode if more than one). */
+export interface ConnectRequest {
+    targets: ConnectionTarget[];
+    advanced: AdvancedOptions;
+}
+
+export const DEFAULT_BAUDRATE = 460_800;
+export const DEFAULT_UDP_PORT = 1337;
+// CH340 USB-serial converter
+export const DEFAULT_USB_VENDOR = "1a86";
+export const DEFAULT_USB_PRODUCT = "7523";
+
+export function makeDefaultSerialOptions(serialPort: string = ''): SerialConnectionOptions {
+    return {
+        autoProductID: DEFAULT_USB_PRODUCT,
+        autoVendorID: DEFAULT_USB_VENDOR,
+        autoconnect: false,
+        baudrate: DEFAULT_BAUDRATE,
+        serialPort,
+    };
+}
+
+export function makeDefaultUDPOptions(): UDPConnectionOptions {
+    return {remoteDesc: '', remoteIP: '', udpMinPort: DEFAULT_UDP_PORT, useDesc: false};
+}
+
+export function makeDefaultTarget(serialPort: string = ''): ConnectionTarget {
+    return {
+        serialOptions: makeDefaultSerialOptions(serialPort),
+        type: UD3ConnectionType.serial_min,
+        udpOptions: makeDefaultUDPOptions(),
+    };
+}
+
+/** Fills in missing fields, e.g. for config files written by older versions. */
+export function fixTarget(target: Partial<ConnectionTarget> | undefined, serialPort: string = ''): ConnectionTarget {
+    const defaults = makeDefaultTarget(serialPort);
+    return {
+        serialOptions: {...defaults.serialOptions, ...target?.serialOptions},
+        type: target?.type ?? defaults.type,
+        udpOptions: {...defaults.udpOptions, ...target?.udpOptions},
+    };
+}
+
+export function toUD3Options(target: ConnectionTarget): UD3ConnectionOptions {
+    if (target.type === UD3ConnectionType.udp_min) {
+        return {connectionType: target.type, options: {...target.udpOptions}};
+    } else {
+        return {connectionType: target.type, options: {...target.serialOptions}};
+    }
+}
+
+export function fromUD3Options(options: UD3ConnectionOptions): ConnectionTarget {
+    const base = makeDefaultTarget();
+    if (options.connectionType === UD3ConnectionType.udp_min) {
+        return {...base, type: options.connectionType, udpOptions: {...base.udpOptions, ...options.options}};
+    } else {
+        return {...base, type: options.connectionType, serialOptions: {...base.serialOptions, ...options.options}};
+    }
+}
+
+const isBlank = (s: string | undefined) => !s || s.trim().length === 0;
+
+/** @return undefined if the target can be connected to, otherwise a human-readable reason why not */
+export function getTargetProblem(target: ConnectionTarget): string | undefined {
+    if (target.type === UD3ConnectionType.udp_min) {
+        const udp = target.udpOptions;
+        if (udp.useDesc ? isBlank(udp.remoteDesc) : isBlank(udp.remoteIP)) {
+            return udp.useDesc ? 'Enter the UD3 name' : 'Enter the IP address';
+        }
+        if (!(udp.udpMinPort > 0 && udp.udpMinPort < 65536)) {
+            return 'Enter a valid port (1 - 65535)';
+        }
+    } else {
+        const serial = target.serialOptions;
+        if (serial.autoconnect) {
+            if (isBlank(serial.autoVendorID) || isBlank(serial.autoProductID)) {
+                return 'Enter the USB vendor and product ID';
+            }
+        } else if (isBlank(serial.serialPort)) {
+            return 'Choose a serial port';
+        }
+        if (!(serial.baudrate > 0)) {
+            return 'Enter a valid baud rate';
+        }
+    }
+    return undefined;
+}
+
+/** Short one-line description of where the target connects to, e.g. "COM3" or "192.168.0.50:1337" */
+export function describeTarget(target: ConnectionTarget): string {
+    if (target.type === UD3ConnectionType.udp_min) {
+        const udp = target.udpOptions;
+        const where = udp.useDesc ? `"${udp.remoteDesc.trim()}"` : udp.remoteIP.trim();
+        if (isBlank(udp.useDesc ? udp.remoteDesc : udp.remoteIP)) {
+            return 'New coil';
+        }
+        return udp.udpMinPort === DEFAULT_UDP_PORT || udp.useDesc ? where : `${where}:${udp.udpMinPort}`;
+    } else {
+        const serial = target.serialOptions;
+        if (serial.autoconnect) {
+            return `USB ${serial.autoVendorID}:${serial.autoProductID}`;
+        }
+        return isBlank(serial.serialPort) ? 'New coil' : serial.serialPort.trim();
+    }
+}
+
+/** Do both targets connect to the same coil in the same way? Ignores the options of the unused transport type. */
+export function targetsEqual(a: ConnectionTarget, b: ConnectionTarget): boolean {
+    if (a.type !== b.type) {
+        return false;
+    }
+    const [optsA, optsB]: object[] = a.type === UD3ConnectionType.udp_min ?
+        [a.udpOptions, b.udpOptions] :
+        [a.serialOptions, b.serialOptions];
+    const keys = new Set([...Object.keys(optsA), ...Object.keys(optsB)]);
+    for (const key of keys) {
+        const [valA, valB] = [optsA[key], optsB[key]];
+        const norm = (v: any) => typeof v === 'string' ? v.trim() : v;
+        if (norm(valA) !== norm(valB)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+export interface ConnectionTypeInfo {
+    type: UD3ConnectionType;
+    label: string;
+    hint: string;
+}
+
+/** User-facing names and explanations of the connection types, in the order they should be offered */
+export const CONNECTION_TYPE_INFO: ConnectionTypeInfo[] = [
+    {
+        hint: 'A UD3 connected to this computer by USB or a serial adapter. This is the usual way to connect.',
+        label: 'USB / Serial',
+        type: UD3ConnectionType.serial_min,
+    },
+    {
+        hint: 'A UD3 reachable over the network, e.g. through a Fibernet/Ethernet interface, or the UD3 simulator.',
+        label: 'Network (UDP)',
+        type: UD3ConnectionType.udp_min,
+    },
+    {
+        hint: 'Plain text terminal without the MIN protocol. Only for very old UD3 firmware: ' +
+            'most features (telemetry, scope, music) are not available.',
+        label: 'Serial, plain text (legacy)',
+        type: UD3ConnectionType.serial_plain,
+    },
+];
+
+export function getConnectionTypeInfo(type: UD3ConnectionType): ConnectionTypeInfo {
+    return CONNECTION_TYPE_INFO.find((info) => info.type === type) || CONNECTION_TYPE_INFO[0];
+}
+
+export function makeId(): string {
+    return Date.now().toString(36) + '-' + Math.random().toString(36).substring(2, 10);
+}

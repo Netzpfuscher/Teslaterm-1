@@ -1,0 +1,252 @@
+import * as crypto from "crypto";
+import {dialog} from "electron";
+import * as fs from "fs";
+import {CoilID} from "../../common/constants";
+import {DroppedFile} from "../../common/IPCConstantsToMain";
+import {ChannelID, ToastSeverity, VMSSessionState} from "../../common/IPCConstantsToRenderer";
+import {FullVMSData} from "../../common/vms/VMS";
+import {loadVMSFromFile, TCF_SUFFIX, vmsBaseName, vmsToTCF} from "../../common/vms/VMSFileIO";
+import {builtInDefaultMap} from "../../common/vms/VMSTemplates";
+import {getConnectedCoils, getMixer, getOptionalUD3Connection} from "../connection/connection";
+import {getUD3State} from "../connection/telemetry/UD3State";
+import {ipcs} from "../ipc/IPCProvider";
+import {mainWindow} from "../main_electron";
+import {previewRouter} from "../preview/PreviewRouter";
+import {getUIConfig, getVMSSentHash, setUIConfig, setVMSSentHash} from "../UIConfigHandler";
+import {sendBlocks} from "./VMSWireSerializer";
+
+/*
+ * The VMS presets of this Teslaterm session (docs 04). Teslaterm starts with the file chosen in the advanced options
+ * (or the built-in default); opening another file replaces it until Teslaterm is restarted. The coils are assumed to
+ * hold the same presets: the editor edits these, and leaving the editor sends changes to the coils.
+ *
+ * The UD3 can't send its presets back (firmware to-do list), so Teslaterm remembers per coil (UD3 name) a hash of what
+ * it last sent there, and asks on connect if that differs.
+ */
+
+interface Session {
+    programs: FullVMSData;
+    name: string;
+    // File the presets came from; saving writes there if it is a .tcf
+    path?: string;
+    // .tcf content at load / last save, to know about unsaved changes
+    savedTcf: string;
+    builtIn: boolean;
+}
+
+let session: Session = defaultSession();
+let loadId = 0;
+
+function defaultSession(): Session {
+    const programs = builtInDefaultMap();
+    return {builtIn: true, name: 'Built-in default', programs, savedTcf: vmsToTCF(programs)};
+}
+
+/** What the coils get from these presets (positions in the editor don't matter) */
+function wireHash(programs: FullVMSData) {
+    const stripped = programs.map((p) => ({
+        ...p,
+        maps: p.maps.map((m) => ({...m, blocks: m.blocks.map(({visualX, visualY, ...rest}) => rest)})),
+    }));
+    return crypto.createHash('sha1').update(JSON.stringify(stripped)).digest('hex');
+}
+
+export function getSessionVMS(): FullVMSData {
+    return session.programs;
+}
+
+export function isSessionVMSDirty() {
+    return vmsToTCF(session.programs) !== session.savedTcf;
+}
+
+function stateForRenderer(): VMSSessionState {
+    return {
+        builtIn: session.builtIn,
+        canSave: !!session.path && session.path.toLowerCase().endsWith(TCF_SUFFIX),
+        dirty: isSessionVMSDirty(),
+        loadId,
+        name: session.name,
+        path: session.path,
+        programs: session.programs,
+    };
+}
+
+export function sendSessionState() {
+    ipcs.misc.sendVMSState(stateForRenderer());
+}
+
+/** The presets changed: preview, program names for the track list */
+function sessionChanged() {
+    previewRouter.setVMS(session.name, session.programs);
+    setUIConfig({midiPrograms: session.programs.map((p) => p.name)});
+    sendSessionState();
+}
+
+function loadFileIntoSession(name: string, content: string, path?: string) {
+    const loaded = loadVMSFromFile(name, content);
+    if (!loaded) {
+        throw new Error(`${name} is not a VMS preset file`);
+    }
+    const [baseName, programs] = loaded;
+    session = {builtIn: false, name: baseName, path, programs, savedTcf: vmsToTCF(programs)};
+    ++loadId;
+    // A legacy file arranged by Teslaterm counts as unchanged
+    sessionChanged();
+}
+
+/** At startup: the file from the advanced options, or the built-in default */
+export function initSessionVMS() {
+    const file = getUIConfig().syncedConfig.advancedOptions?.vmsFile;
+    if (file) {
+        try {
+            loadFileIntoSession(file, fs.readFileSync(file).toString(), file);
+            return;
+        } catch (e) {
+            console.error('Loading the VMS presets from the advanced options', e);
+            setTimeout(() => ipcs.misc.openGenericToast(
+                'VMS', `Could not load the presets from ${file}, using the built-in default: ${e}`, ToastSeverity.warning,
+            ), 3000);
+        }
+    }
+    session = defaultSession();
+    sessionChanged();
+}
+
+/** The startup file in the advanced options changed: use it now, unless the current presets have unsaved changes */
+export function startupFileChanged(file: string | undefined) {
+    if (isSessionVMSDirty() || (file || undefined) === session.path) {
+        return;
+    }
+    if (!file) {
+        session = defaultSession();
+        ++loadId;
+        sessionChanged();
+        return;
+    }
+    try {
+        loadFileIntoSession(file, fs.readFileSync(file).toString(), file);
+        uploadToCoils();
+    } catch (e) {
+        ipcs.misc.openGenericToast('VMS', `Could not load ${file}: ${e}`, ToastSeverity.warning);
+    }
+}
+
+/** A preset file dropped on the window or opened: becomes the session presets and is sent to the coils */
+export function loadDroppedVMS(file: DroppedFile, upload: boolean) {
+    try {
+        loadFileIntoSession(file.name, Buffer.from(file.bytes).toString(), file.path);
+        ipcs.misc.openGenericToast('VMS', `Loaded the presets ${file.name}`, ToastSeverity.info);
+        if (upload) {
+            uploadToCoils();
+        }
+    } catch (e) {
+        ipcs.misc.openGenericToast('VMS', `Failed to load ${file.name}: ${e}`, ToastSeverity.error);
+        console.error(e);
+    }
+}
+
+/** The editor changed the presets (sent while editing, without uploading) */
+export function editSessionVMS(programs: FullVMSData) {
+    session = {...session, builtIn: false, programs};
+    sessionChanged();
+}
+
+/** Sends the presets to one coil (unless it is armed). Returns true if they were sent. */
+function uploadTo(coil: CoilID, programs: FullVMSData): boolean {
+    const connection = getOptionalUD3Connection(coil);
+    if (!connection) {
+        return false;
+    }
+    if (getUD3State(coil).busActive) {
+        // docs 04: presets are only uploaded while the coil is disarmed
+        ipcs.coilMisc(coil).openToast(
+            'VMS', 'Presets not sent: the coil is armed. Disarm it, then open and close the VMS editor.',
+            ToastSeverity.warning,
+        );
+        return false;
+    }
+    if (connection.getProtocolVersion() < 3.0) {
+        ipcs.coilMisc(coil).openToast('VMS', 'Please update the UD3 firmware to upload VMS presets', ToastSeverity.error);
+        return false;
+    }
+    sendBlocks(programs, connection);
+    setVMSSentHash(connection.getUDName(), wireHash(programs));
+    return true;
+}
+
+/** Sends the presets to every connected coil that doesn't have them yet */
+export function uploadToCoils() {
+    const hash = wireHash(session.programs);
+    for (const coil of getConnectedCoils()) {
+        const name = getOptionalUD3Connection(coil)?.getUDName();
+        if (name && getVMSSentHash(name) !== hash) {
+            uploadTo(coil, session.programs);
+        }
+    }
+    getMixer()?.setProgramsByVoice(new Map<ChannelID, number>());
+}
+
+/** A coil connected: ask if it may hold other presets than Teslaterm's */
+export function checkCoilVMS(coil: CoilID) {
+    const name = getOptionalUD3Connection(coil)?.getUDName();
+    if (!name || getVMSSentHash(name) === wireHash(session.programs)) {
+        return;
+    }
+    ipcs.misc.askVMSSync({coil, coilName: name, known: getVMSSentHash(name) !== undefined, vmsName: session.name});
+}
+
+export function answerVMSSync(coil: CoilID, send: boolean) {
+    if (send && uploadTo(coil, session.programs)) {
+        ipcs.coilMisc(coil).openToast('VMS', `Sent the presets "${session.name}"`, ToastSeverity.info);
+    }
+}
+
+/** Saves the presets; asks for a file name if `saveAs` or if they don't come from a .tcf file */
+export async function saveSessionVMS(programs: FullVMSData, saveAs: boolean): Promise<boolean> {
+    session = {...session, builtIn: false, programs};
+    let target = !saveAs && session.path?.toLowerCase().endsWith(TCF_SUFFIX) ? session.path : undefined;
+    if (!target) {
+        const result = await dialog.showSaveDialog(mainWindow, {
+            defaultPath: (session.builtIn ? 'presets' : vmsBaseName(session.name)) + TCF_SUFFIX,
+            filters: [{extensions: ['tcf'], name: 'Teslaterm config file'}],
+            title: 'Save the VMS presets',
+        });
+        if (result.canceled || !result.filePath) {
+            sessionChanged();
+            return false;
+        }
+        target = result.filePath;
+    }
+    try {
+        const content = vmsToTCF(programs);
+        await fs.promises.writeFile(target, content);
+        session = {...session, name: vmsBaseName(target), path: target, savedTcf: content};
+        ipcs.misc.openGenericToast('VMS', `Saved ${target}`, ToastSeverity.info);
+        sessionChanged();
+        return true;
+    } catch (e) {
+        ipcs.misc.openGenericToast('VMS', `Saving failed: ${e}`, ToastSeverity.error);
+        sessionChanged();
+        return false;
+    }
+}
+
+/** Before quitting: offer to save unsaved changes. Returns false if quitting should be cancelled. */
+export async function confirmQuitWithVMS(): Promise<boolean> {
+    if (!isSessionVMSDirty()) {
+        return true;
+    }
+    const answer = await dialog.showMessageBox(mainWindow, {
+        buttons: ['Save…', 'Don\'t save', 'Cancel'],
+        cancelId: 2,
+        defaultId: 0,
+        detail: 'The VMS presets were changed and not saved to a file. The coils keep the changed presets until ' +
+            'other presets are sent to them.',
+        message: `Save the changes to the VMS presets "${session.name}"?`,
+        type: 'question',
+    });
+    if (answer.response === 0) {
+        return saveSessionVMS(session.programs, false);
+    }
+    return answer.response === 1;
+}

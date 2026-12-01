@@ -3,6 +3,7 @@ import {IPCToMainKey} from "../common/IPCConstantsToMain";
 import {IPCToRendererKey} from "../common/IPCConstantsToRenderer";
 import {init} from './App';
 import {IPCListenerRef, IPCProvider, setIPC} from "./ipc/IPCProvider";
+import {twinHost} from "./preview/TwinHost";
 
 class ElectronIPC implements IPCProvider {
     public on<T>(channel: IPCToRendererKey<T>, callback: (arg: T) => void): IPCListenerRef {
@@ -25,4 +26,6 @@ class ElectronIPC implements IPCProvider {
 }
 
 setIPC(new ElectronIPC());
+// PC preview of coils and tracks: listens for the whole session
+twinHost.start();
 init();

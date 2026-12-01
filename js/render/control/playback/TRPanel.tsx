@@ -1,0 +1,242 @@
+import React from "react";
+import {CoilID} from "../../../common/constants";
+import {Hint, Icon, useStoredState} from "../../TTWidgets";
+import {actions} from "../Actions";
+import {CoilInfo, coilColor, coilName, isConnected, isHot} from "../CoilModel";
+import {HFader, isKeyboardClick} from "../Controls";
+import {ScreenModel, useOptimistic} from "../ScreenModel";
+
+export interface TRPanelProps {
+    model: ScreenModel;
+    targets: Set<CoilID>;
+    setTargets: (targets: Set<CoilID>) => any;
+    trRunning: boolean;
+}
+
+function pauseReason(model: ScreenModel, coil: CoilInfo) {
+    if (!isConnected(coil)) {
+        return 'No link, joins again when it is back';
+    } else if (coil.ud.killBitSet) {
+        return 'Kill bit set, paused until it is reset';
+    } else if (model.ui(coil.id).keptOff) {
+        return 'Kept off';
+    } else if (isHot(coil)) {
+        return 'Hot, paused, resumes when cool';
+    } else if (!coil.ud.busActive) {
+        return 'Not armed';
+    }
+    return undefined;
+}
+
+const DEFAULT_BURST_MS = 500;
+
+/** Playback tab in TR (transient) mode */
+export function TRPanel(props: TRPanelProps) {
+    const {model} = props;
+    // Interrupter values are the same on all coils; show the first coil's
+    const sliders = model.coils.find((c) => c.sliders)?.sliders;
+    const [bps, setBps] = useOptimistic(sliders?.bps ?? 20);
+    const [burstOn, setBurstOn] = useOptimistic(sliders?.burstOntime ?? 0);
+    const [burstOff, setBurstOff] = useOptimistic(sliders?.burstOfftime ?? DEFAULT_BURST_MS);
+    const [masterVolume, setMasterVolume] = useOptimistic(model.mixer.master.volumePercent);
+    // The UD3 has no separate burst switch: a burst length of 0 means off. The length to use when it is switched on
+    // again is remembered here.
+    const [burstLength, setBurstLength] = useStoredState('tt.tr.burstLength', DEFAULT_BURST_MS);
+    const burst = burstOn > 0;
+    const setBurst = (on: boolean) => {
+        const length = on ? Math.max(1, burstLength) : 0;
+        setBurstOn(length);
+        actions.setBurstOntime(length);
+        if (on && burstOff <= 0) {
+            setBurstOff(DEFAULT_BURST_MS);
+            actions.setBurstOfftime(DEFAULT_BURST_MS);
+        }
+    };
+    const targets = model.coils.filter((c) => props.targets.has(c.id));
+    const start = () => {
+        model.setMasterOntime(0);
+        model.coils.forEach((c) => actions.setTR(c.id, props.targets.has(c.id)));
+        model.log('info', `TR started on ${targets.length === 1 ? coilName(targets[0]) : targets.length + ' coils'}`);
+    };
+    const stop = () => model.coils.forEach((c) => actions.setTR(c.id, false));
+    return <div className={'tt-tr'}>
+        <div className={'tt-tr-col tt-tr-targets'}>
+            <div className={'tt-section-label'}>TR goes to</div>
+            {model.coils.map((coil) => {
+                const selected = props.targets.has(coil.id);
+                const reason = pauseReason(model, coil);
+                return <button
+                    type={'button'}
+                    key={coil.id}
+                    className={'tt-target' + (selected ? ' tt-target-on' : '')}
+                    aria-pressed={selected}
+                    onClick={() => {
+                        const next = new Set(props.targets);
+                        if (selected) {
+                            next.delete(coil.id);
+                        } else {
+                            next.add(coil.id);
+                        }
+                        props.setTargets(next);
+                    }}
+                >
+                    <span
+                        className={'tt-check' + (selected ? ' tt-check-on' : '')}
+                        style={{borderColor: coilColor(coil.index), background: selected ? coilColor(coil.index) : ''}}
+                    >{selected && <Icon name={'check-lg'}/>}</span>
+                    <span>
+                        <span className={'tt-target-name'}>{coilName(coil)}</span>
+                        <span className={'tt-target-sub' + (reason ? ' tt-text-warn' : '')}>{reason || 'Ready'}</span>
+                    </span>
+                </button>;
+            })}
+        </div>
+        <div className={'tt-tr-col'}>
+            <div className={'tt-section-row'}>
+                <span className={'tt-section-label'}>Interrupter</span>
+                <Hint hint={'Burst mode: the coil fires in bursts (Burst length) with pauses in between, instead ' +
+                    'of continuously'}>
+                    <label className={'tt-check-label'}>
+                        <input
+                            type={'checkbox'}
+                            className={'form-check-input'}
+                            checked={burst}
+                            onChange={(ev) => setBurst(ev.target.checked)}
+                        />
+                        Burst mode
+                    </label>
+                </Hint>
+            </div>
+            <HFader
+                allowReset={model.allowReset}
+                label={'Frequency'}
+                unit={'Hz'}
+                value={bps}
+                min={20}
+                max={sliders?.maxBPS || 1000}
+                defaultValue={20}
+                format={(v) => v.toFixed(0)}
+                hint={'How often the coil fires per second. Double-click resets to 20 Hz.'}
+                onChange={(v) => {
+                    setBps(v);
+                    actions.setBPS(v);
+                }}
+            />
+            <HFader
+                allowReset={model.allowReset}
+                label={'Burst length'}
+                unit={'ms'}
+                value={burst ? burstOn : burstLength}
+                min={1}
+                max={1000}
+                defaultValue={DEFAULT_BURST_MS}
+                disabled={!burst}
+                format={(v) => v.toFixed(0)}
+                hint={burst ? 'How long each burst lasts. Double-click resets to 500 ms.' :
+                    'How long each burst lasts. Switch on burst mode to use it.'}
+                onChange={(v) => {
+                    const length = Math.max(1, v);
+                    setBurstLength(length);
+                    setBurstOn(length);
+                    actions.setBurstOntime(length);
+                }}
+            />
+            <HFader
+                allowReset={model.allowReset}
+                label={'Pause between bursts'}
+                unit={'ms'}
+                value={burstOff}
+                min={0}
+                max={1000}
+                defaultValue={DEFAULT_BURST_MS}
+                disabled={!burst}
+                format={(v) => v.toFixed(0)}
+                hint={burst ? 'How long the coil stays silent between bursts. Double-click resets to 500 ms.' :
+                    'How long the coil stays silent between bursts. Switch on burst mode to use it.'}
+                onChange={(v) => {
+                    setBurstOff(v);
+                    actions.setBurstOfftime(v);
+                }}
+            />
+        </div>
+        <div className={'tt-tr-col'}>
+            <div className={'tt-section-label'}>Master · same faders as in the bank below</div>
+            <HFader
+                allowReset={model.allowReset}
+                label={'Master ontime limit'}
+                unit={'µs'}
+                value={model.masterOntime}
+                min={0}
+                max={model.maxOntime}
+                defaultValue={0}
+                disabled={model.maxOntime === 0}
+                format={(v) => v.toFixed(0)}
+                marks={targets.map((c) => ({
+                    color: coilColor(c.index),
+                    title: `${coilName(c)}: limit ${c.sliders?.maxOntime ?? 0} µs`,
+                    value: c.sliders?.maxOntime ?? 0,
+                }))}
+                hint={'No coil fires longer than this. The marks show the limit of each selected coil. ' +
+                    'Double-click resets to 0.'}
+                onChange={model.setMasterOntime}
+            />
+            <HFader
+                allowReset={model.allowReset}
+                label={'Master volume'}
+                unit={'%'}
+                value={masterVolume}
+                min={0}
+                max={100}
+                defaultValue={100}
+                format={(v) => v.toFixed(0)}
+                hint={'Scales the volume (current) of every coil. Double-click resets to 100 %.'}
+                onChange={(v) => {
+                    setMasterVolume(v);
+                    actions.setVolume({}, {volumePercent: v});
+                }}
+            />
+            <div>
+                <div className={'tt-section-label'}>Real ontime per coil</div>
+                {targets.length === 0 && <div className={'tt-empty-note'}>No coil selected.</div>}
+                {targets.map((coil) => {
+                    const max = coil.sliders?.maxOntime || 0;
+                    const own = coil.sliders?.ontimeAbs || 0;
+                    const real = Math.min(own, model.masterOntime);
+                    const limitedByMaster = model.masterOntime < own;
+                    return <div className={'tt-realot'} key={coil.id}>
+                        <span className={'tt-realot-name'}>{coilName(coil)}</span>
+                        <Hint hint={`Limit of this coil: ${max} µs`} className={'tt-realot-bar-wrap'}>
+                            <div className={'tt-realot-bar'}>
+                                <div style={{background: coilColor(coil.index), width: `${max > 0 ? real / max * 100 : 0}%`}}/>
+                            </div>
+                        </Hint>
+                        <span className={'tt-realot-value'}>
+                            {real.toFixed(0)} µs{' '}
+                            <span className={limitedByMaster ? 'tt-text-accent' : 'tt-text-muted'}>
+                                {limitedByMaster ? 'master limit' : 'coil fader'}
+                            </span>
+                        </span>
+                    </div>;
+                })}
+            </div>
+            <div className={'tt-tr-start'}>
+                {props.trRunning ?
+                    <Hint hint={'Stop TR on all coils (Space)'} className={'tt-grow'}>
+                        <button type={'button'} className={'btn btn-secondary tt-big-btn w-100'} onClick={stop}>
+                            <Icon name={'stop-fill'}/> Stop TR <span className={'tt-kbd'}>Space</span>
+                        </button>
+                    </Hint> :
+                    <Hint hint={'Start TR on the selected coils. The master ontime is set to 0 µs first; then bring ' +
+                        'it up.'} className={'tt-grow'}>
+                        <button
+                            type={'button'}
+                            className={'btn btn-outline-primary tt-big-btn w-100'}
+                            disabled={targets.length === 0}
+                            onClick={(ev) => !isKeyboardClick(ev) && start()}
+                        ><Icon name={'play-fill'}/> Start TR</button>
+                    </Hint>}
+            </div>
+            <div className={'tt-note'}>Start TR sets the master ontime to 0 µs, then bring it up.</div>
+        </div>
+    </div>;
+}

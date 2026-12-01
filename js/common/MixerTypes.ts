@@ -8,6 +8,29 @@ export interface VolumeKey {
     channel?: VolumeChannel;
 }
 
+// What happens when a song from the playlist finishes
+export type EndOfSongMode = 'none' | 'load' | 'play';
+
+export interface TrackInfo {
+    id: VolumeChannel;
+    name: string;
+    // Index into the program list (VMS presets), only for MIDI
+    program?: number;
+    // Pan as MIDI CC 10 value (0..127, 64 = centre), only for MIDI
+    pan?: number;
+    // The track's own volume (applies to all coils)
+    volume: VolumeSetting;
+    // Per coil: muted = the track does not play on that coil
+    perCoil: {[coil: number]: VolumeSetting};
+}
+
+/** Everything the playback screen needs to show the volumes of coils and tracks */
+export interface MixerSnapshot {
+    master: VolumeSetting;
+    coils: {[coil: number]: VolumeSetting};
+    tracks: TrackInfo[];
+}
+
 export type MixerLayer = CoilID | 'coilMaster' | 'voiceMaster';
 
 export const DEFAULT_MIXER_LAYER = 'coilMaster';

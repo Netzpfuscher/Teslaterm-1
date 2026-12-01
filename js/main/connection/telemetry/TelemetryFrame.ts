@@ -8,16 +8,24 @@ import {addAlarm} from "./Alarms";
 import {updateStateFromTelemetry} from "./UD3State";
 
 export type UD3ConfigConsumer = (cfg: UD3ConfigOption[]) => any;
-let configRequestQueue: UD3ConfigConsumer[] = [];
+
+// Pending config requests and the options received so far, per coil (several coils can answer at the same time)
+const configRequests = new Map<CoilID, {consumers: UD3ConfigConsumer[], sentAt: number}>();
+const partialConfigs = new Map<CoilID, UD3ConfigOption[]>();
+// A request that got no answer for this long is sent again
+const CONFIG_REQUEST_RETRY_MS = 5000;
 
 export function requestConfig(coil: CoilID, out: UD3ConfigConsumer) {
-    configRequestQueue.push(out);
-    if (configRequestQueue.length === 1) {
-        getCoilCommands(coil).sendCommand("config_get\r").catch((err) => console.error("While getting config:", err));
+    const now = Date.now();
+    const pending = configRequests.get(coil);
+    if (pending && now - pending.sentAt < CONFIG_REQUEST_RETRY_MS) {
+        pending.consumers.push(out);
+        return;
     }
+    configRequests.set(coil, {consumers: [...(pending?.consumers || []), out], sentAt: now});
+    partialConfigs.delete(coil);
+    getCoilCommands(coil).sendCommand("config_get\r").catch((err) => console.error("While getting config:", err));
 }
-
-let udconfig: UD3ConfigOption[] = [];
 
 export class TelemetryFrameParser {
     private readonly length: number;
@@ -209,16 +217,21 @@ export function sendTelemetryFrame(frame: TelemetryFrame, coil: CoilID, initiali
         case TelemetryEvent.CONFIG_GET: {
             const str = frame.data;
             if (str === "NULL;NULL") {
-                for (const request of configRequestQueue) {
-                    request(udconfig);
+                const config = partialConfigs.get(coil) || [];
+                const consumers = configRequests.get(coil)?.consumers || [];
+                partialConfigs.delete(coil);
+                configRequests.delete(coil);
+                for (const request of consumers) {
+                    request(config);
                 }
-                udconfig = [];
-                configRequestQueue = [];
             } else {
                 const substrings = str.split(";");
                 const type = getOptionType(substrings[2]);
                 if (type !== undefined) {
-                    udconfig.push({
+                    if (!partialConfigs.has(coil)) {
+                        partialConfigs.set(coil, []);
+                    }
+                    partialConfigs.get(coil).push({
                         current: substrings[1],
                         help: substrings[6],
                         max: parseOptionMinMax(substrings[5]),
