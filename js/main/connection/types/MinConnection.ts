@@ -343,7 +343,6 @@ export abstract class MinConnection extends BootloadableConnection {
                 this.handshakeResolve = undefined;
                 this.handshakeReject = undefined;
                 try {
-                    const clientTime = Math.floor(microtime.now() / 1000) >>> 0;
                     await this.min_wrapper?.enqueueFrame(UD3MinIDs.COMMAND, [
                         CMD_HELLO_ACK,
                         MIN_HANDSHAKE_VERSION,
@@ -355,10 +354,6 @@ export abstract class MinConnection extends BootloadableConnection {
                         (serverNonce >>> 16) & 0xff,
                         (serverNonce >>> 8) & 0xff,
                         serverNonce & 0xff,
-                        (clientTime >>> 24) & 0xff,
-                        (clientTime >>> 16) & 0xff,
-                        (clientTime >>> 8) & 0xff,
-                        clientTime & 0xff,
                     ]);
                     resolve();
                 } catch (error) {
