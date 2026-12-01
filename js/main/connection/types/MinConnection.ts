@@ -147,7 +147,13 @@ export abstract class MinConnection extends BootloadableConnection {
 
     public resetWatchdog(): void {
         if (this.min_wrapper) {
-            this.min_wrapper.enqueueFrame(UD3MinIDs.WATCHDOG, []);
+            const now = Math.floor(microtime.now() / 1000) >>> 0;
+            this.min_wrapper.enqueueFrame(UD3MinIDs.WATCHDOG, [
+                (now >>> 24) & 0xff,
+                (now >>> 16) & 0xff,
+                (now >>> 8) & 0xff,
+                now & 0xff,
+            ]);
         }
     }
 
@@ -287,6 +293,7 @@ export abstract class MinConnection extends BootloadableConnection {
                             () => reject(new Error("MIN handshake timed out")),
                             1500,
                         );
+                        const clientTime = Math.floor(microtime.now() / 1000) >>> 0;
                         this.min_wrapper?.enqueueFrame(UD3MinIDs.COMMAND, [
                             CMD_HELLO_SYN,
                             MIN_HANDSHAKE_VERSION,
@@ -294,6 +301,10 @@ export abstract class MinConnection extends BootloadableConnection {
                             (nonce >>> 16) & 0xff,
                             (nonce >>> 8) & 0xff,
                             nonce & 0xff,
+                            (clientTime >>> 24) & 0xff,
+                            (clientTime >>> 16) & 0xff,
+                            (clientTime >>> 8) & 0xff,
+                            clientTime & 0xff,
                         ]).catch(reject);
                     });
                     this.handshakeEstablished = true;
