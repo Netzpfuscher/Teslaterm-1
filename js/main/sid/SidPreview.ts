@@ -102,7 +102,7 @@ class NoteCollector {
     }
 }
 
-async function build(bytes: number[], dump: boolean, subtune: number | undefined,
+async function build(bytes: number[], dump: boolean, subtune: number | undefined, knownLengthMs: number | undefined,
                      stillWanted: () => boolean): Promise<SongTimeline | undefined> {
     let source: ISidSource;
     let frameMs = 20;
@@ -116,7 +116,8 @@ async function build(bytes: number[], dump: boolean, subtune: number | undefined
         source = emulated;
         frameMs = 1000 / emulated.sid_info.timing.framerate;
         clockHz = emulated.sid_info.timing.framerate === 60 ? 1022727 : 985248;
-        maxFrames = Math.round(MAX_PREVIEW_S * 1000 / frameMs);
+        // With a length from the song length database the scan stops there (that also ends looping tunes)
+        maxFrames = Math.round((knownLengthMs ?? MAX_PREVIEW_S * 1000) / frameMs);
     }
     const collector = new NoteCollector(clockHz);
     let frame = 0;
@@ -155,17 +156,18 @@ let currentRequest = 0;
  * Builds (or loads from the cache) the note view of a SID song. Resolves with undefined if another song was requested
  * meanwhile.
  */
-export async function sidTimeline(bytes: number[], dump: boolean, subtune: number | undefined):
+export async function sidTimeline(bytes: number[], dump: boolean, subtune: number | undefined,
+                                  knownLengthMs?: number):
     Promise<SongTimeline | undefined> {
     const request = ++currentRequest;
-    const key = cacheKey(bytes, dump ? -1 : subtune ?? -2);
+    const key = cacheKey(bytes, dump ? -1 : subtune ?? -2) + (knownLengthMs ? `-${knownLengthMs}` : '');
     const cached = memoryCache.get(key) ?? readDiskCache(key);
     if (cached) {
         memoryCache.set(key, cached);
         return cached;
     }
     const started = Date.now();
-    const timeline = await build(bytes, dump, subtune, () => request === currentRequest);
+    const timeline = await build(bytes, dump, subtune, knownLengthMs, () => request === currentRequest);
     if (timeline) {
         memoryCache.set(key, timeline);
         writeDiskCache(key, timeline);

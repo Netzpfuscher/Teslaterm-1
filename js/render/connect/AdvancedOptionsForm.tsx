@@ -68,6 +68,7 @@ function NumberInput(props: {id: string, value: number, set: (v: number) => any}
 function activeOptionNames(options: AdvancedOptions, multipleCoils: boolean): string[] {
     const active: string[] = [];
     if (options.vmsFile) { active.push('VMS file'); }
+    if (options.sidSongLengthsFile) { active.push('SID lengths'); }
     if (options.enableMIDIInput) { active.push('MIDI devices'); }
     if (options.midiOptions.runMidiServer) { active.push('Network MIDI'); }
     if (options.netSidOptions.enabled) { active.push('NetSID'); }
@@ -90,6 +91,7 @@ export function AdvancedOptionsForm(props: AdvancedOptionsProps) {
     });
     const active = activeOptionNames(options, props.multipleCoils);
     const vmsPicker = useRef<HTMLInputElement>(null);
+    const lengthsPicker = useRef<HTMLInputElement>(null);
     const xTouchOn = options.mixerOptions.type === PhysicalMixerType.behringer_x_touch;
     return <div className={'tt-advanced' + (expanded ? ' tt-advanced-open' : '')}>
         <button
@@ -134,6 +136,35 @@ export function AdvancedOptionsForm(props: AdvancedOptionsProps) {
                         </span>
                         <button type={'button'} className={'btn btn-outline-secondary btn-sm'}
                             onClick={() => vmsPicker.current?.click()}>Choose…</button>
+                    </OptionRow>
+                    <input
+                        ref={lengthsPicker}
+                        type={'file'}
+                        accept={'.md5,.txt'}
+                        style={{display: 'none'}}
+                        onChange={(ev) => {
+                            const file = ev.target.files?.[0];
+                            ev.target.value = '';
+                            if (file) {
+                                set({sidSongLengthsFile: webUtils.getPathForFile(file)});
+                            }
+                        }}
+                    />
+                    <OptionRow
+                        id={'adv-sid-lengths'}
+                        title={'SID song lengths (HVSC)'}
+                        description={'Use the HVSC song length database (Songlengths.md5) for the length of .sid tunes.'}
+                        hint={'The file comes with the High Voltage SID Collection (DOCUMENTS/Songlengths.md5). ' +
+                            'Without it, or for tunes not in it, Teslaterm finds the length by playing the tune ' +
+                            'through quickly (up to 4 minutes).'}
+                        enabled={!!options.sidSongLengthsFile}
+                        setEnabled={(on) => on ? lengthsPicker.current?.click() : set({sidSongLengthsFile: undefined})}
+                    >
+                        <span className={'tt-vms-file-path'} title={options.sidSongLengthsFile}>
+                            {options.sidSongLengthsFile?.replace(/^.*[\\/]/, '')}
+                        </span>
+                        <button type={'button'} className={'btn btn-outline-secondary btn-sm'}
+                            onClick={() => lengthsPicker.current?.click()}>Choose…</button>
                     </OptionRow>
                     <OptionRow
                         id={'adv-midi-input'}

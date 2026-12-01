@@ -11,6 +11,7 @@ import {AbsoluteSIDFrame, ISidSource, SidFrame} from "./sid_api";
 import {DumpSidSource} from "./sid_dump";
 import {EmulationSidSource} from "./sid_emulated";
 import {sidTimeline} from "./SidPreview";
+import {sidSongLength} from "./SongLengths";
 import {setSongTimeline} from "../midi/midi_file";
 
 let current_sid_source: ISidSource | undefined = undefined;
@@ -71,19 +72,24 @@ function adjustMixerSID(baseState: SavedMixerState): LoadedMixerState {
 
 /** Builds the note view of the song in the background (cached after the first time) */
 function requestSidTimeline(file: DroppedFile, dump: boolean, subtune: number | undefined) {
-    sidTimeline(file.bytes, dump, subtune)
-        .then((timeline) => {
-            if (timeline && media_state.currentFile === file) {
-                setSongTimeline(timeline);
-                // .sid files have no length of their own: use what the scan found (.dmp files know theirs)
-                if (!dump) {
-                    media_state.durationMs = timeline.durationMs;
-                    media_state.durationOpenEnded = !!timeline.openEnded;
-                    ipcs.misc.updateMediaInfo();
-                }
+    (async () => {
+        // .sid files have no length of their own: from the HVSC song length database if set up, else from the scan
+        const known = dump ? undefined : await sidSongLength(file.bytes, subtune ?? 0);
+        if (known !== undefined && media_state.currentFile === file) {
+            media_state.durationMs = known;
+            media_state.durationOpenEnded = false;
+            ipcs.misc.updateMediaInfo();
+        }
+        const timeline = await sidTimeline(file.bytes, dump, subtune, known);
+        if (timeline && media_state.currentFile === file) {
+            setSongTimeline(timeline);
+            if (!dump && known === undefined) {
+                media_state.durationMs = timeline.durationMs;
+                media_state.durationOpenEnded = !!timeline.openEnded;
+                ipcs.misc.updateMediaInfo();
             }
-        })
-        .catch((e) => console.error('Building the SID preview', e));
+        }
+    })().catch((e) => console.error('Building the SID preview', e));
 }
 
 export async function loadSidFile(file: DroppedFile) {
