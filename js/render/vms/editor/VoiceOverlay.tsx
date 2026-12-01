@@ -19,17 +19,26 @@ function Sparkline(props: {points: number[]}) {
     if (points.length < 2) {
         return <svg className={'tt-vov-graph'} width={GRAPH_W} height={GRAPH_H}/>;
     }
-    const min = Math.min(0, ...points);
-    const max = Math.max(...points, min + 1e-9);
+    // Zero stays at the bottom: a flat line (also one with rounding noise around 0, e.g. -0.000001) must not be
+    // stretched over the whole height. Only values clearly below zero move the bottom down.
+    const low = Math.min(...points);
+    const high = Math.max(...points);
+    const tolerance = 1e-3 * Math.max(1, Math.abs(low), Math.abs(high));
+    const min = low < -tolerance ? low : 0;
+    const max = Math.max(high, 0, min + tolerance);
     const x = (i: number) => (i + HISTORY - points.length) / (HISTORY - 1) * GRAPH_W;
-    const y = (v: number) => GRAPH_H - 1 - (v - min) / (max - min) * (GRAPH_H - 2);
+    const y = (v: number) => {
+        const fraction = Math.max(0, Math.min(1, (v - min) / (max - min)));
+        return GRAPH_H - 1 - fraction * (GRAPH_H - 2);
+    };
     return <svg className={'tt-vov-graph'} width={GRAPH_W} height={GRAPH_H} aria-hidden={true}>
         <polyline points={points.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}/>
     </svg>;
 }
 
 /**
- * Overlay in the bottom left corner of the block graph: the values the VMS sets on the previewed voice right now, with
+ * Overlay in the bottom left corner of the block graph: the values the VMS sets on the newest previewed voice right
+ * now (the last note started; ud3synth_voice_values), with
  * a small graph of the last seconds. Volume, frequency and ontime are always shown, other values if the map's blocks
  * change them.
  */

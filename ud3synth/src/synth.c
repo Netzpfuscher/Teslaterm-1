@@ -325,25 +325,50 @@ uint32_t ud3synth_any_voice_on(void) {
 }
 
 /*
- * The values the VMS blocks set on the voice that is playing (a key held, else one still sounding), for the editor's
- * value overlay: ontime, volume, frequency, noise, circ1..4, HyperVoice count, volume, phase (firmware factors, 1e6 =
- * 1.0). Returns 0 if no voice sounds.
+ * The values the VMS blocks set on the most recently started voice (a key held, else one still sounding), for the
+ * editor's value overlay: ontime, volume, frequency, noise, circ1..4, HyperVoice count, volume, phase (firmware
+ * factors, 1e6 = 1.0). Returns 0 if no voice sounds.
+ *
+ * When a voice started is noticed here, at every call (the worklet asks about every 20 ms): a voice that is on now and
+ * was off at the last call gets the next number, the highest number is the newest.
  */
+static uint32_t voice_started[SIGGEN_OUTPUTCOUNT][SIGGEN_VOICECOUNT];
+static uint8_t voice_was_on[SIGGEN_OUTPUTCOUNT][SIGGEN_VOICECOUNT];
+static uint32_t voice_start_counter;
+
 uint32_t ud3synth_voice_values(int32_t *out) {
     static const KNOWN_VALUE values[] = {
         onTime, volume, frequency, noise, circ1, circ2, circ3, circ4, HyperVoice_Count, HyperVoice_Volume,
         HyperVoice_Phase,
     };
+    for (uint32_t output = 0; output < SIGGEN_OUTPUTCOUNT; ++output) {
+        for (uint32_t voice = 0; voice < SIGGEN_VOICECOUNT; ++voice) {
+            uint8_t on = VMSW_isVoiceOn(output, voice) ? 1 : 0;
+            if (on && !voice_was_on[output][voice]) {
+                voice_started[output][voice] = ++voice_start_counter;
+            }
+            voice_was_on[output][voice] = on;
+        }
+    }
+    // Held voices first, then ones still sounding after their key was released; the newest of them
     for (uint32_t pass = 0; pass < 2; ++pass) {
+        int32_t best_output = -1, best_voice = -1;
+        uint32_t best_started = 0;
         for (uint32_t output = 0; output < SIGGEN_OUTPUTCOUNT; ++output) {
             for (uint32_t voice = 0; voice < SIGGEN_VOICECOUNT; ++voice) {
-                if (pass == 0 ? VMSW_isVoiceOn(output, voice) : VMSW_isVoiceActive(output, voice)) {
-                    for (uint32_t i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
-                        out[i] = VMSW_getCurrentFactor(values[i], output, voice);
-                    }
-                    return 1;
+                int sounding = pass == 0 ? VMSW_isVoiceOn(output, voice) : VMSW_isVoiceActive(output, voice);
+                if (sounding && (best_voice < 0 || voice_started[output][voice] >= best_started)) {
+                    best_output = (int32_t) output;
+                    best_voice = (int32_t) voice;
+                    best_started = voice_started[output][voice];
                 }
             }
+        }
+        if (best_voice >= 0) {
+            for (uint32_t i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
+                out[i] = VMSW_getCurrentFactor(values[i], (uint32_t) best_output, (uint32_t) best_voice);
+            }
+            return 1;
         }
     }
     return 0;
