@@ -25,6 +25,11 @@ import {
     UD3MinIDs,
 } from "./UD3MINConstants";
 
+// MIN handshake (new UD3 firmware): tries and time per try. Older firmware never answers, so this is also how long
+// connecting to it takes longer.
+const HANDSHAKE_ATTEMPTS = 2;
+const HANDSHAKE_TIMEOUT_MS = 1000;
+
 export abstract class MinConnection extends BootloadableConnection {
     private min_wrapper: MINTransceiver | undefined;
     private readonly sidConnection: UD3FormattedConnection;
@@ -66,7 +71,7 @@ export abstract class MinConnection extends BootloadableConnection {
             }
         });
         await this.init_min_wrapper();
-        await this.performHandshake();
+        await this.tryHandshake();
         for (const handle of this.terminalCallbacks.keys()) {
             await this.sendTerminal(handle);
         }
@@ -265,6 +270,18 @@ export abstract class MinConnection extends BootloadableConnection {
         }
     }
 
+    /**
+     * The handshake is optional: UD3s with older firmware don't know it and never answer, they work as before without
+     * it. Newer firmware that wants one and didn't get it asks with CMD_HELLO_REQUIRED (handleMinCommand).
+     */
+    private async tryHandshake() {
+        try {
+            await this.performHandshake();
+        } catch (error) {
+            console.log(`Coil ${this.getCoil()}: no MIN handshake answer (older firmware), connecting without it`);
+        }
+    }
+
     private async performHandshake(): Promise<void> {
         if (this.handshakeEstablished) {
             return;
@@ -281,7 +298,7 @@ export abstract class MinConnection extends BootloadableConnection {
     private async doHandshake(): Promise<void> {
         this.handshakeInProgress = true;
         try {
-            for (let attempt = 0; attempt < 3; ++attempt) {
+            for (let attempt = 0; attempt < HANDSHAKE_ATTEMPTS; ++attempt) {
                 const nonce = randomBytes(4).readUInt32BE(0) || 1;
                 try {
                     await new Promise<void>((resolve, reject) => {
@@ -290,7 +307,7 @@ export abstract class MinConnection extends BootloadableConnection {
                         this.handshakeReject = reject;
                         this.handshakeTimer = setTimeout(
                             () => reject(new Error("MIN handshake timed out")),
-                            1500,
+                            HANDSHAKE_TIMEOUT_MS,
                         );
                         this.min_wrapper?.enqueueFrame(UD3MinIDs.COMMAND, [
                             CMD_HELLO_SYN,
@@ -305,7 +322,7 @@ export abstract class MinConnection extends BootloadableConnection {
                     return;
                 } catch (error) {
                     this.clearHandshakeRequest();
-                    if (attempt === 2) {
+                    if (attempt === HANDSHAKE_ATTEMPTS - 1) {
                         throw error;
                     }
                 }
