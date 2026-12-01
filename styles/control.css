@@ -29,6 +29,8 @@
     position: relative;
     display: grid;
     grid-template-columns: var(--tt-left-w) minmax(0, 1fr) var(--tt-right-w);
+    /* Top bar over the full width, the side panels and the centre below it */
+    grid-template-rows: auto minmax(0, 1fr);
     gap: 8px;
     height: 100vh;
     padding: 8px;
@@ -39,6 +41,8 @@
     overflow: hidden;
     transition: grid-template-columns 0.22s ease;
 }
+
+.tt-control > .tt-topbar { grid-column: 1 / -1; }
 
 .tt-control.tt-pin-left { --tt-left-w: 340px; }
 .tt-control.tt-pin-right { --tt-right-w: 320px; }
@@ -1788,6 +1792,19 @@
 .tt-std-route-on { color: var(--tt-text); background: var(--tt-sunken); }
 .tt-std-tr { gap: 16px; padding: 16px; }
 
+/* Simple view, TR: the faders on the left, burst and Start on the right (one column on narrow windows) */
+.tt-std-panel.tt-std-tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    align-items: start;
+    gap: 16px 32px;
+}
+.tt-std-tr-faders,
+.tt-std-tr-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
+/* Faders across the whole window are hard to read: the simple view keeps them to a sensible length */
+.tt-standard .tt-hfader { max-width: 620px; }
+
 .tt-std-row {
     display: flex;
     flex-wrap: wrap;
@@ -2240,3 +2257,10 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
 .tt-stereo-position { stroke: var(--tt-accent-text); stroke-width: 1; stroke-dasharray: 3 3; }
 .tt-stereo-centre { stroke: var(--tt-border-strong); stroke-width: 1; }
 .tt-stereo-axis { fill: var(--tt-muted); font-size: 10px; }
+
+/* Submenu in a dropdown that opens in place ("Color theme" in the ⋯ menu) */
+.tt-submenu-toggle { display: flex; align-items: center; gap: 6px; }
+.tt-submenu-chevron { margin-left: auto; font-size: 11px; }
+.tt-submenu { margin: 0 6px 4px 18px; border-left: 2px solid var(--tt-border-strong); }
+.tt-submenu .dropdown-item { padding-left: 10px; }
+.tt-invisible { visibility: hidden; }

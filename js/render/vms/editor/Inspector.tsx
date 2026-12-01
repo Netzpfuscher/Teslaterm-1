@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from "react";
+import React from "react";
 import {
     AFFECTED_VALUES,
     AffectedValue,
@@ -11,7 +11,7 @@ import {
     Modulation,
     ModulationType,
 } from "../../../common/vms/VMS";
-import {makeInitialModulation} from "../../../common/vms/VMSOperations";
+import {makeInitialModulation, MIN_PERIOD_MS} from "../../../common/vms/VMSOperations";
 import {
     describeBlock,
     MODULATION_INFO,
@@ -22,6 +22,7 @@ import {
 import {BlockRole} from "../../../common/vms/VMSValidation";
 import {Hint, Icon} from "../../TTWidgets";
 import {GraphSelection} from "./BlockGraph";
+import {NumberField} from "./NumberField";
 
 const ROLE_TEXT: {[role in BlockRole]: [string, string]} = {
     both: ['Error', 'Runs both while the key is held and after release. Split it into two blocks.'],
@@ -34,35 +35,6 @@ const ROLE_TEXT: {[role in BlockRole]: [string, string]} = {
 const UNITLESS: UnitInfo = {
     decimals: 3, fromDisplay: (d) => d, help: '', name: '', toDisplay: (m) => m, unit: '×',
 };
-
-/** Number input in display units; commits on Enter or when leaving the field */
-function NumberField(props: {value: number, onCommit: (v: number) => any, unit?: string, step?: number,
-    disabled?: boolean, label: string}) {
-    const [text, setText] = useState(String(props.value));
-    useEffect(() => setText(String(+props.value.toFixed(6))), [props.value]);
-    const commit = () => {
-        const v = Number(text);
-        if (Number.isFinite(v) && v !== props.value) {
-            props.onCommit(v);
-        } else {
-            setText(String(+props.value.toFixed(6)));
-        }
-    };
-    return <span className={'tt-vi-number'}>
-        <input
-            className={'form-control form-control-sm'}
-            type={'number'}
-            aria-label={props.label}
-            value={text}
-            step={props.step ?? 'any'}
-            disabled={props.disabled}
-            onChange={(ev) => setText(ev.target.value)}
-            onBlur={commit}
-            onKeyDown={(ev) => ev.key === 'Enter' && commit()}
-        />
-        {props.unit && <span className={'tt-unit'}>{props.unit}</span>}
-    </span>;
-}
 
 /** A constant in display units, or "take from a variable" (another value, rescaled to a range) */
 function ValueField(props: {label: string, help: string, value: ConstantOrValue, info: UnitInfo,
@@ -99,7 +71,7 @@ function ValueField(props: {label: string, help: string, value: ConstantOrValue,
                     disabled={props.readOnly}
                     onChange={(ev) => props.onChange({...value, value: Number(ev.target.value)})}
                 >
-                    {KNOWN_VALUES.map((k) => <option key={k} value={k}>{KnownValue[k]}</option>)}
+                    {KNOWN_VALUES.map((k) => <option key={k} value={k}>{targetInfo(k).name}</option>)}
                 </select>
                 <Hint hint={'The variable is rescaled to this range (firmware: 12-bit range start and end)'}>
                     <span className={'tt-vi-range'}>
@@ -171,7 +143,9 @@ export interface InspectorProps {
     setStart: (id: BlockId) => any;
     removeConnection: (from: BlockId, type: 'next' | 'off', to: BlockId) => any;
     connect: (from: BlockId, type: 'next' | 'off', to: BlockId) => any;
-    deleteBlock: (id: BlockId) => any;
+    deleteBlocks: (ids: BlockId[]) => any;
+    // Copies of the blocks, without their connections
+    duplicate: (ids: BlockId[]) => any;
 }
 
 export function Inspector(props: InspectorProps) {
@@ -180,9 +154,11 @@ export function Inspector(props: InspectorProps) {
         return <div className={'tt-vi'}>
             <div className={'tt-empty-note'}>
                 Click a block or a connection to see its settings.<br/><br/>
-                Drag a block to move it; "Arrange" lays them out automatically (the path from left to right, blocks
-                started together stacked, the release blocks below). Hover a block and drag from its right dot to
-                connect what happens next, or from its bottom dot to choose what happens when the key is released.
+                Drag a block to move it; drag on the empty grid to select several blocks (left to right: every
+                block the box touches, right to left: only blocks fully inside). Right-drag moves the view, the
+                wheel zooms. "Arrange" lays the blocks out automatically. Hover a block and drag from its right dot
+                to connect what happens next, or from its bottom dot to choose what happens when the key is
+                released; drag from the "Note on" dot to choose the first block.
             </div>
         </div>;
     }
@@ -199,6 +175,21 @@ export function Inspector(props: InspectorProps) {
                 className={'btn btn-outline-secondary btn-sm'}
                 onClick={() => props.removeConnection(selection.from, selection.type, selection.to)}
             ><Icon name={'trash'}/> Delete connection</button>}
+        </div>;
+    }
+    if (selection.kind === 'blocks') {
+        return <div className={'tt-vi'}>
+            <div className={'tt-vi-title'}>{selection.ids.length} blocks selected</div>
+            <div className={'tt-note'}>
+                Drag one of them to move all. Shift+click adds or removes a block; Ctrl+C / Ctrl+V copies them
+                (without their connections).
+            </div>
+            {!props.readOnly && <div className={'tt-vi-actions'}>
+                <button type={'button'} className={'btn btn-outline-secondary btn-sm'}
+                    onClick={() => props.duplicate(selection.ids)}><Icon name={'copy'}/> Duplicate</button>
+                <button type={'button'} className={'btn tt-btn-outline-danger btn-sm'}
+                    onClick={() => props.deleteBlocks(selection.ids)}><Icon name={'trash'}/> Delete blocks</button>
+            </div>}
         </div>;
     }
     const block = map.blocks.find((b) => b.uid === selection.id);
@@ -218,7 +209,8 @@ export function Inspector(props: InspectorProps) {
         <div className={'tt-vi-sentence'}>
             {describeBlock(block.target, block.modulation, block.targetFactor, block.periodMS)}
         </div>
-        <fieldset disabled={props.readOnly} className={'tt-vi-fields'}>
+        {/* Keyed by block: an edit still pending when another block is selected goes to this block */}
+        <fieldset key={block.uid} disabled={props.readOnly} className={'tt-vi-fields'}>
             <label className={'tt-field-label'} htmlFor={'tt-vi-type'}>Waveform</label>
             <select
                 id={'tt-vi-type'}
@@ -254,13 +246,16 @@ export function Inspector(props: InspectorProps) {
                 <Hint hint={'How often the block updates the value'}>
                     <span className={'tt-field-label'}>Period</span>
                 </Hint>
-                <NumberField label={'Period'} value={block.periodMS} unit={'ms'} step={1}
-                    onCommit={(v) => update({periodMS: Math.max(1, Math.round(v))})}/>
+                <NumberField label={'Period'} value={block.periodMS} unit={'ms'} step={1} min={MIN_PERIOD_MS}
+                    onCommit={(v) => update({periodMS: Math.max(MIN_PERIOD_MS, Math.round(v))})}/>
             </div>
-            <label className={'tt-check-row'}>
-                <input type={'checkbox'} className={'form-check-input'} checked={!!block.persistent}
+            <label className={'tt-check-row' + (role === 'inverted' ? ' tt-disabled' : '')}>
+                <input type={'checkbox'} className={'form-check-input'} checked={!!block.persistent && role !== 'inverted'}
+                    disabled={role === 'inverted'}
                     onChange={() => update({persistent: !block.persistent})}/>
-                <Hint hint={'Sustain: the block keeps running after reaching its target, until the key is released. ' +
+                <Hint hint={role === 'inverted' ?
+                    'Release blocks cannot sustain: the key is already released, so nothing would end them.' :
+                    'Sustain: the block keeps running after reaching its target, until the key is released. ' +
                     'So it has no next blocks (they would never start). Without a sustain block at the end, a note ' +
                     'whose blocks have all finished can get stuck.'}>
                     <span>Sustain: hold until the key is released</span>
@@ -293,8 +288,12 @@ export function Inspector(props: InspectorProps) {
             <div className={'tt-vi-actions'}>
                 {role !== 'start' && <button type={'button'} className={'btn btn-outline-secondary btn-sm'}
                     onClick={() => props.setStart(block.uid)}>Use as start block</button>}
+                <Hint hint={'An exact copy of this block, without its connections (Ctrl+D)'}>
+                    <button type={'button'} className={'btn btn-outline-secondary btn-sm'}
+                        onClick={() => props.duplicate([block.uid])}><Icon name={'copy'}/> Duplicate</button>
+                </Hint>
                 <button type={'button'} className={'btn tt-btn-outline-danger btn-sm'}
-                    onClick={() => props.deleteBlock(block.uid)}><Icon name={'trash'}/> Delete block</button>
+                    onClick={() => props.deleteBlocks([block.uid])}><Icon name={'trash'}/> Delete block</button>
             </div>
         </fieldset>
     </div>;

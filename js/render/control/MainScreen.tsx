@@ -13,7 +13,7 @@ import {
 import {MediaFileType, PlayerActivity} from "../../common/MediaTypes";
 import {DEFAULT_VOLUME, MixerSnapshot} from "../../common/MixerTypes";
 import {TTConfig} from "../../common/TTConfig";
-import {MainView, SyncedUIConfig} from "../../common/UIConfig";
+import {ColorPalette, MainView, SyncedUIConfig} from "../../common/UIConfig";
 import {FileUploadIPC} from "../ipc/FileUpload";
 import {processIPC} from "../ipc/IPCProvider";
 import {useDropCallback} from "../ScreenWithDrop";
@@ -54,6 +54,7 @@ export interface MainScreenProps {
     returnToConnect: () => any;
     openVMSEditor: () => any;
     setDarkMode: (dark: boolean) => any;
+    setColorPalette: (palette: ColorPalette) => any;
     setView: (view: MainView) => any;
 }
 
@@ -377,40 +378,45 @@ export function MainScreen(props: MainScreenProps) {
     // Standard view: all tracks play the first VMS preset ("plain square wave"), program changes are ignored
     useEffect(() => actions.setForcedProgram(standard ? 0 : undefined), [standard]);
     const clearInfo = () => setAlarms((old) => old.filter((a) => a.level !== 'info'));
+    const clearAll = () => setAlarms([]);
 
     return <div
         className={'tt-control' + (standard ? ' tt-control-standard' : '') +
             (alarmsPinned && !standard ? ' tt-pin-left' : '') + (gaugesPinned && !standard ? ' tt-pin-right' : '')}
         ref={mainDiv}
     >
+        {/* Full width above the side panels, so its buttons don't move when a panel is pinned */}
+        <TopBar
+            model={model}
+            setMode={setMode}
+            trRunning={trRunning}
+            onEmergencyStop={emergencyStop}
+            saveFlightLog={saveFlightLog}
+            scriptName={scriptName}
+            startScript={() => processIPC.send(IPC_CONSTANTS_TO_MAIN.script.startScript, undefined)}
+            stopScript={() => processIPC.send(IPC_CONSTANTS_TO_MAIN.script.stopScript, undefined)}
+            darkMode={props.config.darkMode}
+            setDarkMode={props.setDarkMode}
+            colorPalette={props.config.colorPalette || 'standard'}
+            setColorPalette={props.setColorPalette}
+            openShowOptions={() => setShowOptions(true)}
+            disconnectAll={() => disconnect(
+                coils.filter((c) => c.connection !== ConnectionStatus.IDLE).map((c) => c.id),
+            )}
+            backToConnect={allIdle ? props.returnToConnect : undefined}
+            view={view}
+            setView={props.setView}
+            alarmBell={standard && <AlarmBell model={model} alarms={alarms} clearInfo={clearInfo} clearAll={clearAll}/>}
+        />
         {!standard && <AlarmSidebar
             model={model}
             alarms={alarms}
             clearInfo={clearInfo}
+            clearAll={clearAll}
             pinned={alarmsPinned}
             setPinned={setAlarmsPinned}
         />}
         <div className={'tt-control-center'}>
-            <TopBar
-                model={model}
-                setMode={setMode}
-                trRunning={trRunning}
-                onEmergencyStop={emergencyStop}
-                saveFlightLog={saveFlightLog}
-                scriptName={scriptName}
-                startScript={() => processIPC.send(IPC_CONSTANTS_TO_MAIN.script.startScript, undefined)}
-                stopScript={() => processIPC.send(IPC_CONSTANTS_TO_MAIN.script.stopScript, undefined)}
-                darkMode={props.config.darkMode}
-                setDarkMode={props.setDarkMode}
-                openShowOptions={() => setShowOptions(true)}
-                disconnectAll={() => disconnect(
-                    coils.filter((c) => c.connection !== ConnectionStatus.IDLE).map((c) => c.id),
-                )}
-                backToConnect={allIdle ? props.returnToConnect : undefined}
-                view={view}
-                setView={props.setView}
-                alarmBell={standard && <AlarmBell model={model} alarms={alarms} clearInfo={clearInfo}/>}
-            />
             <VMSUploadBanner/>
             {allIdle && <div className={'tt-log-prompt tt-log-prompt-neutral'}>
                 All coils are disconnected.

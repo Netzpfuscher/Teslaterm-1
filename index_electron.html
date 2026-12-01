@@ -19,6 +19,7 @@
     <link href="node_modules/@fontsource/jetbrains-mono/400.css" rel="stylesheet">
     <link href="node_modules/@fontsource/jetbrains-mono/600.css" rel="stylesheet">
     <link href="styles/schemes/grey-orange.css" rel="stylesheet">
+    <link href="styles/schemes/palettes.css" rel="stylesheet">
     <link href="styles/scope.css" rel="stylesheet">
     <link href="styles/sliders.css" rel="stylesheet">
     <link href="styles/main.css" rel="stylesheet">
@@ -34,6 +35,10 @@
     <script src="node_modules/justgage/dist/justgage.umd.min.js"></script>
     <script>if (window.module) module = window.module;</script>
     <script type="text/javascript">
+		// React's production build. The development build logs every component render for the performance panel
+		// (it accumulates and made the UI and playback slower and slower over a long session); TT_REACT_DEV=1 for
+		// React's debugging help.
+		process.env.NODE_ENV = process.env.TT_REACT_DEV ? 'development' : 'production';
 		require('./js/render/entry_electron');
     </script>
 </head>

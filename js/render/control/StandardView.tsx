@@ -19,6 +19,8 @@ import {Playlist, useFilePicker} from "./playback/MusicPanel";
 import {coilDuty, formatTime, isPaused, isPlaying, positionNow, ScreenModel, useOptimistic, useTicker} from "./ScreenModel";
 import {PlayPauseButton} from "./playback/MusicPanel";
 import {SeekBar} from "./playback/SeekBar";
+import {PreviewToggle} from "./FaderBank";
+import {BurstControls} from "./playback/TRPanel";
 
 /**
  * Simplified view of the same state for beginners and single-coil users (docs 03). Safety controls are the same as in
@@ -142,6 +144,7 @@ function CoilCard(props: {model: ScreenModel, coil: CoilInfo}) {
                 <SingleCoilPower model={model} coil={coil} label={powerLabel(model)}/> :
                 <CoilPower model={model} coil={coil}/>}
         </div>
+        <PreviewToggle model={model} coil={coil} big/>
         <Hint hint={'Mute: this coil stays silent'}>
             <button
                 type={'button'}
@@ -317,6 +320,7 @@ function TRControls(props: {model: ScreenModel, trRunning: boolean}) {
         model.log('info', 'TR started');
     };
     return <div className={'tt-std-panel tt-std-tr'}>
+        <div className={'tt-std-tr-faders'}>
         <HFader
             label={'Frequency'}
             unit={'Hz'}
@@ -346,6 +350,9 @@ function TRControls(props: {model: ScreenModel, trRunning: boolean}) {
                 hint={'How long each pulse lasts at most, for all coils. Double-click resets to 0.'}
                 onChange={model.setMasterOntime}
             />}
+        </div>
+        <div className={'tt-std-tr-side'}>
+        <BurstControls model={model}/>
         <div className={'tt-tr-start'}>
             {props.trRunning ?
                 <Hint hint={'Stop TR (Space)'} className={'tt-grow'}>
@@ -365,6 +372,7 @@ function TRControls(props: {model: ScreenModel, trRunning: boolean}) {
                 </Hint>}
         </div>
         <div className={'tt-note'}>Start TR sets the ontime to 0 µs, then bring it up.</div>
+        </div>
     </div>;
 }
 

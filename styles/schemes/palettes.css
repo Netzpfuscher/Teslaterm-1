@@ -1,0 +1,113 @@
+/*
+ * Colour-blind friendly palettes, chosen in the ⋯ menu under "Color theme" (html[data-tt-palette]). They only replace
+ * the colours that carry meaning: status (ok / live and faults / warning / simulated), coil identity and scope channels.
+ * Neutrals and the accent stay as in the colour scheme. Each palette has a light and a dark block.
+ *
+ * - red-green: for protanopia / deuteranopia (the common "red-green" kinds). Based on the Okabe-Ito palette: ok is
+ *   blue, live / fault vermillion, warning yellow, simulated purple.
+ * - blue-yellow: for tritanopia. Ok is teal green, live / fault red, warning magenta, simulated grey-violet.
+ */
+
+html[data-tt-palette="red-green"] {
+    --tt-ok: #0072b2;
+    --tt-ok-text: #005a8c;
+    --tt-live: #d55e00;
+    --tt-armed: #a34800;
+    --tt-live-line: #e5772a;
+    --tt-fault-tint: #fbe6d6;
+    --tt-fault-border: #e0a070;
+    --tt-fault-text: #8f3e00;
+    --tt-warn: #a08400;
+    --tt-warn-strong: #e3c800;
+    --tt-warn-tint: #fbf6cf;
+    --tt-warn-text: #6b5800;
+    --tt-sim: #a3457e;
+    --tt-sim-text: #8a3468;
+
+    --tt-coil-1: #0072b2;
+    --tt-coil-2: #e69f00;
+    --tt-coil-3: #56b4e9;
+    --tt-coil-4: #d55e00;
+    --tt-coil-5: #cc79a7;
+    --tt-coil-6: #009e73;
+    --tt-coil-7: #b8a200;
+    --tt-coil-8: #555555;
+
+    --tt-scope-v: #e69f00;
+    --tt-scope-t: #cc79a7;
+    --tt-scope-i: #56b4e9;
+    --tt-scope-p: #f0e442;
+    --tt-scope-5: #0072b2;
+    --tt-scope-6: #d55e00;
+    --tt-scope-7: #ffffff;
+    --tt-scope-live: #56b4e9;
+}
+
+html[data-tt-palette="red-green"][data-bs-theme="dark"] {
+    --tt-ok: #0b84cc;
+    --tt-ok-text: #7cc4f0;
+    --tt-live: #d55e00;
+    --tt-armed: #8f3f00;
+    --tt-live-line: #f08a3c;
+    --tt-fault-tint: #3a2210;
+    --tt-fault-border: #a65216;
+    --tt-fault-text: #f7c9a3;
+    --tt-warn: #b89a00;
+    --tt-warn-strong: #f0e442;
+    --tt-warn-tint: #2c2a14;
+    --tt-warn-text: #f0e442;
+    --tt-sim: #b0518c;
+    --tt-sim-text: #e3a9cd;
+}
+
+html[data-tt-palette="blue-yellow"] {
+    --tt-ok: #1b9e77;
+    --tt-ok-text: #137a5b;
+    --tt-live: #d62728;
+    --tt-armed: #9e1d1e;
+    --tt-live-line: #e5484a;
+    --tt-fault-tint: #fbe2e2;
+    --tt-fault-border: #e08a8b;
+    --tt-fault-text: #a01b1c;
+    --tt-warn: #c2187a;
+    --tt-warn-strong: #e7298a;
+    --tt-warn-tint: #fbe1ef;
+    --tt-warn-text: #94125d;
+    --tt-sim: #6b6b8c;
+    --tt-sim-text: #50506e;
+
+    --tt-coil-1: #1b9e77;
+    --tt-coil-2: #d62728;
+    --tt-coil-3: #7570b3;
+    --tt-coil-4: #e7298a;
+    --tt-coil-5: #666666;
+    --tt-coil-6: #a6761d;
+    --tt-coil-7: #17becf;
+    --tt-coil-8: #8c564b;
+
+    --tt-scope-v: #ff6b6b;
+    --tt-scope-t: #e7298a;
+    --tt-scope-i: #17becf;
+    --tt-scope-p: #66c2a5;
+    --tt-scope-5: #ffffff;
+    --tt-scope-6: #a6761d;
+    --tt-scope-7: #b3b3b3;
+    --tt-scope-live: #66c2a5;
+}
+
+html[data-tt-palette="blue-yellow"][data-bs-theme="dark"] {
+    --tt-ok: #1b9e77;
+    --tt-ok-text: #7fd6b9;
+    --tt-live: #d62728;
+    --tt-armed: #8f1b1c;
+    --tt-live-line: #f0585a;
+    --tt-fault-tint: #3a1414;
+    --tt-fault-border: #a32d2d;
+    --tt-fault-text: #f7c1c1;
+    --tt-warn: #c2187a;
+    --tt-warn-strong: #f04ba0;
+    --tt-warn-tint: #33142a;
+    --tt-warn-text: #f7a8d2;
+    --tt-sim: #7a7aa0;
+    --tt-sim-text: #c6c6e0;
+}

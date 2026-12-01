@@ -16,15 +16,34 @@ export const BLOCK_W = BLOCK_WIDTH;
 export const BLOCK_H = BLOCK_HEIGHT;
 // Room around a block's box so its border, outline and shadow aren't clipped by the foreignObject
 const BLOCK_PAD = 10;
-// Space left of the start block for the "Note on" marker
+// Space left of the start block for the "Note on" node
 const START_MARKER_SPACE = 130;
+const START_NODE_W = 92;
+const START_NODE_H = 30;
+// Visible port dots and the (larger, invisible) area that grabs them
+const PORT_R = 7;
+const PORT_HIT_R = 16;
+// Background dot grid (moves and scales with the view)
+const GRID = 22;
 
 export type ConnectionKind = 'next' | 'off';
 
 export type GraphSelection =
     {kind: 'block', id: BlockId} |
+    // Several blocks (box selection, Shift+click)
+    {kind: 'blocks', ids: BlockId[]} |
     {kind: 'connection', from: BlockId, type: ConnectionKind, to: BlockId} |
     undefined;
+
+export function selectedBlockIds(selection: GraphSelection): BlockId[] {
+    return selection?.kind === 'block' ? [selection.id] : selection?.kind === 'blocks' ? selection.ids : [];
+}
+
+export interface BlockMove {
+    id: BlockId;
+    x: number;
+    y: number;
+}
 
 export interface BlockGraphProps {
     map: BlockMap;
@@ -34,18 +53,26 @@ export interface BlockGraphProps {
     selection: GraphSelection;
     select: (selection: GraphSelection) => any;
     readOnly: boolean;
+    // The map has errors (red frame)
+    invalid?: boolean;
     // Changes the map without an undo step (during a drag); endGesture adds the undo step
     beginGesture: () => any;
-    moveLive: (id: BlockId, x: number, y: number) => any;
+    moveLive: (moves: BlockMove[]) => any;
     endGesture: () => any;
     // Arranges the blocks automatically
     arrange: () => any;
     connect: (from: BlockId, type: ConnectionKind, to: BlockId) => any;
+    // The "Note on" node was connected to a block: it becomes the start block
+    setStart: (id: BlockId) => any;
     removeConnection: (from: BlockId, type: ConnectionKind, to: BlockId) => any;
     deleteSelected: () => any;
+    copySelected: () => any;
+    paste: () => any;
     // Changes whenever another range is shown, to fit the view again
     fitKey: string;
     toolbar?: React.ReactNode;
+    // Shown in the bottom left corner (the preview's voice values)
+    overlay?: React.ReactNode;
 }
 
 interface View {
@@ -61,8 +88,10 @@ interface Point {
 
 type Gesture =
     {type: 'pan', start: Point, view: View} |
-    {type: 'move', id: BlockId, start: Point, blockStart: Point, moved: boolean} |
-    {type: 'connect', from: BlockId, connection: ConnectionKind, cursor: Point};
+    {type: 'move', ids: BlockId[], start: Point, starts: Map<BlockId, Point>, moved: boolean} |
+    {type: 'connect', from: BlockId | 'start', connection: ConnectionKind, cursor: Point} |
+    // Selection box in world coordinates
+    {type: 'box', start: Point, cursor: Point, additive: boolean, before: BlockId[]};
 
 function outPort(block: Block, type: ConnectionKind): Point {
     return type === 'next' ?
@@ -96,21 +125,20 @@ function loopPath(block: Block, target: Block) {
         `L${to.x + 10} ${top} C${to.x - 50} ${top} ${to.x - 50} ${to.y} ${to.x} ${to.y}`;
 }
 
-/** Where a note starts: not a block, just marks the entry into the start block */
-function StartMarker(props: {block: Block | undefined}) {
-    if (!props.block) {
-        return null;
+/** Where the "Note on" node is: left of the start block, or left of all blocks if there is none */
+function startNodePosition(map: BlockMap): Point {
+    const start = map.blocks.find((b) => b.uid === map.startBlock);
+    if (start) {
+        const to = inPort(start, 'next');
+        return {x: to.x - START_MARKER_SPACE + 10, y: to.y - START_NODE_H / 2};
     }
-    const to = inPort(props.block, 'next');
-    const width = 92;
-    const x = to.x - START_MARKER_SPACE + 10;
-    return <g className={'tt-vstart'}>
-        <title>A note starts with this block (the start block of the range)</title>
-        <path d={`M${x + width} ${to.y} L${to.x - 2} ${to.y}`} className={'tt-vc tt-vc-start'}
-            markerEnd={'url(#tt-arrow-start)'}/>
-        <rect x={x} y={to.y - 15} width={width} height={30} rx={15} className={'tt-vstart-pill'}/>
-        <text x={x + width / 2} y={to.y + 1} className={'tt-vstart-text'}>▶ NOTE ON</text>
-    </g>;
+    if (map.blocks.length === 0) {
+        return {x: 0, y: 0};
+    }
+    return {
+        x: Math.min(...map.blocks.map((b) => b.visualX)) - START_MARKER_SPACE + 10,
+        y: Math.min(...map.blocks.map((b) => b.visualY)) + BLOCK_H / 2 - START_NODE_H / 2,
+    };
 }
 
 function roleClass(role: BlockRole) {
@@ -118,12 +146,24 @@ function roleClass(role: BlockRole) {
         role === 'unconnected' ? ' tt-vb-unconnected' : '';
 }
 
+/** A port dot with a larger invisible area around it that starts the drag */
+function Port(props: {x: number, y: number, kind: 'next' | 'off', title: string,
+    onPointerDown: (ev: React.PointerEvent) => any}) {
+    return <g>
+        <circle cx={props.x} cy={props.y} r={PORT_R} className={'tt-vport tt-vport-' + props.kind}/>
+        <circle cx={props.x} cy={props.y} r={PORT_HIT_R} className={'tt-vport-hit'} onPointerDown={props.onPointerDown}>
+            <title>{props.title}</title>
+        </circle>
+    </g>;
+}
+
 export function BlockGraph(props: BlockGraphProps) {
     const {map} = props;
     const container = useRef<HTMLDivElement>(null);
     const [view, setView] = useState<View>({k: 1, x: 40, y: 40});
     const [gesture, setGesture] = useState<Gesture>();
-    const [hover, setHover] = useState<BlockId>();
+    const [hover, setHover] = useState<BlockId | 'start'>();
+    const selectedIds = new Set(selectedBlockIds(props.selection));
     const toWorld = (clientX: number, clientY: number): Point => {
         const rect = container.current.getBoundingClientRect();
         return {x: (clientX - rect.left - view.x) / view.k, y: (clientY - rect.top - view.y) / view.k};
@@ -134,7 +174,7 @@ export function BlockGraph(props: BlockGraphProps) {
     const fit = () => {
         const el = container.current;
         if (!el || map.blocks.length === 0) {
-            setView({k: 1, x: 40, y: 40});
+            setView({k: 1, x: 40 + START_MARKER_SPACE, y: 40});
             return;
         }
         const minX = Math.min(...map.blocks.map((b) => b.visualX)) - 70 - START_MARKER_SPACE;
@@ -168,8 +208,32 @@ export function BlockGraph(props: BlockGraphProps) {
         return () => el.removeEventListener('wheel', onWheel);
     });
 
+    /** Blocks in the box: left to right selects every block the box touches, right to left only those inside it */
+    const boxed = (g: Extract<Gesture, {type: 'box'}>) => {
+        const x0 = Math.min(g.start.x, g.cursor.x);
+        const x1 = Math.max(g.start.x, g.cursor.x);
+        const y0 = Math.min(g.start.y, g.cursor.y);
+        const y1 = Math.max(g.start.y, g.cursor.y);
+        const touching = g.cursor.x >= g.start.x;
+        return map.blocks.filter((b) => touching ?
+            b.visualX <= x1 && b.visualX + BLOCK_W >= x0 && b.visualY <= y1 && b.visualY + BLOCK_H >= y0 :
+            b.visualX >= x0 && b.visualX + BLOCK_W <= x1 && b.visualY >= y0 && b.visualY + BLOCK_H <= y1,
+        ).map((b) => b.uid);
+    };
+
+    const endGesture = () => {
+        if (gesture?.type === 'move' && gesture.moved) {
+            props.endGesture();
+        }
+        setGesture(undefined);
+    };
     const onPointerMove = (ev: React.PointerEvent) => {
         if (!gesture) {
+            return;
+        }
+        if (!(ev.buttons & 7)) {
+            // Released without a pointerup reaching the graph
+            endGesture();
             return;
         }
         if (gesture.type === 'pan') {
@@ -186,27 +250,37 @@ export function BlockGraph(props: BlockGraphProps) {
                 props.beginGesture();
             }
             setGesture({...gesture, moved: true});
-            props.moveLive(gesture.id, Math.round(gesture.blockStart.x + dx), Math.round(gesture.blockStart.y + dy));
+            props.moveLive(gesture.ids.map((id) => ({
+                id, x: Math.round(gesture.starts.get(id).x + dx), y: Math.round(gesture.starts.get(id).y + dy),
+            })));
+        } else if (gesture.type === 'box') {
+            const next = {...gesture, cursor: toWorld(ev.clientX, ev.clientY)};
+            setGesture(next);
+            const ids = [...new Set([...(next.additive ? next.before : []), ...boxed(next)])];
+            props.select(ids.length === 0 ? undefined : ids.length === 1 ? {id: ids[0], kind: 'block'} :
+                {ids, kind: 'blocks'});
         } else {
             setGesture({...gesture, cursor: toWorld(ev.clientX, ev.clientY)});
         }
     };
     const onPointerUp = (ev: React.PointerEvent) => {
-        if (gesture?.type === 'move' && gesture.moved) {
-            props.endGesture();
-        } else if (gesture?.type === 'connect') {
+        if (gesture?.type === 'connect') {
             const target = blockAt(toWorld(ev.clientX, ev.clientY));
-            if (target) {
+            if (gesture.from === 'start') {
+                if (target) {
+                    props.setStart(target.uid);
+                }
+            } else if (target) {
                 props.connect(gesture.from, gesture.connection, target.uid);
             } else if (gesture.connection === 'off') {
                 // Dropping an off connection on empty space removes it
                 const from = map.blocks.find((b) => b.uid === gesture.from);
                 if (from?.offBlock !== undefined) {
-                    props.removeConnection(gesture.from, 'off', from.offBlock);
+                    props.removeConnection(from.uid, 'off', from.offBlock);
                 }
             }
         }
-        setGesture(undefined);
+        endGesture();
     };
 
     const connections: React.ReactNode[] = [];
@@ -222,6 +296,9 @@ export function BlockGraph(props: BlockGraphProps) {
             const d = backwards ? loopPath(block, target) : splinePath(outPort(block, type), inPort(target, type), type);
             connections.push(<g key={`${block.uid}-${type}-${to}`}>
                 <path d={d} className={'tt-vc-hit'} onPointerDown={(ev) => {
+                    if (ev.button !== 0) {
+                        return;
+                    }
                     ev.stopPropagation();
                     props.select({from: block.uid, kind: 'connection', to, type});
                     container.current.focus();
@@ -239,37 +316,93 @@ export function BlockGraph(props: BlockGraphProps) {
         }
     }
 
+    const startBlock = map.blocks.find((b) => b.uid === map.startBlock);
+    const startNode = startNodePosition(map);
+    const startOut: Point = {x: startNode.x + START_NODE_W, y: startNode.y + START_NODE_H / 2};
+
     let dragLine: React.ReactNode;
     if (gesture?.type === 'connect') {
-        const from = map.blocks.find((b) => b.uid === gesture.from);
+        const from = gesture.from === 'start' ? startOut :
+            outPort(map.blocks.find((b) => b.uid === gesture.from), gesture.connection);
         const target = blockAt(gesture.cursor);
         const end = target ? inPort(target, gesture.connection) : gesture.cursor;
-        dragLine = <path d={splinePath(outPort(from, gesture.connection), end, gesture.connection)}
-            className={'tt-vc tt-vc-drag tt-vc-' + gesture.connection}/>;
+        dragLine = <path d={splinePath(from, end, gesture.connection)}
+            className={'tt-vc tt-vc-drag tt-vc-' + (gesture.from === 'start' ? 'start' : gesture.connection)}/>;
     }
+    let box: React.ReactNode;
+    if (gesture?.type === 'box') {
+        const touching = gesture.cursor.x >= gesture.start.x;
+        box = <rect
+            x={Math.min(gesture.start.x, gesture.cursor.x)}
+            y={Math.min(gesture.start.y, gesture.cursor.y)}
+            width={Math.abs(gesture.cursor.x - gesture.start.x)}
+            height={Math.abs(gesture.cursor.y - gesture.start.y)}
+            className={'tt-vbox ' + (touching ? 'tt-vbox-touch' : 'tt-vbox-inside')}
+            vectorEffect={'non-scaling-stroke'}
+        />;
+    }
+    const startConnect = (from: BlockId | 'start', type: ConnectionKind) => (ev: React.PointerEvent) => {
+        if (ev.button !== 0) {
+            return;
+        }
+        ev.stopPropagation();
+        ev.preventDefault();
+        container.current.setPointerCapture(ev.pointerId);
+        setGesture({connection: type, cursor: toWorld(ev.clientX, ev.clientY), from, type: 'connect'});
+    };
 
     return <div
-        className={'tt-vgraph' + (gesture?.type === 'pan' ? ' tt-vgraph-panning' : '')}
+        className={'tt-vgraph' + (gesture?.type === 'pan' ? ' tt-vgraph-panning' : '') +
+            (props.invalid ? ' tt-vgraph-invalid' : '')}
+        style={{
+            backgroundPosition: `${view.x}px ${view.y}px`,
+            backgroundSize: `${GRID * view.k}px ${GRID * view.k}px`,
+        }}
         ref={container}
         tabIndex={0}
         onKeyDown={(ev) => {
+            const ctrl = ev.ctrlKey || ev.metaKey;
             if ((ev.key === 'Delete' || ev.key === 'Backspace') && !props.readOnly) {
                 props.deleteSelected();
                 ev.preventDefault();
             } else if (ev.key === 'Escape') {
                 props.select(undefined);
+            } else if (ctrl && ev.key.toLowerCase() === 'c') {
+                props.copySelected();
+                ev.preventDefault();
+            } else if (ctrl && ev.key.toLowerCase() === 'v' && !props.readOnly) {
+                props.paste();
+                ev.preventDefault();
+            } else if (ctrl && ev.key.toLowerCase() === 'd' && !props.readOnly) {
+                props.copySelected();
+                props.paste();
+                ev.preventDefault();
+            } else if (ctrl && ev.key.toLowerCase() === 'a') {
+                props.select(map.blocks.length > 0 ? {ids: map.blocks.map((b) => b.uid), kind: 'blocks'} : undefined);
+                ev.preventDefault();
             }
         }}
+        onContextMenu={(ev) => ev.preventDefault()}
         onPointerDown={(ev) => {
-            if (ev.button !== 0) {
-                return;
-            }
+            ev.preventDefault();
+            container.current.focus();
             (ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId);
-            props.select(undefined);
-            setGesture({start: {x: ev.clientX, y: ev.clientY}, type: 'pan', view});
+            if (ev.button === 0) {
+                // Left: selection box (Shift adds to the selection)
+                const p = toWorld(ev.clientX, ev.clientY);
+                if (!ev.shiftKey) {
+                    props.select(undefined);
+                }
+                setGesture({additive: ev.shiftKey, before: [...selectedIds], cursor: p, start: p, type: 'box'});
+            } else {
+                // Right or middle: move the view
+                setGesture({start: {x: ev.clientX, y: ev.clientY}, type: 'pan', view});
+            }
         }}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={endGesture}
+        onLostPointerCapture={() => gesture && endGesture()}
     >
         <svg className={'tt-vgraph-svg'}>
             <defs>
@@ -281,22 +414,33 @@ export function BlockGraph(props: BlockGraphProps) {
                 </marker>)}
             </defs>
             <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-                <StartMarker block={map.blocks.find((b) => b.uid === map.startBlock)}/>
                 {connections}
+                {startBlock && <path d={splinePath(startOut, inPort(startBlock, 'next'), 'next')}
+                    className={'tt-vc tt-vc-start'} markerEnd={'url(#tt-arrow-start)'}/>}
                 {dragLine}
+                <g
+                    className={'tt-vstart'}
+                    onPointerEnter={() => setHover('start')}
+                    onPointerLeave={() => setHover(undefined)}
+                >
+                    <title>A note starts here: connect it to the first block (one block)</title>
+                    <rect x={startNode.x} y={startNode.y} width={START_NODE_W} height={START_NODE_H} rx={15}
+                        className={'tt-vstart-pill'}/>
+                    <text x={startNode.x + START_NODE_W / 2 - 4} y={startNode.y + START_NODE_H / 2 + 1}
+                        className={'tt-vstart-text'}>▶ NOTE ON</text>
+                    {!props.readOnly && (hover === 'start' || !startBlock) && !gesture && <Port
+                        x={startOut.x} y={startOut.y} kind={'next'}
+                        title={'Drag to a block: the note starts with it'}
+                        onPointerDown={startConnect('start', 'next')}
+                    />}
+                </g>
                 {map.blocks.map((block) => {
                     const role = props.roles.get(block.uid) || 'unconnected';
-                    const selected = props.selection?.kind === 'block' && props.selection.id === block.uid;
+                    const selected = selectedIds.has(block.uid);
                     const info = targetInfo(block.target);
                     const modulation = MODULATION_INFO[block.modulation.type];
                     const direction = DIRECTION_SYMBOL[thresholdDirection(block.modulation)];
                     const showPorts = !props.readOnly && hover === block.uid && !gesture;
-                    const startConnect = (type: ConnectionKind) => (ev: React.PointerEvent) => {
-                        ev.stopPropagation();
-                        container.current.setPointerCapture(ev.pointerId);
-                        setGesture({connection: type, cursor: toWorld(ev.clientX, ev.clientY), from: block.uid,
-                            type: 'connect'});
-                    };
                     return <g
                         key={block.uid}
                         transform={`translate(${block.visualX} ${block.visualY})`}
@@ -312,18 +456,34 @@ export function BlockGraph(props: BlockGraphProps) {
                                     (props.runningBlocks?.has(block.uid) ?
                                         (role === 'inverted' ? ' tt-vb-running-release' : ' tt-vb-running') : '')}
                                 title={describeBlock(block.target, block.modulation, block.targetFactor, block.periodMS)}
+                                draggable={false}
+                                onDragStart={(ev) => ev.preventDefault()}
                                 onPointerDown={(ev) => {
                                     if (ev.button !== 0) {
                                         return;
                                     }
+                                    // No text selection or native drag ("drag as a picture") from a block
+                                    ev.preventDefault();
                                     ev.stopPropagation();
                                     container.current.focus();
-                                    props.select({id: block.uid, kind: 'block'});
-                                    if (!props.readOnly) {
+                                    let ids: BlockId[];
+                                    if (ev.shiftKey) {
+                                        // Shift+click adds or removes the block
+                                        ids = selected ? [...selectedIds].filter((id) => id !== block.uid) :
+                                            [...selectedIds, block.uid];
+                                    } else {
+                                        // Dragging a selected block moves the whole selection
+                                        ids = selected ? [...selectedIds] : [block.uid];
+                                    }
+                                    props.select(ids.length === 0 ? undefined : ids.length === 1 ?
+                                        {id: ids[0], kind: 'block'} : {ids, kind: 'blocks'});
+                                    if (!props.readOnly && ids.includes(block.uid)) {
                                         container.current.setPointerCapture(ev.pointerId);
                                         setGesture({
-                                            blockStart: {x: block.visualX, y: block.visualY}, id: block.uid,
-                                            moved: false, start: toWorld(ev.clientX, ev.clientY), type: 'move',
+                                            ids, moved: false, start: toWorld(ev.clientX, ev.clientY),
+                                            starts: new Map(map.blocks.filter((b) => ids.includes(b.uid))
+                                                .map((b) => [b.uid, {x: b.visualX, y: b.visualY}])),
+                                            type: 'move',
                                         });
                                     }
                                 }}
@@ -343,21 +503,25 @@ export function BlockGraph(props: BlockGraphProps) {
                                 </span>}
                             </div>
                         </foreignObject>
-                        {showPorts && !block.persistent && block.outputBlocks.length < OUTPUTS && <circle
-                            cx={BLOCK_W} cy={BLOCK_H / 2} r={7} className={'tt-vport tt-vport-next'}
-                            onPointerDown={startConnect('next')}
-                        ><title>Drag to a block: start it when this block is done</title></circle>}
-                        {showPorts && role !== 'inverted' && <circle
-                            cx={BLOCK_W / 2} cy={BLOCK_H} r={7} className={'tt-vport tt-vport-off'}
-                            onPointerDown={startConnect('off')}
-                        ><title>Drag to a block: start it when the key is released during this block</title></circle>}
+                        {showPorts && !block.persistent && block.outputBlocks.length < OUTPUTS && <Port
+                            x={BLOCK_W} y={BLOCK_H / 2} kind={'next'}
+                            title={'Drag to a block: start it when this block is done'}
+                            onPointerDown={startConnect(block.uid, 'next')}
+                        />}
+                        {showPorts && role !== 'inverted' && <Port
+                            x={BLOCK_W / 2} y={BLOCK_H} kind={'off'}
+                            title={'Drag to a block: start it when the key is released during this block'}
+                            onPointerDown={startConnect(block.uid, 'off')}
+                        />}
                     </g>;
                 })}
+                {box}
             </g>
         </svg>
         <div className={'tt-vgraph-tools'} onPointerDown={(ev) => ev.stopPropagation()}>
             {props.toolbar}
         </div>
+        {props.overlay}
         <div className={'tt-vgraph-zoom'} onPointerDown={(ev) => ev.stopPropagation()}>
             <button type={'button'} className={'tt-small-btn'} aria-label={'Zoom out'} title={'Zoom out'}
                 onClick={() => zoomAt(1 / 1.25)}><Icon name={'dash-lg'}/></button>
@@ -368,8 +532,8 @@ export function BlockGraph(props: BlockGraphProps) {
             {!props.readOnly && <button
                 type={'button'}
                 className={'tt-chip-btn'}
-                title={'Arrange the blocks automatically: the path from left to right, blocks started together ' +
-                    'stacked, the release blocks below'}
+                title={'Arrange the blocks automatically: each path in its own row from left to right, the release ' +
+                    'blocks below'}
                 onClick={() => {
                     props.arrange();
                     window.setTimeout(fit, 0);

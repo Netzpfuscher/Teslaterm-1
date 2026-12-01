@@ -36,22 +36,7 @@ export function TRPanel(props: TRPanelProps) {
     // Interrupter values are the same on all coils; show the first coil's
     const sliders = model.coils.find((c) => c.sliders)?.sliders;
     const [bps, setBps] = useOptimistic(sliders?.bps ?? 20);
-    const [burstOn, setBurstOn] = useOptimistic(sliders?.burstOntime ?? 0);
-    const [burstOff, setBurstOff] = useOptimistic(sliders?.burstOfftime ?? DEFAULT_BURST_MS);
     const [masterVolume, setMasterVolume] = useOptimistic(model.mixer.master.volumePercent);
-    // The UD3 has no separate burst switch: a burst length of 0 means off. The length to use when it is switched on
-    // again is remembered here.
-    const [burstLength, setBurstLength] = useStoredState('tt.tr.burstLength', DEFAULT_BURST_MS);
-    const burst = burstOn > 0;
-    const setBurst = (on: boolean) => {
-        const length = on ? Math.max(1, burstLength) : 0;
-        setBurstOn(length);
-        actions.setBurstOntime(length);
-        if (on && burstOff <= 0) {
-            setBurstOff(DEFAULT_BURST_MS);
-            actions.setBurstOfftime(DEFAULT_BURST_MS);
-        }
-    };
     const targets = model.coils.filter((c) => props.targets.has(c.id));
     const start = () => {
         model.setMasterOntime(0);
@@ -92,21 +77,7 @@ export function TRPanel(props: TRPanelProps) {
             })}
         </div>
         <div className={'tt-tr-col'}>
-            <div className={'tt-section-row'}>
-                <span className={'tt-section-label'}>Interrupter</span>
-                <Hint hint={'Burst mode: the coil fires in bursts (Burst length) with pauses in between, instead ' +
-                    'of continuously'}>
-                    <label className={'tt-check-label'}>
-                        <input
-                            type={'checkbox'}
-                            className={'form-check-input'}
-                            checked={burst}
-                            onChange={(ev) => setBurst(ev.target.checked)}
-                        />
-                        Burst mode
-                    </label>
-                </Hint>
-            </div>
+            <span className={'tt-section-label'}>Interrupter</span>
             <HFader
                 allowReset={model.allowReset}
                 label={'Frequency'}
@@ -122,42 +93,7 @@ export function TRPanel(props: TRPanelProps) {
                     actions.setBPS(v);
                 }}
             />
-            <HFader
-                allowReset={model.allowReset}
-                label={'Burst length'}
-                unit={'ms'}
-                value={burst ? burstOn : burstLength}
-                min={1}
-                max={1000}
-                defaultValue={DEFAULT_BURST_MS}
-                disabled={!burst}
-                format={(v) => v.toFixed(0)}
-                hint={burst ? 'How long each burst lasts. Double-click resets to 500 ms.' :
-                    'How long each burst lasts. Switch on burst mode to use it.'}
-                onChange={(v) => {
-                    const length = Math.max(1, v);
-                    setBurstLength(length);
-                    setBurstOn(length);
-                    actions.setBurstOntime(length);
-                }}
-            />
-            <HFader
-                allowReset={model.allowReset}
-                label={'Pause between bursts'}
-                unit={'ms'}
-                value={burstOff}
-                min={0}
-                max={1000}
-                defaultValue={DEFAULT_BURST_MS}
-                disabled={!burst}
-                format={(v) => v.toFixed(0)}
-                hint={burst ? 'How long the coil stays silent between bursts. Double-click resets to 500 ms.' :
-                    'How long the coil stays silent between bursts. Switch on burst mode to use it.'}
-                onChange={(v) => {
-                    setBurstOff(v);
-                    actions.setBurstOfftime(v);
-                }}
-            />
+            <BurstControls model={model}/>
         </div>
         <div className={'tt-tr-col'}>
             <div className={'tt-section-label'}>Master · same faders as in the bank below</div>
@@ -239,4 +175,77 @@ export function TRPanel(props: TRPanelProps) {
             <div className={'tt-note'}>Start TR sets the master ontime to 0 µs, then bring it up.</div>
         </div>
     </div>;
+}
+
+/**
+ * Burst mode: the coil fires in bursts with pauses in between. The UD3 has no separate burst switch: a burst length of
+ * 0 means off; the length to use when it is switched on again is remembered here. Used in the TR tab and the simple
+ * view.
+ */
+export function BurstControls(props: {model: ScreenModel}) {
+    const {model} = props;
+    const sliders = model.coils.find((c) => c.sliders)?.sliders;
+    const [burstOn, setBurstOn] = useOptimistic(sliders?.burstOntime ?? 0);
+    const [burstOff, setBurstOff] = useOptimistic(sliders?.burstOfftime ?? DEFAULT_BURST_MS);
+    const [burstLength, setBurstLength] = useStoredState('tt.tr.burstLength', DEFAULT_BURST_MS);
+    const burst = burstOn > 0;
+    const setBurst = (on: boolean) => {
+        const length = on ? Math.max(1, burstLength) : 0;
+        setBurstOn(length);
+        actions.setBurstOntime(length);
+        if (on && burstOff <= 0) {
+            setBurstOff(DEFAULT_BURST_MS);
+            actions.setBurstOfftime(DEFAULT_BURST_MS);
+        }
+    };
+    return <>
+        <Hint hint={'Burst mode: the coil fires in bursts (Burst length) with pauses in between, instead ' +
+            'of continuously'}>
+            <label className={'tt-check-label'}>
+                <input
+                    type={'checkbox'}
+                    className={'form-check-input'}
+                    checked={burst}
+                    onChange={(ev) => setBurst(ev.target.checked)}
+                />
+                Burst mode
+            </label>
+        </Hint>
+        <HFader
+            allowReset={model.allowReset}
+            label={'Burst length'}
+            unit={'ms'}
+            value={burst ? burstOn : burstLength}
+            min={1}
+            max={1000}
+            defaultValue={DEFAULT_BURST_MS}
+            disabled={!burst}
+            format={(v) => v.toFixed(0)}
+            hint={burst ? 'How long each burst lasts. Double-click resets to 500 ms.' :
+                'How long each burst lasts. Switch on burst mode to use it.'}
+            onChange={(v) => {
+                const length = Math.max(1, v);
+                setBurstLength(length);
+                setBurstOn(length);
+                actions.setBurstOntime(length);
+            }}
+        />
+        <HFader
+            allowReset={model.allowReset}
+            label={'Pause between bursts'}
+            unit={'ms'}
+            value={burstOff}
+            min={0}
+            max={1000}
+            defaultValue={DEFAULT_BURST_MS}
+            disabled={!burst}
+            format={(v) => v.toFixed(0)}
+            hint={burst ? 'How long the coil stays silent between bursts. Double-click resets to 500 ms.' :
+                'How long the coil stays silent between bursts. Switch on burst mode to use it.'}
+            onChange={(v) => {
+                setBurstOff(v);
+                actions.setBurstOfftime(v);
+            }}
+        />
+    </>;
 }

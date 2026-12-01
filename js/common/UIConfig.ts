@@ -29,6 +29,9 @@ export interface QCWUIConfig {
 
 export type MainView = 'standard' | 'advanced';
 
+// Colour-blind friendly palettes (styles/schemes/palettes.css); standard: the colour scheme's own colours
+export type ColorPalette = 'standard' | 'red-green' | 'blue-yellow';
+
 export interface SyncedUIConfig {
     // Single coils saved by the user ("heart" button on the connect screen)
     favourites: Favourite[];
@@ -37,6 +40,7 @@ export interface SyncedUIConfig {
     // The coil list as it was last connected, restored on the connect screen
     connectionList: ConnectionTarget[];
     darkMode: boolean;
+    colorPalette?: ColorPalette;
     // Main screen after connecting: simplified "standard" view or the full "advanced" one
     mainView: MainView;
     centralTelemetry: string[];

@@ -10,12 +10,13 @@ const SINGLE_ARM_MS = 600;
 
 function SquareToggle(props: {
     label: string, hint: string, active: boolean, onClick: () => any, children: React.ReactNode, variant?: string,
-    disabled?: boolean,
+    disabled?: boolean, big?: boolean,
 }) {
     return <Hint hint={props.hint}>
         <button
             type={'button'}
-            className={'tt-square' + (props.active ? ' tt-square-on tt-square-' + (props.variant || 'accent') : '')}
+            className={'tt-square' + (props.big ? ' tt-square-big' : '') +
+                (props.active ? ' tt-square-on tt-square-' + (props.variant || 'accent') : '')}
             aria-label={props.label}
             aria-pressed={props.active}
             disabled={props.disabled}
@@ -86,7 +87,7 @@ function cacheDate(iso: string | undefined) {
 }
 
 /** Offline coil: simulate it from the settings cached at its last connect */
-function SimulateToggle(props: {model: ScreenModel, coil: CoilInfo}) {
+function SimulateToggle(props: {model: ScreenModel, coil: CoilInfo, big?: boolean}) {
     const {coil, model} = props;
     const on = model.preview.sync.simulated.includes(coil.id);
     const cached = model.preview.sync.cached[coil.id];
@@ -102,13 +103,15 @@ function SimulateToggle(props: {model: ScreenModel, coil: CoilInfo}) {
         variant={'sim'}
         disabled={!on && (!cached || !model.preview.available)}
         onClick={() => actions.setSimulated(coil.id, !on)}
+        big={props.big}
     ><Icon name={'headphones'}/></SquareToggle>;
 }
 
-function PreviewToggle(props: {model: ScreenModel, coil: CoilInfo}) {
+/** Headphones: play this coil on the PC instead of firing it (or simulate it while it is offline) */
+export function PreviewToggle(props: {model: ScreenModel, coil: CoilInfo, big?: boolean}) {
     const {coil, model} = props;
     if (model.preview.sync.simulated.includes(coil.id) || !isConnected(coil)) {
-        return <SimulateToggle model={model} coil={coil}/>;
+        return <SimulateToggle model={model} coil={coil} big={props.big}/>;
     }
     const on = model.inPreview(coil.id);
     const hint = (() => {
@@ -130,6 +133,7 @@ function PreviewToggle(props: {model: ScreenModel, coil: CoilInfo}) {
         variant={'preview'}
         disabled={!on && (!model.preview.available || !isConnected(coil))}
         onClick={() => actions.setCoilPreview(coil.id, !on)}
+        big={props.big}
     ><Icon name={'headphones'}/></SquareToggle>;
 }
 

@@ -3,12 +3,14 @@ import {BlockMap, MapOptions, Program} from "../../../common/vms/VMS";
 import {noteName} from "../../../common/vms/VMSUnits";
 import {rangeCollisions} from "../../../common/vms/VMSValidation";
 import {Hint, Icon, useStoredState} from "../../TTWidgets";
+import {NumberField} from "./NumberField";
 
 export interface RangeListProps {
     program: Program;
     selected: number;
     select: (index: number) => any;
     update: (index: number, patch: Partial<MapOptions>) => any;
+    remove: (index: number) => any;
     readOnly: boolean;
 }
 
@@ -57,24 +59,17 @@ function FrequencyCell(props: {options: MapOptions, update: (patch: Partial<MapO
                 <option value={'fixed'}>Fixed</option>
             </select>
         </Hint>
-        {freq.type === 'offset' && mode === 'offset' && <span className={'tt-vi-number'}>
-            <input className={'form-control form-control-sm'} type={'number'} step={1} aria-label={'Semitones'}
-                value={freq.midiNotes}
-                onChange={(ev) => props.update({noteFrequency: {midiNotes: Number(ev.target.value), type: 'offset'}})}/>
-            <span className={'tt-unit'}>st</span>
-        </span>}
-        {freq.type === 'fixed' && <span className={'tt-vi-number'}>
-            <input className={'form-control form-control-sm'} type={'number'} step={1} aria-label={'Frequency in Hz'}
-                value={freq.frequencyHz}
-                onChange={(ev) => props.update({noteFrequency: {frequencyHz: Number(ev.target.value), type: 'fixed'}})}/>
-            <span className={'tt-unit'}>Hz</span>
-        </span>}
+        {freq.type === 'offset' && mode === 'offset' && <NumberField label={'Semitones'} value={freq.midiNotes}
+            unit={'st'} onCommit={(v) => props.update({noteFrequency: {midiNotes: Math.round(v), type: 'offset'}})}/>}
+        {freq.type === 'fixed' && <NumberField label={'Frequency in Hz'} value={freq.frequencyHz} unit={'Hz'} min={0}
+            onCommit={(v) => props.update({noteFrequency: {frequencyHz: v, type: 'fixed'}})}/>}
     </span>;
 }
 
 /**
- * Every note range of the program with all its options (docs 04, "Note range"). Ranges that overlap another range are
- * marked red. Can be collapsed; the range bar above stays.
+ * Every note range of the program with all its options (docs 04, "Note range"), sorted by note. Ranges that overlap
+ * another range are marked (that is allowed: such notes play one voice per range). Can be collapsed; the range bar
+ * above stays.
  */
 export function RangeList(props: RangeListProps) {
     const [open, setOpen] = useStoredState('tt.vms.rangeListOpen', true);
@@ -87,9 +82,12 @@ export function RangeList(props: RangeListProps) {
             <Icon name={open ? 'chevron-down' : 'chevron-right'}/>
             <span className={'tt-panel-title'}>Note ranges</span>
             <span className={'tt-muted-note'}>{maps.length}</span>
-            {colliding.size > 0 && <span className={'tt-vrl-warn'}>
-                <Icon name={'exclamation-triangle-fill'}/> {collisions.length} overlap{collisions.length > 1 ? 's' : ''}
-            </span>}
+            {colliding.size > 0 && <Hint hint={'Overlapping ranges are allowed: a note in several ranges plays one voice ' +
+                'per range'}>
+                <span className={'tt-vrl-info'}>
+                    <Icon name={'info-circle'}/> {collisions.length} overlap{collisions.length > 1 ? 's' : ''}
+                </span>
+            </Hint>}
         </button>
         {open && maps.length > 0 && <div className={'tt-vrl-table'} role={'table'}>
             <div className={'tt-vrl-row tt-vrl-header'} role={'row'}>
@@ -102,8 +100,12 @@ export function RangeList(props: RangeListProps) {
                 </Hint>
                 <span>Options</span>
                 <span>Blocks</span>
+                <span/>
             </div>
-            {maps.map((map: BlockMap, i) => {
+            {maps.map((map: BlockMap, i) => ({i, map}))
+                .sort((a, b) => a.map.options.startNote - b.map.options.startNote ||
+                    a.map.options.endNote - b.map.options.endNote || a.i - b.i)
+                .map(({map, i}) => {
                 const o = map.options;
                 const update = (patch: Partial<MapOptions>) => props.update(i, patch);
                 const bad = colliding.has(i);
@@ -111,9 +113,10 @@ export function RangeList(props: RangeListProps) {
                     key={i}
                     role={'row'}
                     disabled={props.readOnly}
-                    className={'tt-vrl-row' + (i === props.selected ? ' tt-vrl-selected' : '') + (bad ? ' tt-vrl-bad' : '')}
+                    className={'tt-vrl-row' + (i === props.selected ? ' tt-vrl-selected' : '') +
+                        (bad ? ' tt-vrl-overlap' : '')}
                     onPointerDown={() => i !== props.selected && props.select(i)}
-                    title={bad ? `Overlaps range ${partners(i).join(', ')}: notes in both play two voices at once` :
+                    title={bad ? `Overlaps range ${partners(i).join(', ')}: notes in both play one voice per range` :
                         undefined}
                 >
                     <span className={'tt-vrl-index'}>{i + 1}</span>
@@ -122,12 +125,8 @@ export function RangeList(props: RangeListProps) {
                     <NoteInput value={o.endNote} min={0} max={127} label={'Last note'}
                         onChange={(v) => update({endNote: v})}/>
                     <FrequencyCell options={o} update={update}/>
-                    <span className={'tt-vi-number'}>
-                        <input className={'form-control form-control-sm'} type={'number'} min={0} max={100} step={1}
-                            aria-label={'Volume'} value={Math.round(o.volumeScale * 100)}
-                            onChange={(ev) => update({volumeScale: Math.min(1, Math.max(0, Number(ev.target.value) / 100))})}/>
-                        <span className={'tt-unit'}>%</span>
-                    </span>
+                    <NumberField label={'Volume'} value={Math.round(o.volumeScale * 100)} unit={'%'} min={0} max={100}
+                        onCommit={(v) => update({volumeScale: Math.min(1, Math.max(0, v / 100))})}/>
                     <span className={'tt-vrl-flags'}>
                         {FLAGS.map((flag) => <Hint key={flag.key} hint={flag.hint}>
                             <label className={'tt-check-label'}>
@@ -138,6 +137,11 @@ export function RangeList(props: RangeListProps) {
                         </Hint>)}
                     </span>
                     <span className={'tt-vrl-blocks'}>{map.blocks.length}</span>
+                    {!props.readOnly ? <Hint hint={'Delete this range and its blocks'}>
+                        <button type={'button'} className={'tt-vrl-delete'} aria-label={`Delete range ${i + 1}`}
+                            onPointerDown={(ev) => ev.stopPropagation()}
+                            onClick={() => props.remove(i)}><Icon name={'trash'}/></button>
+                    </Hint> : <span/>}
                 </fieldset>;
             })}
         </div>}

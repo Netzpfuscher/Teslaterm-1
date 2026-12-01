@@ -105,7 +105,7 @@ export function formatDisplay(info: UnitInfo, model: number) {
 
 export function valueText(value: ConstantOrValue, info: UnitInfo) {
     if (value.type === 'value') {
-        return `from ${KnownValue[value.value]}`;
+        return `from ${targetInfo(value.value).name}`;
     }
     return formatDisplay(info, value.value);
 }

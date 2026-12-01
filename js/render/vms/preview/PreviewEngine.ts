@@ -1,7 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import {pathToFileURL} from "url";
-import {FullVMSData} from "../../../common/vms/VMS";
+import {FullVMSData, KnownValue} from "../../../common/vms/VMS";
 import {buildVMSMessages} from "../../../common/vms/VMSWireFormat";
 
 /*
@@ -19,7 +19,16 @@ export interface PreviewState {
     // VMS blocks running right now (IDs as in the map; 0xffff = built-in default block)
     blocks: number[];
     voiceOn: boolean;
+    // Values of the sounding voice in VOICE_VALUE_ORDER (firmware factors, 1e6 = 1.0); undefined if none sounds
+    values?: number[];
 }
+
+/** Order of PreviewState.values (ud3synth_voice_values) */
+export const VOICE_VALUE_ORDER = [
+    KnownValue.onTime, KnownValue.volume, KnownValue.frequency, KnownValue.noise, KnownValue.circ1, KnownValue.circ2,
+    KnownValue.circ3, KnownValue.circ4, KnownValue.HyperVoice_Count, KnownValue.HyperVoice_Volume,
+    KnownValue.HyperVoice_Phase,
+];
 
 export type PreviewListener = (state: PreviewState) => any;
 
@@ -127,7 +136,8 @@ export class PreviewEngine {
                     this.onError?.(new Error(message.message));
                     break;
                 case 'state':
-                    this.listeners.forEach((l) => l({blocks: message.blocks, voiceOn: message.voiceOn}));
+                    this.listeners.forEach((l) => l({blocks: message.blocks, values: message.values,
+                        voiceOn: message.voiceOn}));
                     break;
                 case 'alarm':
                     this.alarms.push(message.message);

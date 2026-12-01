@@ -22,6 +22,7 @@ uint32_t ud3synth_render(float *out, uint32_t frames);
 /* IDs of the running VMS blocks (0xffff = built-in default block) */
 uint32_t ud3synth_active_blocks(uint16_t *out, uint32_t max);
 uint32_t ud3synth_any_voice_on(void);
+uint32_t ud3synth_voice_values(int32_t *out);
 uint64_t ud3synth_time_ms(void);
 /* Alarms the firmware logged (e.g. rejected VMS frames) */
 uint32_t ud3synth_alarm_count(void);

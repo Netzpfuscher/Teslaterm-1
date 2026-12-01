@@ -170,7 +170,11 @@ export class IPCCollection {
 
     public tick100() {
         this.metersByCoil.forEach((ipc) => ipc.tick());
-        this.slidersByCoil.forEach((ipc) => ipc.tick100());
+    }
+
+    /** Slider values (ontime, duty, BPS, burst) go to the coils about 30 times a second while they are dragged */
+    public tickSliders() {
+        this.slidersByCoil.forEach((ipc) => ipc.sendWaiting());
     }
 }
 

@@ -12,13 +12,16 @@
  *   {type: 'sidFrame', registers, delayMs}   one SID frame (25 register bytes) that plays delayMs from now
  *   {type: 'synth', command: number}         MIN_ID_SYNTH payload (SYNTH_CMD_MIDI 3, _SID 2, _OFF 4, _FLUSH 1)
  * Messages to the page:
- *   {type: 'ready'}  {type: 'error', message}  {type: 'state', blocks: number[], voiceOn: boolean, timeMs}
+ *   {type: 'ready'}  {type: 'error', message}
+ *   {type: 'state', blocks: number[], voiceOn: boolean, timeMs, values?: number[]} (values: see ud3synth_voice_values)
  *   {type: 'alarm', message, value}  {type: 'log', text}
  */
 
 const SCRATCH_INPUT = 0;      // input bytes for MIDI and VMS frames
 const SCRATCH_BLOCKS = 3072;  // running block IDs (uint16)
 const MAX_BLOCKS = 256;
+const SCRATCH_VALUES = 3584;  // voice values (int32 x VOICE_VALUES)
+const VOICE_VALUES = 11;
 const MAX_VOL = 32767;
 const STATE_INTERVAL_FRAMES = 1024;
 
@@ -248,8 +251,14 @@ class UD3SynthProcessor extends AudioWorkletProcessor {
             this.framesSinceState = 0;
             const count = this.exports.ud3synth_active_blocks(this.scratch + SCRATCH_BLOCKS, MAX_BLOCKS);
             const ids = Array.from(new Uint16Array(this.memory.buffer, this.scratch + SCRATCH_BLOCKS, count));
+            // Older engine builds don't have the voice values
+            const values = this.exports.ud3synth_voice_values &&
+                this.exports.ud3synth_voice_values(this.scratch + SCRATCH_VALUES) ?
+                Array.from({length: VOICE_VALUES}, (_, i) =>
+                    new DataView(this.memory.buffer).getInt32(this.scratch + SCRATCH_VALUES + 4 * i, true)) : undefined;
             this.port.postMessage({
                 blocks: ids,
+                values,
                 timeMs: Number(this.exports.ud3synth_time_ms()),
                 type: 'state',
                 voiceOn: this.exports.ud3synth_any_voice_on() !== 0,

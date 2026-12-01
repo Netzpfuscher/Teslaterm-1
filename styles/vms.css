@@ -279,6 +279,7 @@
     font-size: 12px;
     cursor: pointer;
     user-select: none;
+    -webkit-user-drag: none;
 }
 
 .tt-vb-inverted { border-color: var(--tt-live-line); }
@@ -315,7 +316,42 @@
 
 .tt-vb-tag-hold { left: auto; right: 8px; color: var(--tt-on-status); background: var(--tt-off); }
 
-.tt-vport { stroke: var(--tt-surface-solid); stroke-width: 2; cursor: crosshair; }
+.tt-vport { stroke: var(--tt-surface-solid); stroke-width: 2; pointer-events: none; }
+/* Invisible, larger area around a port that grabs it */
+.tt-vport-hit { fill: transparent; cursor: crosshair; pointer-events: all; }
+.tt-vport-hit:hover { fill: color-mix(in srgb, var(--tt-accent) 14%, transparent); }
+
+/* Selection box: left to right selects what it touches (solid green-ish), right to left what is inside (blue) */
+.tt-vbox { stroke-width: 1.5; stroke-dasharray: 6 4; }
+.tt-vbox-touch { fill: color-mix(in srgb, var(--tt-ok) 10%, transparent); stroke: var(--tt-ok); }
+.tt-vbox-inside { fill: color-mix(in srgb, var(--tt-accent) 10%, transparent); stroke: var(--tt-accent); }
+
+/* The selected range has errors */
+.tt-vgraph.tt-vgraph-invalid { border: 2px solid var(--tt-live-line); box-shadow: 0 0 0 3px var(--tt-fault-tint); }
+
+/* Values of the previewed note, bottom left of the graph */
+.tt-vov {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    display: grid;
+    gap: 2px;
+    padding: 6px 8px;
+    border: 1px solid var(--tt-border);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--tt-surface-solid) 88%, transparent);
+    font-size: 11px;
+    pointer-events: none;
+}
+.tt-vov-row { display: grid; grid-template-columns: 96px 64px 64px; align-items: center; gap: 6px; }
+.tt-vov-name { overflow: hidden; color: var(--tt-muted); text-overflow: ellipsis; white-space: nowrap; }
+.tt-vov-value { font-family: var(--tt-font-mono); text-align: right; }
+.tt-vov-graph polyline { fill: none; stroke: var(--tt-accent); stroke-width: 1.2; }
+
+/* Test note fader in the preview bar */
+.tt-vms-note-fader { display: inline-flex; align-items: center; gap: 6px; }
+.tt-vms-note-fader .form-range { width: 140px; }
+.tt-vms-note-name { min-width: 34px; font-family: var(--tt-font-mono); font-weight: 600; }
 .tt-vport-next { fill: var(--tt-muted); }
 .tt-vport-off { fill: var(--tt-live-line); }
 
@@ -415,10 +451,8 @@
 }
 
 /* Sustain block: holds its value until the key is released (no next output) */
-.tt-vb.tt-vb-sustain {
-    border-right: 7px double var(--tt-off);
-    background: linear-gradient(90deg, var(--tt-surface-solid) 70%, color-mix(in srgb, var(--tt-off) 18%, var(--tt-surface-solid)));
-}
+/* Sustain: a thick right edge (the block holds there until the key is released) */
+.tt-vb.tt-vb-sustain { border-right: 7px solid var(--tt-off); }
 
 .tt-vb-tag-hold {
     display: inline-flex;
@@ -476,7 +510,7 @@
 
 .tt-vrl-row {
     display: grid;
-    grid-template-columns: 28px 100px 100px minmax(170px, 1.2fr) 82px minmax(260px, 2fr) 50px;
+    grid-template-columns: 28px 100px 100px minmax(170px, 1.2fr) 82px minmax(260px, 2fr) 50px 26px;
     align-items: center;
     gap: 8px;
     min-width: 860px;
@@ -498,8 +532,29 @@
 }
 
 .tt-vrl-selected { border-color: var(--tt-accent); background: var(--tt-accent-tint); }
-.tt-vrl-bad { border-color: var(--tt-live-line); background: var(--tt-fault-tint); }
-.tt-vrl-bad .tt-vrl-index { color: var(--tt-fault-text); }
+/* Overlapping ranges are allowed (one voice per range): only marked, not an error */
+.tt-vrl-overlap { border-color: var(--tt-info, var(--tt-accent)); border-style: dashed; }
+.tt-vrl-overlap .tt-vrl-index { color: var(--tt-info, var(--tt-accent)); }
+.tt-vrl-info { color: var(--tt-muted); font-size: 12px; font-weight: 600; }
+
+/* Delete button at the end of a range row: only visible on hover / for the selected row, like in the playlist */
+.tt-vrl-delete {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    color: var(--tt-muted);
+    background: transparent;
+    opacity: 0;
+}
+.tt-vrl-row:hover .tt-vrl-delete,
+.tt-vrl-selected .tt-vrl-delete,
+.tt-vrl-delete:focus-visible { opacity: 1; }
+.tt-vrl-delete:hover { color: var(--tt-fault-text); background: var(--tt-fault-tint); }
 .tt-vrl-index { font-family: var(--tt-font-mono); font-weight: 600; color: var(--tt-muted); }
 .tt-vrl-note { display: flex; align-items: center; gap: 4px; }
 .tt-vrl-note .form-control { width: 58px; padding: 1px 4px; font-family: var(--tt-font-mono); }

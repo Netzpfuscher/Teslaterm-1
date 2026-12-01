@@ -14,6 +14,8 @@ export function init() {
     setInterval(tick200, 200);
     setInterval(tick100, 100);
     setInterval(tick20, 20);
+    // ~30 Hz: dragging the TR frequency / ontime in 100 ms steps was audibly steppy
+    setInterval(() => ipcs.tickSliders(), 33);
     setInterval(tick10, 10);
 }
 

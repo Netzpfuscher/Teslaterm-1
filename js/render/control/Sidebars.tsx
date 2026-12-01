@@ -108,7 +108,8 @@ const LEVEL_COLOR: {[level in AlarmLevel]: string} = {
 };
 
 export function AlarmSidebar(props: {
-    model: ScreenModel, alarms: AlarmEntry[], clearInfo: () => any, pinned: boolean, setPinned: (p: boolean) => any,
+    model: ScreenModel, alarms: AlarmEntry[], clearInfo: () => any, clearAll: () => any, pinned: boolean,
+    setPinned: (p: boolean) => any,
 }) {
     const relevant = props.alarms.filter((a) => a.level !== 'info');
     return <Sidebar
@@ -124,9 +125,7 @@ export function AlarmSidebar(props: {
                 {relevant.length}
             </span>
         </span>}
-        headExtra={<Hint hint={'Remove all info entries, keep warnings and errors'}>
-            <button type={'button'} className={'tt-chip-btn'} onClick={props.clearInfo}>Clear info</button>
-        </Hint>}
+        headExtra={<ClearButtons clearInfo={props.clearInfo} clearAll={props.clearAll}/>}
     >
         <AlarmList model={props.model} alarms={props.alarms}/>
     </Sidebar>;
@@ -166,8 +165,21 @@ export function alarmBadgeColor(alarms: AlarmEntry[]) {
     return '';
 }
 
+function ClearButtons(props: {clearInfo: () => any, clearAll: () => any}) {
+    return <span className={'tt-section-row'}>
+        <Hint hint={'Remove all info entries, keep warnings and errors'}>
+            <button type={'button'} className={'tt-chip-btn'} onClick={props.clearInfo}>Clear info</button>
+        </Hint>
+        <Hint hint={'Remove every entry, also warnings and errors (the coils keep their state: a set kill bit stays ' +
+            'set)'}>
+            <button type={'button'} className={'tt-chip-btn'} onClick={props.clearAll}>Clear all</button>
+        </Hint>
+    </span>;
+}
+
 /** Standard view: bell in the top bar that opens the alarm list */
-export function AlarmBell(props: {model: ScreenModel, alarms: AlarmEntry[], clearInfo: () => any}) {
+export function AlarmBell(props: {model: ScreenModel, alarms: AlarmEntry[], clearInfo: () => any,
+    clearAll: () => any}) {
     const [open, setOpen] = useState(false);
     const ref = React.useRef<HTMLButtonElement>(null);
     const relevant = props.alarms.filter((a) => a.level !== 'info');
@@ -191,7 +203,7 @@ export function AlarmBell(props: {model: ScreenModel, alarms: AlarmEntry[], clea
                 <Popover.Header>
                     <span className={'tt-section-row'}>
                         <span className={'tt-panel-title'}>Alarms</span>
-                        <button type={'button'} className={'tt-chip-btn'} onClick={props.clearInfo}>Clear info</button>
+                        <ClearButtons clearInfo={props.clearInfo} clearAll={props.clearAll}/>
                     </span>
                 </Popover.Header>
                 <Popover.Body><AlarmList model={props.model} alarms={props.alarms}/></Popover.Body>

@@ -166,3 +166,49 @@ export function cleanVMSConfig(programs: FullVMSData) {
     }
     return newPrograms;
 }
+
+/** The UD3 can't run blocks much faster than this reasonably (VMS_run is called every few ms) */
+export const MIN_PERIOD_MS = 5;
+
+/**
+ * Blocks with a period below MIN_PERIOD_MS get MIN_PERIOD_MS, with their rate per period recalculated so the curve
+ * stays the same (exponential: factor^(new / old period), linear: slope × new / old, sine: speed × new / old).
+ * Values taken from a variable can't be recalculated. Returns a description of each changed block.
+ */
+export function enforceMinPeriod(programs: FullVMSData): string[] {
+    const changes: string[] = [];
+    programs.forEach((program) => program.maps.forEach((map) => map.blocks.forEach((block) => {
+        if (!(block.periodMS < MIN_PERIOD_MS)) {
+            return;
+        }
+        const old = block.periodMS;
+        const ratio = MIN_PERIOD_MS / Math.max(old, 0.001);
+        const m = block.modulation;
+        let variable = false;
+        const scale = (value: ConstantOrValue, apply: (v: number) => number): ConstantOrValue => {
+            if (value.type !== 'constant') {
+                variable = true;
+                return value;
+            }
+            return {type: 'constant', value: apply(value.value)};
+        };
+        switch (m.type) {
+            case ModulationType.exp:
+            case ModulationType.exp_inverse:
+                m.growthFactor = scale(m.growthFactor, (g) => +Math.pow(Math.max(0, g), ratio).toFixed(3));
+                break;
+            case ModulationType.linear:
+                m.slope = scale(m.slope, (s) => s * ratio);
+                break;
+            case ModulationType.sine:
+                m.timeIncrement = scale(m.timeIncrement, (t) => Math.max(1, Math.round(t * ratio)));
+                break;
+            case ModulationType.step:
+                break;
+        }
+        block.periodMS = MIN_PERIOD_MS;
+        changes.push(`"${program.name}" block #${block.uid}: ${old} ms → ${MIN_PERIOD_MS} ms` +
+            (variable ? ' (its rate comes from a variable and was not recalculated)' : ''));
+    })));
+    return changes;
+}

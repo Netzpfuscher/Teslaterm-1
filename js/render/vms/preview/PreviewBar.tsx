@@ -1,7 +1,8 @@
 import React, {useEffect, useRef, useState} from "react";
 import {BlockMap, FullVMSData} from "../../../common/vms/VMS";
 import {noteName} from "../../../common/vms/VMSUnits";
-import {Hint, Icon} from "../../TTWidgets";
+import {Issue} from "../../../common/vms/VMSValidation";
+import {Hint, Icon, useConfirm} from "../../TTWidgets";
 import {isPreviewAvailable, PreviewEngine} from "./PreviewEngine";
 
 type Mode = 'melody' | 'repeat' | 'hold';
@@ -22,6 +23,10 @@ export interface PreviewBarProps {
     map?: BlockMap;
     setPlayingNote: (note: number | undefined) => any;
     setRunningBlocks: (blocks: Set<number>) => any;
+    // The engine once it is created (for the value overlay)
+    onEngine?: (engine: PreviewEngine) => any;
+    // Errors of the selected range: playing asks first (once per change)
+    mapErrors?: Issue[];
 }
 
 /** Bottom bar of the VMS editor: plays the presets on the PC with the UD3 firmware code (coils stay silent) */
@@ -42,6 +47,29 @@ export function PreviewBar(props: PreviewBarProps) {
     const lastScheduled = useRef(0);
     const engineRef = useRef<PreviewEngine>(undefined);
     engineRef.current = engine;
+    const [confirmDialog, ask] = useConfirm();
+    // The presets the user already agreed to play despite errors
+    const acceptedErrors = useRef<FullVMSData>(undefined);
+    /** Asks once per change whether to play a range that has errors */
+    const okToPlay = async () => {
+        const errors = props.mapErrors || [];
+        if (errors.length === 0 || acceptedErrors.current === props.programs) {
+            return true;
+        }
+        const ok = await ask({
+            body: <>
+                <p>This range has errors, so it will not play correctly on a coil:</p>
+                <ul>{errors.slice(0, 5).map((e, i) => <li key={i}>{e.message}</li>)}</ul>
+                <p className={'tt-note'}>You can still listen to it here. This is asked again after the next change.</p>
+            </>,
+            confirmLabel: 'Play anyway',
+            title: 'This will not work',
+        });
+        if (ok) {
+            acceptedErrors.current = props.programs;
+        }
+        return ok;
+    };
     const available = isPreviewAvailable();
 
     const range = props.map?.options;
@@ -72,6 +100,7 @@ export function PreviewBar(props: PreviewBarProps) {
             });
             setEngine(created);
             engineRef.current = created;
+            props.onEngine?.(created);
             setError(undefined);
             return created;
         } catch (e) {
@@ -145,6 +174,9 @@ export function PreviewBar(props: PreviewBarProps) {
         engineRef.current?.panic();
     };
     const start = async () => {
+        if (!await okToPlay()) {
+            return;
+        }
         const e = await getEngine();
         if (!e) {
             return;
@@ -183,6 +215,9 @@ export function PreviewBar(props: PreviewBarProps) {
         }
     };
     const holdStart = async () => {
+        if (!await okToPlay()) {
+            return;
+        }
         const e = await getEngine();
         if (!e) {
             return;
@@ -222,15 +257,22 @@ export function PreviewBar(props: PreviewBarProps) {
             {modeButton('repeat', 'Repeat note', 'Presses one note again and again')}
             {modeButton('hold', 'Hold note', 'Plays one note while you hold the button')}
         </span>
-        {mode !== 'melody' && <Hint hint={'Note to play (only notes of the selected range)'}>
-            <select
-                className={'form-select form-select-sm tt-vfit'}
-                aria-label={'Note'}
-                value={chosenNote ?? ''}
-                onChange={(ev) => setNote(Number(ev.target.value))}
-            >
-                {rangeNotes.map((n) => <option key={n} value={n}>{noteName(n)}</option>)}
-            </select>
+        {mode !== 'melody' && rangeNotes.length > 0 && <Hint hint={'Note to play (only notes of the selected range)'}>
+            <label className={'tt-vms-note-fader'}>
+                <input
+                    type={'range'}
+                    className={'form-range'}
+                    aria-label={'Note'}
+                    aria-valuetext={chosenNote !== undefined ? noteName(chosenNote) : undefined}
+                    min={rangeNotes[0]}
+                    max={rangeNotes[rangeNotes.length - 1]}
+                    step={1}
+                    value={chosenNote ?? rangeNotes[0]}
+                    disabled={rangeNotes.length < 2}
+                    onChange={(ev) => setNote(Number(ev.target.value))}
+                />
+                <span className={'tt-vms-note-name'}>{chosenNote !== undefined ? noteName(chosenNote) : ''}</span>
+            </label>
         </Hint>}
         {mode === 'hold' ?
             <Hint hint={'Hold to play the note; letting go releases it like a key'}>
@@ -256,6 +298,11 @@ export function PreviewBar(props: PreviewBarProps) {
                     {running ? ' Stop preview' : decaying ? ' Cut' : ' Start preview'}
                 </button>
             </Hint>}
+        <Hint hint={'All notes off: stops every note at once, also their release'}>
+            <button type={'button'} className={'btn btn-outline-secondary btn-sm'} onClick={cut} disabled={!engine}>
+                <Icon name={'sign-stop'}/> All notes off
+            </button>
+        </Hint>
         {current !== undefined && <span className={'tt-vms-preview-note'}>
             {noteName(current)}{!mapped(current) && <span className={'tt-text-warn'}> · not mapped</span>}
         </span>}
@@ -276,5 +323,6 @@ export function PreviewBar(props: PreviewBarProps) {
             </label>
         </Hint>
         {error && <span className={'tt-text-warn'}>{error}</span>}
+        {confirmDialog}
     </div>;
 }

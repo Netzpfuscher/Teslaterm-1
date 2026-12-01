@@ -1,4 +1,5 @@
 import {Block, BlockId, BlockMap, ConstantOrValue, KnownValue, ModulationType, NoteOffBehavior, Program} from "./VMS";
+import {targetInfo} from "./VMSUnits";
 
 /**
  * start: first block of the range. normal: runs while the key is held. inverted: release chain, starts when the key is
@@ -59,12 +60,18 @@ export function normalizeMap(map: BlockMap) {
     }
     const roles = computeRoles(map);
     for (const block of map.blocks) {
-        block.offBehavior = roles.get(block.uid) === 'inverted' ? NoteOffBehavior.INVERTED : NoteOffBehavior.NORMAL;
+        const inverted = roles.get(block.uid) === 'inverted';
+        block.offBehavior = inverted ? NoteOffBehavior.INVERTED : NoteOffBehavior.NORMAL;
+        if (inverted && block.persistent) {
+            // A release block can't be held: nothing releases it (sustain is only for blocks while the key is held)
+            block.persistent = false;
+        }
     }
 }
 
 export interface Issue {
-    level: 'error' | 'warning';
+    // info: not a problem, just worth knowing
+    level: 'error' | 'warning' | 'info';
     message: string;
     mapIndex?: number;
     blockId?: BlockId;
@@ -197,6 +204,26 @@ function simulate(map: BlockMap, start: SimState, budget: {left: number}): Simul
     return {incomplete, states};
 }
 
+/**
+ * Blocks that can run at the same time and change the same value (e.g. two paths that both change the volume): they
+ * overwrite each other every period. Returns each pair once.
+ */
+function writeConflicts(map: BlockMap, states: SimState[]): Array<[Block, Block]> {
+    const result = new Map<string, [Block, Block]>();
+    for (const state of states) {
+        const blocks = state.running.map((e) => findIn(map, Number(e.replace('!', '')))).filter((b) => b);
+        for (let i = 0; i < blocks.length; ++i) {
+            for (let j = i + 1; j < blocks.length; ++j) {
+                const [a, b] = blocks[i].uid <= blocks[j].uid ? [blocks[i], blocks[j]] : [blocks[j], blocks[i]];
+                if (a.target === b.target && (a.uid !== b.uid || a.modulation.type !== ModulationType.step)) {
+                    result.set(`${a.uid}/${b.uid}`, [a, b]);
+                }
+            }
+        }
+    }
+    return [...result.values()];
+}
+
 function list(ids: BlockId[]) {
     const unique = [...new Set(ids)].map((id) => `#${id}`);
     return unique.length <= 1 ? unique.join('') : unique.slice(0, -1).join(', ') + ' and ' + unique[unique.length - 1];
@@ -220,6 +247,7 @@ function checkStuckNotes(map: BlockMap, label: string, mapIndex: number): Issue[
                 'block a sustain block, or bring the volume to 0 at the end.',
         });
     }
+    const allStates = [...held.states];
     // Releasing the key at any point of the held part
     const checkedReleases = new Set<string>();
     for (const state of held.states) {
@@ -239,6 +267,7 @@ function checkStuckNotes(map: BlockMap, label: string, mapIndex: number): Issue[
         }
         checkedReleases.add(key);
         const release = simulate(map, releaseStart, budget);
+        allStates.push(...release.states);
         held.incomplete ||= release.incomplete;
         const settledLoud = release.states.find((s) =>
             s.running.length > 0 && s.running.every((e) => e.endsWith('!')) && !silent(s));
@@ -255,6 +284,19 @@ function checkStuckNotes(map: BlockMap, label: string, mapIndex: number): Issue[
             });
             break;
         }
+    }
+    for (const [a, b] of writeConflicts(map, allStates)) {
+        const what = targetInfo(a.target).name.toLowerCase();
+        issues.push({
+            blockId: b.uid,
+            level: 'warning',
+            mapIndex,
+            message: a.uid === b.uid ?
+                `${label}: block #${a.uid} can run twice at the same time (two blocks lead to it), both changing the ` +
+                `${what}` :
+                `${label}: blocks #${a.uid} and #${b.uid} can run at the same time and both change the ${what}. ` +
+                'They overwrite each other every period.',
+        });
     }
     if (held.incomplete) {
         issues.push({
@@ -273,7 +315,7 @@ export function validateProgram(program: Program): Issue[] {
     }
     for (const [a, b] of rangeCollisions(program)) {
         issues.push({
-            level: 'warning',
+            level: 'info',
             mapIndex: a,
             message: `Range ${a + 1} and range ${b + 1} overlap: notes in both play two voices at once`,
         });

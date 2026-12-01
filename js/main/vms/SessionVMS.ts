@@ -7,6 +7,7 @@ import {ChannelID, ToastSeverity, VMSSessionState, VMSUploadProblem} from "../..
 import {FullVMSData} from "../../common/vms/VMS";
 import {loadVMSFromFile, TCF_SUFFIX, vmsBaseName, vmsToTCF} from "../../common/vms/VMSFileIO";
 import {builtInDefaultMap} from "../../common/vms/VMSTemplates";
+import {enforceMinPeriod, MIN_PERIOD_MS} from "../../common/vms/VMSOperations";
 import {getCoilCommands, getConnectedCoils, getMixer, getOptionalUD3Connection} from "../connection/connection";
 import {getUD3State, setUD3State} from "../connection/telemetry/UD3State";
 import {ipcs} from "../ipc/IPCProvider";
@@ -88,10 +89,32 @@ function loadFileIntoSession(name: string, content: string, path?: string) {
         throw new Error(`${name} is not a VMS preset file`);
     }
     const [baseName, programs] = loaded;
-    session = {builtIn: false, name: baseName, path, programs, savedTcf: vmsToTCF(programs)};
+    // The file's content counts as saved; blocks made slower below are an unsaved change
+    const savedTcf = vmsToTCF(programs);
+    const changes = enforceMinPeriod(programs);
+    session = {builtIn: false, name: baseName, path, programs, savedTcf};
     ++loadId;
+    if (changes.length > 0) {
+        showPeriodChanges(name, changes);
+    }
     // A legacy file arranged by Teslaterm counts as unchanged
     sessionChanged();
+}
+
+/** Tells the user which blocks were too fast for the UD3 and were recalculated */
+function showPeriodChanges(file: string, changes: string[]) {
+    const detail = `The UD3 can't run blocks faster than every ${MIN_PERIOD_MS} ms reasonably. These blocks now run ` +
+        `every ${MIN_PERIOD_MS} ms, with their rate recalculated so the curve stays the same:\n\n` +
+        changes.slice(0, 20).join('\n') + (changes.length > 20 ? `\n… and ${changes.length - 20} more` : '') +
+        '\n\nSave the presets to keep the change in the file.';
+    const show = () => mainWindow ?
+        void dialog.showMessageBox(mainWindow, {
+            detail, message: `${changes.length} block${changes.length > 1 ? 's' : ''} in ${file} ran faster than ` +
+                `${MIN_PERIOD_MS} ms`, title: 'VMS presets', type: 'info',
+        }) :
+        ipcs.misc.openGenericToast('VMS', detail, ToastSeverity.info);
+    // At startup the window isn't there yet
+    setTimeout(show, mainWindow ? 0 : 3000);
 }
 
 /** At startup: the file from the advanced options, or the built-in default */

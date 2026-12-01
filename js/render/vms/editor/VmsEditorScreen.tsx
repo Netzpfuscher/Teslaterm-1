@@ -3,7 +3,7 @@ import {Dropdown, Overlay, Popover} from "react-bootstrap";
 import {webUtils} from "electron";
 import {IPC_CONSTANTS_TO_MAIN} from "../../../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER, VMSSessionState} from "../../../common/IPCConstantsToRenderer";
-import {BlockId, BlockMap, FullVMSData} from "../../../common/vms/VMS";
+import {Block, BlockId, BlockMap, FullVMSData} from "../../../common/vms/VMS";
 import {applyLayout} from "../../../common/vms/VMSLayout";
 import {findFreeId} from "../../../common/vms/VMSOperations";
 import {builtInDefaultMap, makeRange, TEMPLATES} from "../../../common/vms/VMSTemplates";
@@ -14,7 +14,9 @@ import {useDropCallback} from "../../ScreenWithDrop";
 import {useIPCListener} from "../../TTComponent";
 import {TTDropdown} from "../../TTDropdown";
 import {Hint, Icon, useConfirm} from "../../TTWidgets";
-import {BlockGraph, ConnectionKind, GraphSelection} from "./BlockGraph";
+import {BlockGraph, BlockMove, ConnectionKind, GraphSelection, selectedBlockIds} from "./BlockGraph";
+import {VoiceOverlay} from "./VoiceOverlay";
+import {PreviewEngine} from "../preview/PreviewEngine";
 import {Inspector} from "./Inspector";
 import {RangeBar} from "./RangeBar";
 import {RangeList} from "./RangeList";
@@ -126,6 +128,13 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
     const [undoStack, setUndoStack] = useState<FullVMSData[]>([]);
     const [redoStack, setRedoStack] = useState<FullVMSData[]>([]);
     const gestureStart = useRef<FullVMSData>(undefined);
+    // Copied blocks (Ctrl+C), pasted without their connections
+    const clipboard = useRef<Block[]>([]);
+    const [previewEngine, setPreviewEngine] = useState<PreviewEngine>();
+    // Always the latest presets: edits that come in late (e.g. a field committed when its block is deselected) must
+    // not undo changes made in between
+    const latestPrograms = useRef(programs);
+    latestPrograms.current = programs;
     const [confirmDialog, ask] = useConfirm();
     const mainRef = useRef<HTMLDivElement>(null);
 
@@ -147,10 +156,12 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
         if (readOnly) {
             return;
         }
-        const draft = structuredClone(programs);
+        const before = latestPrograms.current;
+        const draft = structuredClone(before);
         mutate(draft);
         draft.forEach((p) => p.maps.forEach(normalizeMap));
-        pushUndo(programs);
+        pushUndo(before);
+        latestPrograms.current = draft;
         setPrograms(draft);
     };
     const updateMap = (mutate: (m: BlockMap) => void) => commit((d) => mutate(d[programIndex].maps[mapIndex]));
@@ -196,8 +207,6 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
         const timer = window.setTimeout(() => processIPC.send(IPC_CONSTANTS_TO_MAIN.vms.edit, programs), EDIT_SYNC_MS);
         return () => window.clearTimeout(timer);
     }, [programs]);
-    const latestPrograms = useRef(programs);
-    latestPrograms.current = programs;
     useEffect(() => () => {
         if (openedWith.current !== undefined && JSON.stringify(latestPrograms.current) !== openedWith.current) {
             processIPC.send(IPC_CONSTANTS_TO_MAIN.vms.apply, latestPrograms.current);
@@ -274,16 +283,47 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
         });
         setSelection(undefined);
     };
-    const deleteBlock = (id: BlockId) => {
+    const deleteBlocks = (ids: BlockId[]) => {
         updateMap((m) => {
-            m.blocks = m.blocks.filter((b) => b.uid !== id);
+            m.blocks = m.blocks.filter((b) => !ids.includes(b.uid));
             for (const b of m.blocks) {
-                b.outputBlocks = b.outputBlocks.filter((o) => o !== id);
-                if (b.offBlock === id) {
+                b.outputBlocks = b.outputBlocks.filter((o) => !ids.includes(o));
+                if (ids.includes(b.offBlock)) {
                     b.offBlock = undefined;
                 }
             }
         });
+        setSelection(undefined);
+    };
+    const copyBlocks = (ids: BlockId[]) => {
+        clipboard.current = structuredClone(map?.blocks.filter((b) => ids.includes(b.uid)) || []);
+        if (clipboard.current.length > 0) {
+            flashStatus(`Copied ${clipboard.current.length} block${clipboard.current.length > 1 ? 's' : ''}`);
+        }
+    };
+    /** Exact copies of the copied blocks (new IDs, no connections), a little offset from the originals */
+    const pasteBlocks = () => {
+        if (!map || clipboard.current.length === 0) {
+            return;
+        }
+        let id = findFreeId(latestPrograms.current);
+        const copies = clipboard.current.map((b) => ({
+            ...structuredClone(b), offBlock: undefined, outputBlocks: [], uid: id++,
+            visualX: b.visualX + 30, visualY: b.visualY + 30,
+        }));
+        // Pasting again offsets again
+        clipboard.current = clipboard.current.map((b) => ({...b, visualX: b.visualX + 30, visualY: b.visualY + 30}));
+        updateMap((m) => m.blocks.push(...copies));
+        setSelection(copies.length === 1 ? {id: copies[0].uid, kind: 'block'} :
+            {ids: copies.map((b) => b.uid), kind: 'blocks'});
+    };
+    const duplicate = (ids: BlockId[]) => {
+        copyBlocks(ids);
+        pasteBlocks();
+    };
+    const deleteRange = (index: number) => {
+        commit((d) => d[programIndex].maps.splice(index, 1));
+        setMapIndex(Math.max(0, index <= mapIndex ? mapIndex - 1 : mapIndex));
         setSelection(undefined);
     };
     const addTemplate = (index: number) => {
@@ -485,11 +525,8 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
                             }}><Icon name={'plus-lg'}/>Add range</button>
                         </Hint>}
                         <Hint hint={'Delete the selected range and its blocks'}>
-                            <button type={'button'} className={'tt-chip-btn'} disabled={!map} onClick={() => {
-                                commit((d) => d[programIndex].maps.splice(mapIndex, 1));
-                                setMapIndex(Math.max(0, mapIndex - 1));
-                                setSelection(undefined);
-                            }}><Icon name={'trash'}/>Delete range</button>
+                            <button type={'button'} className={'tt-chip-btn'} disabled={!map}
+                                onClick={() => deleteRange(mapIndex)}><Icon name={'trash'}/>Delete range</button>
                         </Hint>
                     </div>}
                 </div>
@@ -501,6 +538,7 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
                         setSelection(undefined);
                     }}
                     update={(i, o) => commit((d) => Object.assign(d[programIndex].maps[i].options, o))}
+                    remove={deleteRange}
                     readOnly={readOnly}
                 />
                 {map ? <>
@@ -513,20 +551,29 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
                         readOnly={readOnly}
                         fitKey={`${session?.loadId}/${programIndex}/${mapIndex}`}
                         beginGesture={() => gestureStart.current = programs}
-                        moveLive={(id, x, y) => setPrograms((old) => {
+                        invalid={issues.some((i) => i.level === 'error' && i.mapIndex === mapIndex)}
+                        moveLive={(moves: BlockMove[]) => setPrograms((old) => {
                             const draft = structuredClone(old);
-                            const block = findIn(draft[programIndex].maps[mapIndex], id);
-                            block.visualX = x;
-                            block.visualY = y;
+                            for (const move of moves) {
+                                const block = findIn(draft[programIndex].maps[mapIndex], move.id);
+                                if (block) {
+                                    block.visualX = move.x;
+                                    block.visualY = move.y;
+                                }
+                            }
                             return draft;
                         })}
+                        setStart={(id) => updateMap((m) => m.startBlock = id)}
+                        copySelected={() => copyBlocks(selectedBlockIds(selection))}
+                        paste={pasteBlocks}
+                        overlay={<VoiceOverlay engine={previewEngine} map={map}/>}
                         endGesture={() => gestureStart.current && pushUndo(gestureStart.current)}
                         arrange={arrange}
                         connect={connect}
                         removeConnection={removeConnection}
                         deleteSelected={() => {
-                            if (selection?.kind === 'block') {
-                                deleteBlock(selection.id);
+                            if (selection?.kind === 'block' || selection?.kind === 'blocks') {
+                                deleteBlocks(selectedBlockIds(selection));
                             } else if (selection?.kind === 'connection') {
                                 removeConnection(selection.from, selection.type, selection.to);
                             }
@@ -548,6 +595,8 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
                     map={map}
                     setPlayingNote={setPlayingNote}
                     setRunningBlocks={setRunningBlocks}
+                    onEngine={setPreviewEngine}
+                    mapErrors={issues.filter((i) => i.level === 'error' && i.mapIndex === mapIndex)}
                 />
             </div>}
             <div className={'tt-vms-inspector'}>
@@ -560,7 +609,8 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
                     setStart={(id) => updateMap((m) => m.startBlock = id)}
                     removeConnection={removeConnection}
                     connect={connect}
-                    deleteBlock={deleteBlock}
+                    deleteBlocks={deleteBlocks}
+                    duplicate={duplicate}
                 />}
             </div>
         </div>

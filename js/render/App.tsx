@@ -4,7 +4,7 @@ import {CoilID} from "../common/constants";
 import {IPC_CONSTANTS_TO_MAIN} from "../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER} from "../common/IPCConstantsToRenderer";
 import {TTConfig} from "../common/TTConfig";
-import {SyncedUIConfig} from "../common/UIConfig";
+import {ColorPalette, SyncedUIConfig} from "../common/UIConfig";
 import {ConnectScreen} from "./connect/ConnectScreen";
 import {MainScreen} from "./control/MainScreen";
 import {DarkModeContext, UIConfigContext} from "./Contexts";
@@ -33,6 +33,7 @@ export function App() {
         IPC_CONSTANTS_TO_RENDERER.uiConfig, (cfg) => {
             setUiConfig(cfg);
             document.documentElement.setAttribute('data-bs-theme', cfg.darkMode ? 'dark' : 'light');
+            document.documentElement.setAttribute('data-tt-palette', cfg.colorPalette || 'standard');
         },
     );
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.registerCoil, ([coil, multicoil]) => {
@@ -48,6 +49,8 @@ export function App() {
     });
     useEffect(() => processIPC.send(IPC_CONSTANTS_TO_MAIN.requestFullSync, undefined), []);
     const setDarkMode = (dark: boolean) => processIPC.send(IPC_CONSTANTS_TO_MAIN.setUIConfig, {darkMode: dark});
+    const setColorPalette = (colorPalette: ColorPalette) =>
+        processIPC.send(IPC_CONSTANTS_TO_MAIN.setUIConfig, {colorPalette});
     const mainElement = (() => {
         if (!ttConfig || !uiConfig) {
             return <>Initializing...</>;
@@ -73,6 +76,7 @@ export function App() {
                     multicoil={multicoil}
                     openVMSEditor={() => setScreen(TopScreen.vms_edit)}
                     setDarkMode={setDarkMode}
+                    setColorPalette={setColorPalette}
                     setView={(mainView) => processIPC.send(IPC_CONSTANTS_TO_MAIN.setUIConfig, {mainView})}
                 />;
             case TopScreen.flight_recording:

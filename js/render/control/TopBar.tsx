@@ -1,6 +1,6 @@
-import React, {useState} from "react";
+import React, {useEffect, useState} from "react";
 import {Dropdown} from "react-bootstrap";
-import {MainView} from "../../common/UIConfig";
+import {ColorPalette, MainView} from "../../common/UIConfig";
 import {TTDropdown} from "../TTDropdown";
 import {Hint, Icon} from "../TTWidgets";
 import {actions} from "./Actions";
@@ -10,6 +10,51 @@ import {PreviewBadge} from "./FaderBank";
 import {isPaused, isPlaying, PlayMode, ScreenModel} from "./ScreenModel";
 
 const ARM_ALL_MS = 1500;
+
+const PALETTES: Array<{id: ColorPalette, label: string, hint: string}> = [
+    {hint: 'The usual colours', id: 'standard', label: 'Standard colours'},
+    {hint: 'For protanopia and deuteranopia (red-green colour blindness): ready is blue, live and faults orange-red, ' +
+        'warnings yellow', id: 'red-green', label: 'Red-green safe'},
+    {hint: 'For tritanopia (blue-yellow colour blindness): ready is teal, live and faults red, warnings magenta',
+        id: 'blue-yellow', label: 'Blue-yellow safe'},
+];
+
+/** "Color theme" in the ⋯ menu: opens in place (clicking it keeps the menu open), light / dark and the palettes */
+function ColorThemeMenu(props: {darkMode: boolean, setDarkMode: (dark: boolean) => any, palette: ColorPalette,
+    setPalette: (palette: ColorPalette) => any}) {
+    const [open, setOpen] = useState(false);
+    const check = (on: boolean) => <Icon name={on ? 'check-lg' : 'dot'} className={on ? '' : 'tt-invisible'}/>;
+    return <>
+        <button
+            type={'button'}
+            className={'dropdown-item tt-submenu-toggle'}
+            aria-expanded={open}
+            onClick={(ev) => {
+                // Keep the menu open
+                ev.stopPropagation();
+                setOpen(!open);
+            }}
+        >
+            <Icon name={'palette'}/> Color theme
+            <Icon name={open ? 'chevron-down' : 'chevron-right'} className={'tt-submenu-chevron'}/>
+        </button>
+        {open && <div className={'tt-submenu'}>
+            <Dropdown.Item as={'button'} onClick={() => props.setDarkMode(false)}>
+                {check(!props.darkMode)} <Icon name={'sun'}/> Light
+            </Dropdown.Item>
+            <Dropdown.Item as={'button'} onClick={() => props.setDarkMode(true)}>
+                {check(props.darkMode)} <Icon name={'moon'}/> Dark
+            </Dropdown.Item>
+            <Dropdown.Divider/>
+            {PALETTES.map((p) => <Dropdown.Item as={'button'} key={p.id} title={p.hint}
+                onClick={() => props.setPalette(p.id)}>
+                {check((props.palette || 'standard') === p.id)} {p.label}
+            </Dropdown.Item>)}
+        </div>}
+    </>;
+}
+// After "Disarm all", the arm button shows this long at most while waiting for the telemetry
+const DISARM_PENDING_MS = 3000;
 
 export interface TopBarProps {
     model: ScreenModel;
@@ -22,6 +67,8 @@ export interface TopBarProps {
     stopScript: () => any;
     darkMode: boolean;
     setDarkMode: (dark: boolean) => any;
+    colorPalette: ColorPalette;
+    setColorPalette: (palette: ColorPalette) => any;
     openShowOptions: () => any;
     disconnectAll: () => any;
     backToConnect?: () => any;
@@ -41,7 +88,23 @@ export function TopBar(props: TopBarProps) {
     const [modeMessage, setModeMessage] = useState(false);
     const [viewMessage, setViewMessage] = useState(false);
     const killed = model.coils.filter((c) => isConnected(c) && c.ud.killBitSet);
-    const anyArmed = model.coils.some(isArmed);
+    const anyArmedNow = model.coils.some(isArmed);
+    // "Disarm all" was clicked: show "Arm" at once instead of waiting for the telemetry (the state indicator on the
+    // right still follows the telemetry)
+    const [disarmClicked, setDisarmClicked] = useState(false);
+    useEffect(() => {
+        if (!disarmClicked) {
+            return;
+        }
+        const timer = window.setTimeout(() => setDisarmClicked(false), DISARM_PENDING_MS);
+        return () => window.clearTimeout(timer);
+    }, [disarmClicked]);
+    useEffect(() => {
+        if (!anyArmedNow) {
+            setDisarmClicked(false);
+        }
+    }, [anyArmedNow]);
+    const anyArmed = anyArmedNow && !disarmClicked;
     // A paused song counts too: switching modes would change what Play does when it continues
     const outputRunning = isPlaying(model.media) || isPaused(model.media) || props.trRunning;
     const setMode = (mode: PlayMode) => {
@@ -92,6 +155,7 @@ export function TopBar(props: TopBarProps) {
                     className={'tt-bar-btn tt-bar-btn-strong'}
                     onClick={() => {
                         model.coils.filter(isArmed).forEach((c) => actions.disarm(c.id));
+                        setDisarmClicked(true);
                         model.log('info', 'All coils disarmed');
                     }}
                 ><Icon name={'lightning-charge'}/>Disarm all</button>
@@ -133,7 +197,7 @@ export function TopBar(props: TopBarProps) {
                     onClick={() => {
                         if (view === props.view) {
                             return;
-                        } else if (anyArmed) {
+                        } else if (anyArmedNow) {
                             setViewMessage(true);
                             window.setTimeout(() => setViewMessage(false), 2500);
                         } else {
@@ -158,9 +222,12 @@ export function TopBar(props: TopBarProps) {
             className={'tt-bar-menu'}
             menuMinWidth={220}
         >
-            <Dropdown.Item as={'button'} onClick={() => props.setDarkMode(!props.darkMode)}>
-                <Icon name={props.darkMode ? 'sun' : 'moon'}/> {props.darkMode ? 'Light mode' : 'Dark mode'}
-            </Dropdown.Item>
+            <ColorThemeMenu
+                darkMode={props.darkMode}
+                setDarkMode={props.setDarkMode}
+                palette={props.colorPalette}
+                setPalette={props.setColorPalette}
+            />
             <Dropdown.Item as={'button'} onClick={props.openShowOptions}>
                 <Icon name={'sliders'}/> Playback options…
             </Dropdown.Item>
@@ -180,7 +247,7 @@ export function TopBar(props: TopBarProps) {
                     <Icon name={'plug'}/> Disconnect all coils
                 </Dropdown.Item>}
         </TTDropdown>
-        {anyArmed ?
+        {anyArmedNow ?
             <Hint placement={'bottom'} hint={'At least one coil is armed (bus charged)'}>
                 <div className={'tt-safety tt-safety-live'}><Icon name={'lightning-charge-fill'}/>Energised</div>
             </Hint> :

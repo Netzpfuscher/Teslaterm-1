@@ -138,7 +138,8 @@ export class SlidersIPC {
         this.addDelayedListener(channels.sliders.setBurstOfftime, (boff) => this.setBurstOfftime(boff));
     }
 
-    public tick100() {
+    /** Sends the latest value of each slider that changed since the last call */
+    public sendWaiting() {
         for (const setter of this.delayedCommands.values()) {
             setter();
         }
