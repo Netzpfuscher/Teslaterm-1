@@ -784,7 +784,7 @@
     bottom: 0;
     width: 3px;
     transform: translateX(-50%);
-    background: var(--tt-warn-strong);
+    background: var(--tt-live);
     pointer-events: none;
 }
 
@@ -2082,6 +2082,26 @@
     display: block;
     width: 100%;
     height: 28px;
+}
+
+/* Cue point: red line over the lanes and in the overview */
+.tt-cueline {
+    position: absolute;
+    bottom: 0;
+    width: 2px;
+    margin-left: -1px;
+    background: var(--tt-live);
+    pointer-events: none;
+}
+
+.tt-overview-cue {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    margin-left: -1px;
+    background: var(--tt-live);
+    pointer-events: none;
 }
 
 .tt-overview-window {

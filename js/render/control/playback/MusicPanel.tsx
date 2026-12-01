@@ -15,7 +15,7 @@ import {barAt, bpmAt} from "../../../common/SongTimeline";
 import {formatTime, isPaused, isPlaying, positionNow, ScreenModel, useTicker} from "../ScreenModel";
 import {SeekBar} from "./SeekBar";
 import {
-    BarRuler, clampWindow, defaultWindow, NoteLane, Playhead, TrackViewWindow, ZoomBar, zoomWindow,
+    BarRuler, clampWindow, CueLine, defaultWindow, NoteLane, Playhead, TrackViewWindow, ZoomBar, zoomWindow,
 } from "./TrackView";
 import {isTyping} from "../MainScreen";
 import {useSurfaceScroll} from "../SurfaceBridge";
@@ -345,12 +345,12 @@ function Transport(props: {model: ScreenModel}) {
         </Hint>
         <PlayPauseButton media={media}/>
         <Hint hint={media.cueMs !== undefined ?
-            'Stop (Space): back to the cue point. Press again while stopped for the real start.' : 'Stop (Space)'}>
+            'Stop (Space): back to the cue point, from anywhere. At the cue point: to the real start.' : 'Stop (Space)'}>
             <button
                 type={'button'}
                 className={'tt-transport-btn'}
                 aria-label={'Stop'}
-                disabled={!active && !(media.canSeek && position)}
+                disabled={!active && !(media.canSeek && (position || media.cueMs !== undefined))}
                 onClick={actions.stopMedia}
             ><Icon name={'stop-fill'}/></button>
         </Hint>
@@ -820,6 +820,7 @@ function TrackList(props: MusicPanelProps) {
             isSid={isSid}
             view={lanes ? view : undefined}
         />)}
+        {lanes && <CueLine media={model.media} view={view} lanes={ruler}/>}
         {lanes && <Playhead
             media={model.media}
             timeline={timeline}

@@ -192,14 +192,15 @@ export class PlayerState {
     }
 
     /**
-     * The Stop button: stops playback (back to the cue point, if the song has one). While stopped it goes to the real
-     * start of the song, so pressing Stop twice always gets there.
+     * The Stop button: stops playback and goes back to the cue point (if the song has one). While stopped: to the cue
+     * point from anywhere else, from the cue point itself to the real start of the song.
      */
     public stopButton() {
         if (this.state !== PlayerActivity.idle) {
             this.stopPlaying();
-        } else if (this.canSeek && this.startAtMs !== 0) {
-            this.seek(0);
+        } else if (this.canSeek) {
+            const cue = this.cueMs;
+            this.seek(cue !== undefined && this.startAtMs !== cue ? cue : 0);
         }
     }
 

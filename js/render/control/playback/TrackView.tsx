@@ -245,6 +245,33 @@ export function Playhead(props: {
     return <div ref={line} className={'tt-playhead'} aria-hidden={true}/>;
 }
 
+/** The cue point as a red line over the lanes (hidden while it is outside the visible part) */
+export function CueLine(props: {media: MediaState, view: TrackViewWindow, lanes: React.RefObject<HTMLElement>}) {
+    const line = useRef<HTMLDivElement>(null);
+    const latest = useRef(props);
+    latest.current = props;
+    useEffect(() => {
+        let frame = 0;
+        const update = () => {
+            frame = requestAnimationFrame(update);
+            const {media, view, lanes} = latest.current;
+            const element = line.current;
+            const area = lanes.current;
+            if (!element || !area) {
+                return;
+            }
+            const cue = media.cueMs;
+            const fraction = cue === undefined ? -1 : (cue - view.startMs) / view.lengthMs;
+            element.style.display = fraction >= 0 && fraction <= 1 ? '' : 'none';
+            element.style.left = `${area.offsetLeft + fraction * area.offsetWidth}px`;
+            element.style.top = `${area.offsetTop}px`;
+        };
+        frame = requestAnimationFrame(update);
+        return () => cancelAnimationFrame(frame);
+    }, []);
+    return <div ref={line} className={'tt-cueline'} aria-hidden={true}/>;
+}
+
 /** −, +, Fit song, the visible bars, and an overview of the whole song with the visible part outlined */
 export function ZoomBar(props: {
     timeline: SongTimeline, view: TrackViewWindow, setView: (view: TrackViewWindow) => any, media: MediaState,
@@ -321,6 +348,10 @@ export function ZoomBar(props: {
             >
                 <canvas ref={overview} className={'tt-overview-notes'} aria-hidden={true}/>
                 <span className={'tt-overview-window'} style={{left: `${left}%`, width: `${width}%`}}/>
+                {props.media.cueMs !== undefined && timeline.durationMs > 0 && <span
+                    className={'tt-overview-cue'}
+                    style={{left: `${Math.min(1, props.media.cueMs / timeline.durationMs) * 100}%`}}
+                />}
             </div>
         </Hint>
     </div>;
