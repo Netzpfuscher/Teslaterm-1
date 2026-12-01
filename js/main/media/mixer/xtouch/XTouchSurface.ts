@@ -41,8 +41,6 @@ const FLIP_MS = 1600;
 const FLIP_TAPS = 5;
 const FLIP_TAP_MAX_MS = 350;
 const FLIP_TAPS_WINDOW_MS = 2500;
-// Encoder ticks per program step (programs are a short list, one per tick is too fast)
-const PROGRAM_TICKS = 3;
 // Text longer than the LCD scrolls: it waits at the start, moves one character per step until its end (plus a little
 // space) is visible, waits there and jumps back
 const SCROLL_HOLD_START_MS = 1500;
@@ -111,7 +109,6 @@ export class XTouchSurface {
     private scrub = false;
     private readonly touched: boolean[] = [];
     private readonly flashes: Array<{text: string, until: number} | undefined> = [];
-    private programTicks = 0;
     private scrollTicks = 0;
     private scrubTicks = 0;
     private flipUntil = 0;
@@ -647,16 +644,12 @@ export class XTouchSurface {
             this.mixer.setPanForChannel(key.channel, pan);
             this.flash(strip, panText(pan));
         } else if (this.mode() === 'program') {
-            this.programTicks += ticks;
-            const steps = Math.trunc(this.programTicks / PROGRAM_TICKS);
-            if (steps !== 0) {
-                this.programTicks -= steps * PROGRAM_TICKS;
-                const count = getUIConfig().syncedConfig.midiPrograms.length;
-                const current = this.mixer.getProgramFor(key.channel) ?? 0;
-                const next = Math.max(0, Math.min(count - 1, current + steps));
-                if (next !== current) {
-                    this.mixer.setProgramForChannel(key.channel, next);
-                }
+            // One click of the knob = one program further
+            const count = getUIConfig().syncedConfig.midiPrograms.length;
+            const current = this.mixer.getProgramFor(key.channel) ?? 0;
+            const next = Math.max(0, Math.min(count - 1, current + ticks));
+            if (next !== current) {
+                this.mixer.setProgramForChannel(key.channel, next);
             }
         }
     }
