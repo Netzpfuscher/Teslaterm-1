@@ -26,6 +26,9 @@ const CMD_FEEDBACK = 0x5253; // RS
 const MAX_PACKET_MIDI_BYTES = 48;
 // Pause between packets
 const PACKET_SPACING_MS = 1;
+// Sysex (LCD text, colours) gets a packet of its own and a longer pause after it: the X-Touch drops LCD writes that
+// come in too fast
+const SYSEX_SPACING_MS = 4;
 const INVITE_RETRY_MS = 1000;
 const SYNC_INTERVAL_MS = 5000;
 // No packet from the device for this long: the session is considered lost and started again
@@ -424,8 +427,14 @@ export class AppleMidiSession {
         }
         const commands: number[] = [];
         let count = 0;
+        let sysex = false;
         while (this.queue.length > 0) {
             const next = this.queue[0];
+            const isSysex = next[0] === 0xf0;
+            if (count > 0 && isSysex) {
+                // Sysex goes alone, in the next packet
+                break;
+            }
             const extra = (count > 0 ? 1 : 0) + next.length;
             if (count > 0 && commands.length + extra > MAX_PACKET_MIDI_BYTES) {
                 break;
@@ -437,10 +446,14 @@ export class AppleMidiSession {
             commands.push(...next);
             this.queue.shift();
             ++count;
+            if (isSysex) {
+                sysex = true;
+                break;
+            }
         }
         this.sendRTP(commands);
         if (this.queue.length > 0) {
-            setTimeout(() => this.sendQueued(), PACKET_SPACING_MS);
+            setTimeout(() => this.sendQueued(), sysex ? SYSEX_SPACING_MS : PACKET_SPACING_MS);
         } else {
             this.sending = false;
         }

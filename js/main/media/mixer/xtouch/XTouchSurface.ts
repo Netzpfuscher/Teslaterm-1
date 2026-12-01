@@ -131,6 +131,9 @@ export class XTouchSurface {
     private sentColors: string = '';
     private sentTimecode: string = '';
     private sentTimecodeIsTime = true;
+    // Background refresh: one LCD line (or the colours) is sent again at every render, whether it changed or not, so a
+    // write the device dropped doesn't stay wrong until the text changes
+    private refreshIndex = 0;
     private sentAssignment: string = '';
 
     constructor(config: PhysicalMixerConfig, mixer: MixerState) {
@@ -291,6 +294,9 @@ export class XTouchSurface {
             }
         };
         const bank = this.currentBank();
+        // 16 LCD lines, then the colours (index 16)
+        const refresh = this.refreshIndex;
+        this.refreshIndex = (this.refreshIndex + 1) % (2 * STRIPS + 1);
         const colors: SurfaceColor[] = [];
         for (let strip = 0; strip < STRIPS; ++strip) {
             const content = this.stripContent(strip);
@@ -308,7 +314,7 @@ export class XTouchSurface {
                 const index = line * STRIPS + strip;
                 const shown = lcdMessage(strip, line, this.scrolled(index, text));
                 const asString = shown.join(',');
-                if (this.sentLCD[index] !== asString) {
+                if (this.sentLCD[index] !== asString || index === refresh) {
                     this.sentLCD[index] = asString;
                     out.push(shown);
                 }
@@ -317,7 +323,7 @@ export class XTouchSurface {
         }
         fader(MASTER_FADER, this.flipHeld ? getMasterDuty() * 100 :
             this.mixer.getFaderStatesFor('coilMaster').masterVolumePercent);
-        if (colors.join() !== this.sentColors) {
+        if (colors.join() !== this.sentColors || refresh === 2 * STRIPS) {
             this.sentColors = colors.join();
             out.push(colorMessage(colors));
         }
