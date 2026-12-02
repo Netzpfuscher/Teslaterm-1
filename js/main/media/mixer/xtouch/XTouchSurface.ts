@@ -58,6 +58,10 @@ const METER_RESEND_MS = 200;
 // last one repeats until the fader is touched): each push is short when the fader is still blocked
 const FADER_RETURN_SETTLE_MS = 300;
 const FADER_RETURN_RETRY_MS = [1000, 2000, 5000, 10_000];
+// After a touch ends, the fader still counts as held this long, and every move during that time extends it: the
+// coils' interference makes the touch sensing drop out briefly while a hand is on the fader, and the hand has to keep
+// control through that (the value follows, the motor doesn't pull). Only a fader left alone this long is "let go"
+const FADER_RELEASE_GRACE_MS = 1000;
 
 // Not connected this long after starting (or losing the device): a warning in the alarm list says what to check
 const NOT_CONNECTED_WARN_MS = 8000;
@@ -137,6 +141,8 @@ export class XTouchSurface {
     // Marker held: Play sets / removes the cue point, Stop the stop point
     private markerHeld = false;
     private readonly touched: boolean[] = [];
+    // Per fader: until when it still counts as held after its touch ended (0: not in the grace time)
+    private readonly releaseGraceUntil: number[] = [];
     private readonly flashes: Array<{text: string, until: number} | undefined> = [];
     private scrollTicks = 0;
     private scrubTicks = 0;
@@ -392,14 +398,26 @@ export class XTouchSurface {
         };
         const fader = (index: number, percent: number) => {
             const value = percentToFader(percent);
+            if (this.isHeld(index, now)) {
+                // A hand on it: the motor leaves it alone
+                return;
+            }
+            if (this.releaseGraceUntil[index]) {
+                // Let go for good now: back to the value Teslaterm has (it may have changed meanwhile)
+                this.releaseGraceUntil[index] = 0;
+                this.sentFaders[index] = undefined;
+                if (index === MASTER_FADER) {
+                    this.masterIgnoredUntilRelease = false;
+                }
+            }
             const bumped = this.faderReturns.get(index);
-            if (!this.touched[index] && bumped && now >= bumped.nextAt) {
+            if (bumped && now >= bumped.nextAt) {
                 // A bumped fader: pushed back again (the motor gives up by itself while it is still blocked)
                 this.sentFaders[index] = value;
                 out.push(faderMessage(index, value));
                 bumped.nextAt = now + FADER_RETURN_RETRY_MS[Math.min(bumped.attempt, FADER_RETURN_RETRY_MS.length - 1)];
                 ++bumped.attempt;
-            } else if (!this.touched[index] && this.sentFaders[index] !== value) {
+            } else if (this.sentFaders[index] !== value) {
                 this.sentFaders[index] = value;
                 out.push(faderMessage(index, value));
             }
@@ -527,11 +545,12 @@ export class XTouchSurface {
      */
     private touchedFaderText() {
         const format = (percent: number) => `${percent.toFixed(1).replace('.', '')}`.padStart(4);
-        if (this.touched[MASTER_FADER] && !this.flipHeld) {
+        const now = Date.now();
+        if (this.isHeld(MASTER_FADER, now) && !this.flipHeld) {
             return 'MAST  ' + format(this.mixer.getFaderStatesFor('coilMaster').masterVolumePercent);
         }
         for (let strip = 0; strip < STRIPS; ++strip) {
-            const fader = this.touched[strip] ? this.stripFader(strip) : undefined;
+            const fader = this.isHeld(strip, now) ? this.stripFader(strip) : undefined;
             if (fader) {
                 return ('VOL ' + (strip + 1)).padEnd(6) + format(fader.volume.volumePercent);
             }
@@ -570,13 +589,24 @@ export class XTouchSurface {
         }
     }
 
+    /** A hand is on the fader: touched, or its touch ended less than FADER_RELEASE_GRACE_MS ago (or it moved since) */
+    private isHeld(index: number, now: number) {
+        return this.touched[index] || now < (this.releaseGraceUntil[index] ?? 0);
+    }
+
     private onFader(index: number, value: number) {
+        const now = Date.now();
         if (!this.touched[index]) {
-            // Moved without a touch (bumped, or something lying on it): changes nothing. Once it is left alone the
-            // motor pushes it back, briefly and again later (render, faderReturns): the motor stops itself when it is
-            // blocked (current limit), and the X-Touch doesn't report where the motor got to
-            this.faderReturns.set(index, {attempt: 0, nextAt: Date.now() + FADER_RETURN_SETTLE_MS});
-            return;
+            if (now < (this.releaseGraceUntil[index] ?? 0)) {
+                // The touch dropped out (interference) while the hand still moves it: still held, the value follows
+                this.releaseGraceUntil[index] = now + FADER_RELEASE_GRACE_MS;
+            } else {
+                // Moved without a touch (bumped, or something lying on it): changes nothing. Once it is left alone the
+                // motor pushes it back, briefly and again later (render, faderReturns): the motor stops itself when it
+                // is blocked (current limit), and the X-Touch doesn't report where the motor got to
+                this.faderReturns.set(index, {attempt: 0, nextAt: now + FADER_RETURN_SETTLE_MS});
+                return;
+            }
         }
         // The device moved the fader itself: it is where it reports
         this.sentFaders[index] = value;
@@ -609,13 +639,9 @@ export class XTouchSurface {
             this.touched[index] = pressed;
             // A touch ends pushing a bumped fader back: the hand decides now
             this.faderReturns.delete(index);
-            if (!pressed) {
-                // Let go: back to the value Teslaterm has (it may have changed meanwhile)
-                this.sentFaders[index] = undefined;
-                if (index === MASTER_FADER) {
-                    this.masterIgnoredUntilRelease = false;
-                }
-            }
+            // Touch ended: still held for a moment (the touch sensing drops out near running coils); render lets it
+            // go once it was left alone for that long. A new touch ends the grace time
+            this.releaseGraceUntil[index] = pressed ? 0 : Date.now() + FADER_RELEASE_GRACE_MS;
             return;
         }
         if (note === Note.FLIP) {
@@ -761,7 +787,7 @@ export class XTouchSurface {
         this.flipHeld = pressed;
         // The motor goes to the other value
         this.sentFaders[MASTER_FADER] = undefined;
-        if (this.touched[MASTER_FADER]) {
+        if (this.isHeld(MASTER_FADER, now)) {
             this.masterIgnoredUntilRelease = true;
         }
         if (pressed) {
