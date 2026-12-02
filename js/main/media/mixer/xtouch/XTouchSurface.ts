@@ -10,12 +10,13 @@ import {IPCListenerRegistration, ipcs, processIPC} from "../../../ipc/IPCProvide
 import {getMasterDuty, setMasterDuty} from "../../../ipc/sliders";
 import {PAN_CENTRE} from "../../../midi/MidiMessages";
 import {getUIConfig} from "../../../UIConfigHandler";
-import {media_state} from "../../media_player";
+import {isSID, media_state} from "../../media_player";
+import {channelLevel} from "../ChannelLevels";
 import type {MixerState} from "../MixerState";
 import {AppleMidiSession, MidiMessage} from "./AppleMidiSession";
 import {
     asciiText, assignmentDigitMessage, buttonMessage, CC_JOG, CC_VPOT, colorMessage, FADER_MAX, faderMessage, lcdMessage, LCD_WIDTH, LED,
-    MASTER_FADER, Note, relativeTicks, RingMode, ringMessage, STRIPS, timecodeDigitMessage,
+    MASTER_FADER, METER_MAX, meterMessage, Note, relativeTicks, RingMode, ringMessage, STRIPS, timecodeDigitMessage,
 } from "./MackieControl";
 
 /*
@@ -47,6 +48,10 @@ const SCROLL_HOLD_START_MS = 1500;
 const SCROLL_STEP_MS = 350;
 const SCROLL_HOLD_END_MS = 1200;
 const SCROLL_TRAILING_SPACES = 2;
+// Level meters: coil strips show the primary current averaged over this long; the meters fall by one segment per
+// render at most (full scale in 0.6 s), and a lit meter is sent again this often (the device lets it fall otherwise)
+const CURRENT_AVERAGE_MS = 500;
+const METER_RESEND_MS = 200;
 
 // Mute / solo / preview from the screen. Kept across surfaces (the screen only sends it when it changes).
 let status: SurfaceStatus = {coils: {}, tracks: {}};
@@ -135,6 +140,11 @@ export class XTouchSurface {
     // write the device dropped doesn't stay wrong until the text changes
     private refreshIndex = 0;
     private sentAssignment: string = '';
+    // Level meters: shown level per strip (0..METER_MAX, falls smoothly), what was sent and when
+    private readonly meterLevels: number[] = [];
+    private readonly sentMeters: Array<{level: number, at: number} | undefined> = [];
+    // Primary current of each coil over the last CURRENT_AVERAGE_MS (sampled every render)
+    private readonly currentSamples = new Map<CoilID, Array<{at: number, fraction: number}>>();
 
     constructor(config: PhysicalMixerConfig, mixer: MixerState) {
         this.mixer = mixer;
@@ -278,6 +288,47 @@ export class XTouchSurface {
         this.sentColors = '';
         this.sentTimecode = '';
         this.sentAssignment = '';
+        this.sentMeters.length = 0;
+    }
+
+    /** Samples every coil's primary current (relative to its gauge's range), so averages are ready for any bank */
+    private sampleCurrents(now: number) {
+        for (const coil of getCoils()) {
+            const gauge = ipcs.meters(coil)?.findValue('Primary', 'Primary current');
+            const fraction = gauge && gauge.max > gauge.min ? (gauge.value - gauge.min) / (gauge.max - gauge.min) : 0;
+            const samples = this.currentSamples.get(coil) ?? [];
+            samples.push({at: now, fraction});
+            while (samples.length > 0 && samples[0].at < now - CURRENT_AVERAGE_MS) {
+                samples.shift();
+            }
+            this.currentSamples.set(coil, samples);
+        }
+    }
+
+    /** What a strip's meter shows, 0..1: coils their average primary current, tracks how loud they play now */
+    private meterTarget(content: StripContent) {
+        const key = content.fader?.key;
+        if (!key) {
+            return 0;
+        }
+        if (this.currentBank().kind === 'coils') {
+            const samples = this.currentSamples.get(key.coil) ?? [];
+            return samples.length > 0 ? samples.reduce((sum, s) => sum + s.fraction, 0) / samples.length : 0;
+        }
+        // Track banks of single coils show the same as the track bank
+        return media_state.state === PlayerActivity.playing ? channelLevel(key.channel, isSID(media_state.type)) : 0;
+    }
+
+    private renderMeter(strip: number, target: number, now: number, out: MidiMessage[]) {
+        // Anything above zero lights at least one segment
+        const wanted = target > 0.002 ? Math.max(1, Math.round(Math.min(1, target) * METER_MAX)) : 0;
+        const level = Math.max(wanted, (this.meterLevels[strip] ?? 0) - 1);
+        this.meterLevels[strip] = level;
+        const sent = this.sentMeters[strip];
+        if (!sent || sent.level !== level || (level > 0 && now - sent.at >= METER_RESEND_MS)) {
+            this.sentMeters[strip] = {at: now, level};
+            out.push(meterMessage(strip, level));
+        }
     }
 
     private render() {
@@ -304,9 +355,12 @@ export class XTouchSurface {
         const refresh = this.refreshIndex;
         this.refreshIndex = (this.refreshIndex + 1) % (2 * STRIPS + 1);
         const colors: SurfaceColor[] = [];
+        const now = Date.now();
+        this.sampleCurrents(now);
         for (let strip = 0; strip < STRIPS; ++strip) {
             const content = this.stripContent(strip);
             fader(strip, content.fader?.volume.volumePercent ?? 0);
+            this.renderMeter(strip, this.meterTarget(content), now, out);
             led(Note.REC + strip, content.rec);
             led(Note.SOLO + strip, content.solo);
             led(Note.MUTE + strip, content.mute);

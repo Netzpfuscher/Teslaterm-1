@@ -45,6 +45,17 @@ export class MetersIPC {
         this.processIPC.send(this.renderIPCs.meters.setValue, {values: this.lastScaledValues});
     }
 
+    /** The current value of the first telemetry gauge with one of these names (case ignored), with its range */
+    public findValue(...names: string[]): {value: number, min: number, max: number} | undefined {
+        for (const name of names) {
+            const config = this.configs.find((cfg) => cfg && cfg.name.toLowerCase() === name.toLowerCase());
+            if (config) {
+                return {max: config.max, min: config.min, value: this.lastScaledValues[config.meterId] ?? 0};
+            }
+        }
+        return undefined;
+    }
+
     public getCurrentConfigs() {
         return this.configs;
     }

@@ -15,6 +15,7 @@ import {sidSongLength} from "./SongLengths";
 import {getOfflineSimulatedCoils, routeSidFrameForPreview} from "../preview/PreviewState";
 import {CoilID} from "../../common/constants";
 import {setSongTimeline} from "../midi/midi_file";
+import {clearSidLevels, onSidFrame} from "../media/mixer/ChannelLevels";
 
 let current_sid_source: ISidSource | undefined = undefined;
 let queuedFutureFrames: AbsoluteSIDFrame[] = [];
@@ -71,6 +72,7 @@ export async function flushAllSID() {
     nextFrameTime = microtime.now() + 50e3;
     playStartMicro = nextFrameTime;
     offlineTwinCursors.clear();
+    clearSidLevels();
     await forEachCoilAsync(async (coil) => {
         await getActiveSIDConnection(coil)?.flush();
     });
@@ -182,7 +184,9 @@ async function updateAsync() {
         ]);
         const now = microtime.now();
         while (queuedFutureFrames.length > 0 && queuedFutureFrames[0].time < now) {
-            queuedFutureFrames.shift();
+            // Played now: for the track level meters
+            const played = queuedFutureFrames.shift();
+            onSidFrame(played.data, played.time);
         }
     }
     if (current_sid_source && media_state.state === PlayerActivity.playing && isSID(media_state.type)) {

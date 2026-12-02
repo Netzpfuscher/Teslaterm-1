@@ -15,6 +15,7 @@ import {
 import {MidiPlayer} from "./MidiPlayer";
 import {routeMidiForPreview} from "../preview/PreviewState";
 import {maybeRedirectEvent} from "./MidiRedirector";
+import {clearMidiLevels, onMidiEvent} from "../media/mixer/ChannelLevels";
 
 export let activeMidiPlayer: MidiPlayer;
 
@@ -90,6 +91,7 @@ export function stopMidiFile() {
 }
 
 export function stopMidiOutput() {
+    clearMidiLevels();
     playMidiMessage(buildControllerMessage(ALL_SOUND_OFF_CC_KEY, 0, 0))
         .catch(err => console.error("Stopping MIDI output", err));
 }
@@ -141,6 +143,7 @@ export function setForcedProgram(program: number | undefined) {
 }
 
 export async function playMidiEvent(event: MidiEvent) {
+    onMidiEvent(event);
     if (event.type === 'programChange' && forcedProgram !== undefined) {
         event = {...event, programNumber: forcedProgram};
     }

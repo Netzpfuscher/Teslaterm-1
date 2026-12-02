@@ -105,6 +105,13 @@ export function buttonMessage(note: number, led: LED): MidiMessage {
     return [0x90, note, led];
 }
 
+// Channel level meters: 0 (off) to 12 (full); the device lets them fall on its own unless they are sent again
+export const METER_MAX = 12;
+
+export function meterMessage(strip: number, level: number): MidiMessage {
+    return [0xd0, (strip << 4) | Math.max(0, Math.min(METER_MAX, Math.round(level)))];
+}
+
 export function faderMessage(fader: number, value: number): MidiMessage {
     const v = Math.max(0, Math.min(FADER_MAX, Math.round(value)));
     return [0xe0 | fader, v & 0x7f, v >> 7];
