@@ -186,3 +186,23 @@ export function getConnectionTypeInfo(type: UD3ConnectionType): ConnectionTypeIn
 export function makeId(): string {
     return Date.now().toString(36) + '-' + Math.random().toString(36).substring(2, 10);
 }
+
+/**
+ * Whether two targets reach the same UD3: same IP (or name) and UDP port, or the same serial port (MIN and plain serial
+ * on one port too). Connecting to one coil twice is refused (connect screen). Undefined if they are different.
+ */
+export function sameCoilAs(a: ConnectionTarget, b: ConnectionTarget): string | undefined {
+    const norm = (v: string | undefined) => (v || '').trim().toLowerCase();
+    const udp = (t: ConnectionTarget) => t.type === UD3ConnectionType.udp_min;
+    if (udp(a) && udp(b)) {
+        const host = (t: ConnectionTarget) => norm(t.udpOptions.useDesc ? t.udpOptions.remoteDesc : t.udpOptions.remoteIP);
+        return host(a) !== '' && host(a) === host(b) && a.udpOptions.udpMinPort === b.udpOptions.udpMinPort ?
+            `${host(a)} port ${a.udpOptions.udpMinPort}` : undefined;
+    } else if (!udp(a) && !udp(b)) {
+        const port = (t: ConnectionTarget) => norm(t.serialOptions.serialPort);
+        if (port(a) !== '' && port(a) === port(b)) {
+            return `serial port ${a.serialOptions.serialPort.trim()}`;
+        }
+    }
+    return undefined;
+}

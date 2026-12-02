@@ -9,6 +9,7 @@ import {
     getTargetProblem,
     makeDefaultTarget,
     makeId,
+    sameCoilAs,
     targetsEqual,
 } from "../../common/ConnectionConfig";
 import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
@@ -121,6 +122,15 @@ export function ConnectScreen(props: ConnectScreenProps) {
             if (problem) {
                 const which = entries.length > 1 ? `Coil ${i + 1} ("${entryDisplayName(config.favourites, entries[i].target)}")` : 'Coil';
                 return `${which}: ${problem.charAt(0).toLowerCase()}${problem.substring(1)}`;
+            }
+        }
+        // The same UD3 twice: the second connection would fight the first one
+        for (let i = 0; i < entries.length; ++i) {
+            for (let j = 0; j < i; ++j) {
+                const same = sameCoilAs(entries[j].target, entries[i].target);
+                if (same) {
+                    return `Coil ${j + 1} and coil ${i + 1} are the same UD3 (${same}). Remove one or change its address.`;
+                }
             }
         }
         return undefined;
