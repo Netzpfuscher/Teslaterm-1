@@ -555,6 +555,12 @@ export class XTouchSurface {
     }
 
     private onFader(index: number, value: number) {
+        if (!this.touched[index]) {
+            // Moved without a touch (bumped, or something lying on it): changes nothing, and the next render moves
+            // the fader back to the current value
+            this.sentFaders[index] = undefined;
+            return;
+        }
         // The device moved the fader itself: it is where it reports
         this.sentFaders[index] = value;
         const volumePercent = faderToPercent(value);
