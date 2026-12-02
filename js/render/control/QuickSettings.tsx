@@ -6,6 +6,7 @@ import {useIPCListener} from "../TTComponent";
 import {Hint, Icon} from "../TTWidgets";
 import {CoilInfo, coilName, isConnected} from "./CoilModel";
 import {DEFAULT_STEREO, StereoSettings, stereoGain} from "../../common/Stereo";
+import {COMPRESSOR_OPTIONS, DutyCompressorCard} from "./DutyCompressorCard";
 
 // Plain-language names for the UD3 options on this tab (the UD3 name is shown too)
 const LABELS: {[name: string]: string} = {
@@ -135,7 +136,7 @@ export function QuickSettingsPanel(props: {coil: CoilInfo, visible: boolean, onS
         <section className={'tt-quick-card'}>
             <div className={'tt-section-label'}>UD3 limits</div>
             {!settings && <div className={'tt-empty-note'}>Reading the settings of the UD3…</div>}
-            {settings?.options.map((option) => {
+            {settings?.options.filter((o) => !COMPRESSOR_OPTIONS.includes(o.name)).map((option) => {
                 const value = edits[option.name] ?? option.current;
                 const dirty = value !== option.current;
                 return <label key={option.name} className={'tt-quick-row'}>
@@ -173,5 +174,16 @@ export function QuickSettingsPanel(props: {coil: CoilInfo, visible: boolean, onS
                 >Undo changes</button>
             </div>}
         </section>
+        {settings && <DutyCompressorCard
+            options={settings.options}
+            value={(name) => edits[name] ?? settings.options.find((o) => o.name === name)?.current ?? ''}
+            edit={(name, value) => setEdits({...edits, [name]: value})}
+            maxDutyPercent={(() => {
+                const maxDuty = edits.max_tr_duty ?? settings.options.find((o) => o.name === 'max_tr_duty')?.current;
+                return maxDuty !== undefined && maxDuty !== "" ? Number.parseFloat(maxDuty) : undefined;
+            })()}
+            changed={changed.length}
+            send={send}
+        />}
     </div>;
 }

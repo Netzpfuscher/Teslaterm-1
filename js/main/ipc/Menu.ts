@@ -21,6 +21,8 @@ import {TemporaryIPC} from "./TemporaryIPC";
 // UD3 options on the quick settings tab of a coil, in this order (only those the coil has)
 const QUICK_SETTINGS = [
     'max_tr_pw', 'max_tr_prf', 'max_tr_duty', 'max_tr_current', 'min_tr_current', 'max_fb_errors', 'temp1_max',
+    // The duty compressor has a card of its own (render/control/DutyCompressorCard.tsx)
+    'comp_attac', 'comp_sustain', 'comp_release', 'comp_dutyOffset',
 ];
 
 export class PerCoilMenuIPC {

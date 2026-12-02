@@ -2341,6 +2341,15 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
 .tt-stereo-centre { stroke: var(--tt-border-strong); stroke-width: 1; }
 .tt-stereo-axis { fill: var(--tt-muted); font-size: 10px; }
 
+/* Duty compressor card (quick settings) */
+.tt-comp-head { display: flex; align-items: center; gap: 10px; }
+.tt-comp-switch { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 0 auto; text-transform: none; }
+.tt-comp-graph { display: block; width: 100%; max-width: 420px; height: auto; margin: 2px 0 4px; }
+.tt-comp-limit { stroke: var(--tt-warn-strong); stroke-width: 1; stroke-dasharray: 4 3; }
+.tt-comp-hard { stroke: var(--tt-live); stroke-width: 1; stroke-dasharray: 2 2; }
+.tt-comp-demand { fill: none; stroke: var(--tt-muted); stroke-width: 1.2; stroke-dasharray: 3 3; }
+.tt-comp-duty { fill: none; stroke: var(--tt-accent); stroke-width: 2; stroke-linejoin: round; }
+
 /* Submenu in a dropdown that opens in place ("Color theme" in the ⋯ menu) */
 .tt-submenu-toggle { display: flex; align-items: center; gap: 6px; }
 .tt-submenu-chevron { margin-left: auto; font-size: 11px; }
