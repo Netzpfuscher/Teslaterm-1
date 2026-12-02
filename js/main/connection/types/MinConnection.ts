@@ -569,10 +569,14 @@ export abstract class MinConnection extends BootloadableConnection {
                 return;
             }
             case CMD_HELLO_REQUIRED:
-                // The device rebooted or reset its session; start a new handshake.
+                // The device wants a (new) handshake: its last host socket closed, or it got frames before the
+                // handshake was done (Teslaterm sends watchdog / time frames from the start, so one of these can
+                // arrive just after a handshake). Only the handshake is repeated: the device keeps its MIN transport
+                // state for this (a real reboot resets the transport by itself), and resetting only ours made the
+                // sequence numbers disagree, so the device dropped every frame, its watchdog fired and the
+                // connection broke down again and again.
                 if (!this.handshakeInProgress) {
                     this.handshakeEstablished = false;
-                    this.min_wrapper?.resetSession();
                     void this.performHandshake().catch((error) => {
                         console.warn("MIN handshake restart failed:", error);
                     });
