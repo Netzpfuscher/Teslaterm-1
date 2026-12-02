@@ -18,8 +18,9 @@ const MAX_PREVIEW_S = 240;
 const FRAMES_PER_CHUNK = 500;
 const VOICES = 3;
 // Bump when the note extraction (or the emulation) changes, so old cache files are ignored. 3: banking and IRQ-vector
-// tunes in the emulator (some tunes were silent before)
-const CACHE_VERSION = 3;
+// tunes in the emulator (some tunes were silent before). 4: noise notes marked
+const CACHE_VERSION = 4;
+const SID_NOISE = 0x80;
 
 const memoryCache = new Map<string, SongTimeline>();
 
@@ -59,8 +60,10 @@ function noteOf(hz: number) {
 /** Turns SID frames into notes per voice (channel = voice 0..2, like the mixer's SID tracks) */
 class NoteCollector {
     private readonly notes: {[voice: number]: number[]} = {};
-    // Per voice: the note that is sounding and since when
-    private readonly open: Array<{note: number, startMs: number} | undefined> = [];
+    // Per voice and note: 1 if it plays noise
+    private readonly noisy: {[voice: number]: number[]} = {};
+    // Per voice: the note that is sounding, since when, and whether with noise
+    private readonly open: Array<{note: number, startMs: number, noise: boolean} | undefined> = [];
     private lastGate: boolean[] = [];
 
     constructor(private readonly clockHz: number) {
@@ -75,29 +78,32 @@ class NoteCollector {
             const gate = (control & 0x01) !== 0;
             const sounding = gate && (control & 0xf0) !== 0 && (control & 0x08) === 0 && freq > 0 && masterVolume > 0;
             const note = sounding ? noteOf(freq * this.clockHz / 16777216) : -1;
+            const noise = (control & SID_NOISE) !== 0;
             const retrigger = gate && !this.lastGate[v];
             this.lastGate[v] = gate;
             const current = this.open[v];
-            if (current && (note !== current.note || retrigger)) {
+            // Noise switched on or off: a new note, so each note is either noise or not
+            if (current && (note !== current.note || retrigger || noise !== current.noise)) {
                 this.close(v, ms);
             }
             if (note >= 0 && !this.open[v]) {
-                this.open[v] = {note, startMs: ms};
+                this.open[v] = {noise, note, startMs: ms};
             }
         }
     }
 
-    public finish(ms: number): {[voice: number]: number[]} {
+    public finish(ms: number): {notes: {[voice: number]: number[]}, noisy: {[voice: number]: number[]}} {
         for (let v = 0; v < VOICES; ++v) {
             this.close(v, ms);
         }
-        return this.notes;
+        return {noisy: this.noisy, notes: this.notes};
     }
 
     private close(voice: number, ms: number) {
         const current = this.open[voice];
         if (current && ms > current.startMs) {
             (this.notes[voice] ||= []).push(current.startMs, ms - current.startMs, current.note, 100);
+            (this.noisy[voice] ||= []).push(current.noise ? 1 : 0);
         }
         this.open[voice] = undefined;
     }
@@ -142,13 +148,13 @@ async function build(bytes: number[], dump: boolean, subtune: number | undefined
     // Still playing at the end of the scan: it probably loops, the length is open
     const openEnded = !dump && frame >= maxFrames && lastSound >= frame - Math.round(2000 / frameMs);
     const durationMs = Math.max(frameMs, endFrame * frameMs);
-    const notes = collector.finish(durationMs);
+    const {notes, noisy} = collector.finish(durationMs);
     // Seconds instead of bars: SID files have no tempo
     const bars: number[] = [];
     for (let ms = 0; ms < durationMs; ms += 1000) {
         bars.push(ms);
     }
-    return {bars, durationMs, notes, openEnded, tempos: [], timeBased: true};
+    return {bars, durationMs, noisy, notes, openEnded, tempos: [], timeBased: true};
 }
 
 let currentRequest = 0;

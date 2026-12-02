@@ -24,7 +24,7 @@ import {
 import {formatTime, isPaused, isPlaying, positionNow, ScreenModel, useTicker} from "../ScreenModel";
 import {SeekBar} from "./SeekBar";
 import {
-    BarRuler, clampWindow, CueLine, defaultWindow, NoteLane, Playhead, TrackViewWindow, ZoomBar, zoomWindow,
+    BarRuler, clampWindow, CueLine, defaultWindow, NoiseLane, NoteLane, Playhead, TrackViewWindow, ZoomBar, zoomWindow,
 } from "./TrackView";
 import {isTyping} from "../MainScreen";
 import {setSurfaceScrubStep, useSurfaceScroll, useSurfaceZoom} from "../SurfaceBridge";
@@ -689,6 +689,10 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
         channel={track.id}
         view={props.view}
         colors={routedCoils.slice(0, 2).map((c) => coilColor(c.index))}
+    /> : noise && props.view && model.timeline ? <NoiseLane
+        timeline={model.timeline}
+        view={props.view}
+        dim={track.volume.volumePercent === 0}
     /> : undefined;
     return <div className={'tt-track' + (audible || noise ? '' : ' tt-track-silent') + (lane ? ' tt-track-with-lane' : '') +
         (menu ? ' tt-track-menu-open' : '')} onContextMenu={openMenu}>

@@ -13,6 +13,8 @@ export interface SongTimeline {
     programs?: {[channel: number]: Array<{ms: number, program: number}>};
     // SID songs: no tempo, `bars` are whole seconds and the ruler shows times instead of bar numbers
     timeBased?: boolean;
+    // SID songs: per voice, one entry per note (same order as `notes`): 1 if the voice plays noise during it
+    noisy?: {[channel: number]: number[]};
     // SID: the tune was still playing at the end of the scan (probably loops), so the real length is unknown
     openEnded?: boolean;
 }

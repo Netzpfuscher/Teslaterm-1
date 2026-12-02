@@ -158,6 +158,9 @@ export function NoteLane(props: NoteLaneProps) {
             3 + (high - note) / (span - 1) * (height - 6 - noteHeight);
         const main = colors.length > 0 ? resolveColor(element, colors[0]) : resolveColor(element, 'var(--tt-muted)');
         const second = colors.length > 1 ? resolveColor(element, colors[1]) : undefined;
+        // SID notes played with noise: their own colour, the coil colour underneath
+        const noisy = timeline.noisy?.[channel];
+        const noiseColor = noisy ? resolveColor(element, NOISE_COLOR) : undefined;
         const end = view.startMs + view.lengthMs;
         ctx.globalAlpha = colors.length > 0 ? 1 : 0.5;
         for (let i = 0; i < notes.length; i += NOTE_FIELDS) {
@@ -172,6 +175,13 @@ export function NoteLane(props: NoteLaneProps) {
             const x = (start - view.startMs) / view.lengthMs * width;
             const w = Math.max(1.5, notes[i + 1] / view.lengthMs * width - 0.5);
             const y = yOf(notes[i + 2]);
+            if (noisy?.[i / NOTE_FIELDS]) {
+                ctx.fillStyle = noiseColor;
+                ctx.fillRect(x, y, w, noteHeight);
+                ctx.fillStyle = main;
+                ctx.fillRect(x, y + noteHeight, w, Math.min(2, noteHeight / 2 + 0.5));
+                continue;
+            }
             ctx.fillStyle = main;
             ctx.fillRect(x, y, w, noteHeight);
             if (second) {
@@ -180,6 +190,36 @@ export function NoteLane(props: NoteLaneProps) {
             }
         }
     }, [timeline, channel, view.startMs, view.lengthMs, colors.join(), theme]);
+    return <canvas ref={ref} className={'tt-lane'} aria-hidden={true}/>;
+}
+
+// SID notes with noise (voice lanes and the noise lane): differs from every coil colour, in both themes
+const NOISE_COLOR = 'var(--tt-text)';
+
+/** SID noise channel: a mark wherever any voice plays noise (dimmed when the noise volume is 0) */
+export function NoiseLane(props: {timeline: SongTimeline, view: TrackViewWindow, dim: boolean}) {
+    const theme = useThemeKey();
+    const {timeline, view, dim} = props;
+    const ref = useCanvas((ctx, width, height) => {
+        const element = ref.current;
+        drawBarLines(ctx, timeline, view, width, height, resolveColor(element, 'var(--tt-border)'));
+        ctx.fillStyle = resolveColor(element, NOISE_COLOR);
+        ctx.globalAlpha = dim ? 0.35 : 0.85;
+        const end = view.startMs + view.lengthMs;
+        for (const [channel, flags] of Object.entries(timeline.noisy ?? {})) {
+            const notes = timeline.notes[Number(channel)] || [];
+            flags.forEach((noise, k) => {
+                const start = notes[k * NOTE_FIELDS];
+                const stop = start + notes[k * NOTE_FIELDS + 1];
+                if (!noise || start > end || stop < view.startMs) {
+                    return;
+                }
+                const x = (start - view.startMs) / view.lengthMs * width;
+                const w = Math.max(1.5, (stop - start) / view.lengthMs * width - 0.5);
+                ctx.fillRect(x, height * 0.3, w, height * 0.4);
+            });
+        }
+    }, [timeline, view.startMs, view.lengthMs, dim, theme]);
     return <canvas ref={ref} className={'tt-lane'} aria-hidden={true}/>;
 }
 
