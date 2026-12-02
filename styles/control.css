@@ -1020,6 +1020,12 @@
     font-weight: 700;
 }
 
+/* Coil chips of a track that switch the coil on / off (filled = plays there) */
+.tt-coil-toggle { width: 24px; height: 20px; padding: 0; border: 1px solid transparent; cursor: pointer; }
+.tt-coil-toggle:hover { filter: brightness(1.15); }
+.tt-coil-toggle-off { color: var(--tt-muted); background: transparent; border-style: dashed; }
+.tt-coil-toggle:focus-visible { outline: 2px solid var(--tt-accent); outline-offset: 1px; }
+
 .tt-pill-note {
     padding: 1px 7px;
     border-radius: 9px;

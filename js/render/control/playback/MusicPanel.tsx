@@ -1,10 +1,8 @@
 import React, {useContext, useEffect, useLayoutEffect, useRef, useState} from "react";
-import {Dropdown} from "react-bootstrap";
 import {MediaFileType} from "../../../common/MediaTypes";
 import {DEFAULT_VOLUME, EndOfSongMode, TrackInfo} from "../../../common/MixerTypes";
 import {UIConfigContext} from "../../Contexts";
 import {FileUploadIPC} from "../../ipc/FileUpload";
-import {TTDropdown} from "../../TTDropdown";
 import {Hint, Icon, ResizeHandle, useConfirm, useStoredState} from "../../TTWidgets";
 import {actions} from "../Actions";
 import {coilColor, coilName, coilShort} from "../CoilModel";
@@ -777,8 +775,8 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
 }
 
 /**
- * The coils a track plays on (with more than one coil connected): a dropdown with a tick per coil, and a chip for every
- * coil it plays on. Also for SID voices and Hypervoice. Not playing on a coil = muted on that coil.
+ * The coils a track plays on (with more than one coil connected): a chip per coil, filled when the track plays on it;
+ * click a chip to switch that coil on or off. Also for SID voices and Hypervoice. Not playing on a coil = muted on it.
  */
 function CoilRouting(props: {model: ScreenModel, track: TrackInfo, what?: string}) {
     const {model, track} = props;
@@ -787,37 +785,21 @@ function CoilRouting(props: {model: ScreenModel, track: TrackInfo, what?: string
     }
     const routedCoils = model.coils.filter((c) => !(track.perCoil[c.id] || DEFAULT_VOLUME).muted);
     return <div className={'tt-track-line'}>
-        <TTDropdown
-            title={'Coils'}
-            variant={'outline-secondary'}
-            className={'tt-route-btn'}
-            menuMinWidth={200}
-            ariaLabel={`Choose the coils ${props.what ?? 'this track plays'} on`}
-        >
-            {model.coils.map((coil) => {
-                const on = !(track.perCoil[coil.id] || DEFAULT_VOLUME).muted;
-                return <Dropdown.Item
-                    as={'button'}
-                    key={coil.id}
-                    onClick={(ev) => {
-                        ev.preventDefault();
-                        actions.setVolume({coil: coil.id, channel: track.id}, {muted: on});
-                    }}
-                >
-                    <span
-                        className={'tt-check' + (on ? ' tt-check-on' : '')}
-                        style={{borderColor: coilColor(coil.index), background: on ? coilColor(coil.index) : ''}}
-                    />
-                    {coilName(coil)}
-                    <span className={'tt-muted-note'}>{model.status(coil).ready ? '' : model.status(coil).label}</span>
-                </Dropdown.Item>;
-            })}
-        </TTDropdown>
-        {routedCoils.map((coil) => <Hint key={coil.id} hint={`${props.what ?? 'Plays'} on ${coilName(coil)}`}>
-            <span className={'tt-coil-chip'} style={{background: coilColor(coil.index)}}>
-                {coilShort(coil, model.coils)}
-            </span>
-        </Hint>)}
+        {model.coils.map((coil) => {
+            const on = routedCoils.includes(coil);
+            const status = model.status(coil).ready ? '' : ` (${model.status(coil).label})`;
+            return <Hint key={coil.id} hint={(on ? `${props.what ?? 'Plays'} on ${coilName(coil)}. Click to stop that.` :
+                `Not on ${coilName(coil)}. Click to ${props.what ? 'switch it on there' : 'play it there'}.`) + status}>
+                <button
+                    type={'button'}
+                    className={'tt-coil-chip tt-coil-toggle' + (on ? '' : ' tt-coil-toggle-off')}
+                    style={on ? {background: coilColor(coil.index)} : {borderColor: coilColor(coil.index)}}
+                    aria-pressed={on}
+                    aria-label={`${coilName(coil)}: ${on ? 'on' : 'off'}`}
+                    onClick={() => actions.setVolume({coil: coil.id, channel: track.id}, {muted: on})}
+                >{coilShort(coil, model.coils)}</button>
+            </Hint>;
+        })}
         {routedCoils.length === 0 && <span className={'tt-pill-note'}>{props.what ? 'on no coil' : 'plays on no coil'}</span>}
     </div>;
 }
