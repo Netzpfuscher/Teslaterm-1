@@ -25,6 +25,7 @@ import {IConnectionState} from "./state/IConnectionState";
 import {Idle} from "./state/Idle";
 import {resetAllAlarms} from "./telemetry/Alarms";
 import {connectStep} from "./ConnectSteps";
+import {sendStereoToUD3} from "./StereoSync";
 import {requestConfig} from "./telemetry/TelemetryFrame";
 import {UD3Connection} from "./types/UD3Connection";
 
@@ -139,6 +140,8 @@ export async function startConf(coil: CoilID) {
         }
         // For simulating the coil while it is offline
         previewRouter.cacheConfig(coil, config);
+        // Teslaterm's stereo placement of the coil, if its firmware has the settings
+        sendStereoToUD3(coil, config);
     });
 }
 

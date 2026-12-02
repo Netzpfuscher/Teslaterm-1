@@ -2366,7 +2366,9 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
 .tt-quick-input.form-control { flex: 0 0 110px; width: 110px; font-family: var(--tt-font-mono); text-align: right; }
 .tt-quick-dirty.form-control { border-color: var(--tt-accent); }
 .tt-quick-buttons { display: flex; gap: 6px; padding-top: 4px; }
-.tt-option-tools { display: inline-flex; gap: 2px; flex: 0 0 auto; }
+.tt-option-tools { display: inline-flex; gap: 2px; flex: 0 0 auto; text-transform: none; }
+/* Card heads: the card's buttons at the right end (after the on/off switch, if there is one) */
+.tt-comp-head > .tt-option-tools:first-child { margin-left: auto; }
 
 /* Track tools (right-click on a MIDI track) */
 .tt-track-menu { position: fixed; z-index: 1080; min-width: 250px; max-height: calc(100vh - 16px); overflow-y: auto; }

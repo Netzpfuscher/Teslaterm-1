@@ -1,4 +1,5 @@
 import {CoilID} from "../../common/constants";
+import {belowMinimum, raisedToMinimum} from "../../common/UD3Minimums";
 import {UD3_MAX_VOLUME} from "../media/mixer/MixerState";
 import {routeCommandForPreview} from "../preview/PreviewState";
 import {getOptionalUD3Connection} from "./connection";
@@ -62,7 +63,12 @@ export class CommandInterface {
     }
 
     public async setParam(param: string, value: string) {
-        await this.sendCommand('set ' + param + ' ' + value + '\r');
+        // Options Teslaterm never sets below a minimum (common/UD3Minimums.ts)
+        const allowed = raisedToMinimum(param, value);
+        if (allowed !== value) {
+            console.warn(`set ${param} ${value}: raised to ${allowed} (${belowMinimum(param, value)})`);
+        }
+        await this.sendCommand('set ' + param + ' ' + allowed + '\r');
     }
 
     public async setTransientEnabled(enable: boolean) {

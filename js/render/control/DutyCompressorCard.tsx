@@ -1,5 +1,6 @@
 import React from "react";
 import {UD3ConfigOption} from "../../common/IPCConstantsToRenderer";
+import {UD3_MINIMUMS} from "../../common/UD3Minimums";
 import {Hint, Icon} from "../TTWidgets";
 
 /*
@@ -21,39 +22,46 @@ export const OPTION_DEFAULTS: {[name: string]: string} = {
     comp_sustain: '44',
 };
 
-/** Per option: back to the firmware default, read it from the UD3 again, send just this one */
-export interface OptionTools {
-    dirty: (name: string) => boolean;
-    reset: (name: string) => any;
-    reload: (name: string) => any;
-    sendOne: (name: string) => any;
+/** One set of buttons per card of the quick settings: back to the defaults, load the stored values, save the card */
+export interface CardTools {
+    // Number of changed values in the card
+    changed: number;
+    atDefault: boolean;
+    reset: () => any;
+    load: () => any;
+    save: () => any;
+    // Hints: what the defaults are, where the values are loaded from and saved to
+    defaultsHint: string;
+    loadHint: string;
+    saveHint: string;
 }
 
-function OptionButtons(props: {name: string, value: string, tools: OptionTools, disabled?: boolean}) {
-    const {name, tools} = props;
-    const dirty = tools.dirty(name);
-    const atDefault = props.value === OPTION_DEFAULTS[name];
+export function CardToolButtons(props: {tools: CardTools}) {
+    const {tools} = props;
+    const dirty = tools.changed > 0;
     return <span className={'tt-option-tools'}>
-        <Hint hint={`Back to the firmware default (${OPTION_DEFAULTS[name]}); not sent yet`}>
-            <button type={'button'} className={'tt-icon-btn'} aria-label={'Firmware default'}
-                disabled={props.disabled || atDefault} onClick={() => tools.reset(name)}>
+        <Hint hint={tools.defaultsHint}>
+            <button type={'button'} className={'tt-icon-btn'} aria-label={'Defaults'}
+                disabled={tools.atDefault} onClick={tools.reset}>
                 <Icon name={'arrow-counterclockwise'}/>
             </button>
         </Hint>
-        <Hint hint={'Load the value from the UD3 (drops the change)'}>
-            <button type={'button'} className={'tt-icon-btn'} aria-label={'Load from the UD3'}
-                onClick={() => tools.reload(name)}>
+        <Hint hint={tools.loadHint}>
+            <button type={'button'} className={'tt-icon-btn'} aria-label={'Load'} onClick={tools.load}>
                 <Icon name={'download'}/>
             </button>
         </Hint>
-        <Hint hint={dirty ? 'Send just this value to the UD3' : 'Not changed'}>
+        <Hint hint={dirty ? tools.saveHint + ` (${tools.changed} changed)` : 'Nothing changed'}>
             <button type={'button'} className={'tt-icon-btn' + (dirty ? ' tt-icon-btn-accent' : '')}
-                aria-label={'Send to the UD3'} disabled={!dirty} onClick={() => tools.sendOne(name)}>
+                aria-label={'Save'} disabled={!dirty} onClick={tools.save}>
                 <Icon name={'upload'}/>
             </button>
         </Hint>
     </span>;
 }
+
+// Headroom below x1 is never sent (common/UD3Minimums.ts)
+const MIN_OFFSET = UD3_MINIMUMS.comp_dutyOffset.min;
 
 const UNITY = 32767;
 const TICK_MS = 10;
@@ -155,9 +163,7 @@ export function DutyCompressorCard(props: {
     value: (name: string) => string,
     edit: (name: string, value: string) => any,
     maxDutyPercent?: number,
-    changed: number,
-    send: () => any,
-    tools: OptionTools,
+    tools: CardTools,
 }) {
     const has = (name: string) => props.options.some((o) => o.name === name);
     if (!COMPRESSOR_OPTIONS.every(has)) {
@@ -190,7 +196,6 @@ export function DutyCompressorCard(props: {
             onChange={(ev) => props.edit(name, ev.target.value)}
         />
         <span className={'tt-quick-value'}>{shown}</span>
-        <OptionButtons name={name} value={String(num(name))} tools={props.tools} disabled={disabled}/>
     </label>;
     return <section className={'tt-quick-card'}>
         <div className={'tt-section-label tt-comp-head'}>
@@ -204,6 +209,7 @@ export function DutyCompressorCard(props: {
                 />
                 <span className={'form-check-label'}>{on ? 'On' : 'Off'}</span>
             </label>
+            <CardToolButtons tools={props.tools}/>
         </div>
         <div className={'tt-note'}>
             When a song asks for more duty than the coil's limit{maxDuty !== undefined ? ` (${maxDuty} %)` : ''},
@@ -219,17 +225,11 @@ export function DutyCompressorCard(props: {
         {row('comp_release', 'Release', 'How fast it turns back up once the duty stayed below the limit', 0, 255,
             `+${perSecond(values.release).toFixed(1)} %/s`, !on)}
         {row('comp_dutyOffset', 'Headroom', 'Hard limit as a multiple of max_tr_duty (64 = the limit itself). ' +
-            'Music and SID only; TR always uses max_tr_duty as a hard limit.', 32, 255,
+            'Never below ×1. Music and SID only; TR always uses max_tr_duty as a hard limit.', MIN_OFFSET, 255,
             `×${(values.offset / 64).toFixed(2)}` + (hardDuty !== undefined ? ` · hard at ${hardDuty.toFixed(1)} %` : ''))}
-        <div className={'tt-quick-buttons'}>
-            <Hint hint={'Send the changed values to the UD3. Save them to its EEPROM to keep them after a restart.'}>
-                <button
-                    type={'button'}
-                    className={'btn btn-primary btn-sm'}
-                    disabled={props.changed === 0}
-                    onClick={props.send}
-                ><Icon name={'send'}/> Send{props.changed > 0 ? ` (${props.changed})` : ''}</button>
-            </Hint>
-        </div>
+        {values.offset < MIN_OFFSET && <div className={'tt-note tt-setting-error'}>
+            The UD3 has a headroom below ×1 ({props.value('comp_dutyOffset')}): the hard limit is below max_tr_duty.
+            Move the slider and save to fix it.
+        </div>}
     </section>;
 }

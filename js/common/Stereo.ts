@@ -1,8 +1,12 @@
 /*
  * Stereo placement of a coil (like the MidiStick's Stickfigurator, and the UD3 firmware's
- * MidiProcessor_updateStereoVolume, which still uses fixed values): a note's MIDI pan (CC 10) plays at full volume
- * within ±width of the coil's position, and falls off linearly outside that by `slope` (volume steps of 1/255 per pan
- * step). Position and width are in pan units (0..127, as CC 10 sends them).
+ * MidiProcessor_updateStereoVolume): a note's MIDI pan (CC 10) plays at full volume within ±width of the coil's
+ * position, and falls off linearly outside that by `slope` (volume steps of 1/127 per pan step, the firmware's MIDI
+ * volume range). Position and width are in pan units (0..127, as CC 10 sends them).
+ *
+ * Teslaterm keeps them per coil (by UD3 name). A UD3 that has the settings stereo_pos, stereo_width and stereo_slope
+ * gets them sent after connecting and whenever they are saved (main/connection/StereoSync.ts); older firmware plays
+ * every pan at full volume.
  */
 
 export interface StereoSettings {
@@ -10,14 +14,16 @@ export interface StereoSettings {
     position: number;
     // Half width of the full-volume range, in pan steps
     width: number;
-    // Fall-off outside that range, 1..255 (255: the volume drops to 0 within one pan step)
+    // Fall-off outside that range, 1..127 (127: the volume drops to 0 within one pan step)
     slope: number;
 }
 
-// The firmware's current fixed values: every pan plays at full volume
-export const DEFAULT_STEREO: StereoSettings = {position: 64, slope: 255, width: 127};
+// Every pan plays at full volume (the values the firmware had fixed before it had the settings)
+export const DEFAULT_STEREO: StereoSettings = {position: 64, slope: 127, width: 127};
 
-const VOLUME_MAX = 255;
+// The firmware's MIDI volume range (MIDI_VOLUME_MAX)
+export const STEREO_VOLUME_MAX = 127;
+const VOLUME_MAX = STEREO_VOLUME_MAX;
 
 /** Volume factor (0..1) of a note with this pan on a coil with these settings */
 export function stereoGain(pan: number, settings: StereoSettings): number {
@@ -30,5 +36,7 @@ export function stereoGain(pan: number, settings: StereoSettings): number {
 }
 
 export function withStereoDefaults(partial: Partial<StereoSettings> | undefined): StereoSettings {
-    return {...DEFAULT_STEREO, ...(partial || {})};
+    const stereo = {...DEFAULT_STEREO, ...(partial || {})};
+    // Saved before the range was the firmware's (up to 255 then): above 127 it means the same (a hard edge)
+    return {...stereo, slope: Math.max(1, Math.min(VOLUME_MAX, stereo.slope))};
 }

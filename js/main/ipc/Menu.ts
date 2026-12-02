@@ -10,7 +10,8 @@ import {
 } from "../../common/IPCConstantsToRenderer";
 import {disconnectFrom, getConnectionState, getOptionalUD3Connection} from "../connection/connection";
 import {getCoilSettings, setCoilSettings} from "../UIConfigHandler";
-import {withStereoDefaults} from "../../common/Stereo";
+import {STEREO_VOLUME_MAX, withStereoDefaults} from "../../common/Stereo";
+import {sendStereoToUD3} from "../connection/StereoSync";
 import {previewRouter} from "../preview/PreviewRouter";
 import {Idle} from "../connection/state/Idle";
 import {requestConfig} from "../connection/telemetry/TelemetryFrame";
@@ -55,10 +56,12 @@ export class PerCoilMenuIPC {
             const stereo = {...withStereoDefaults(getCoilSettings(name).stereo), ...patch};
             setCoilSettings(name, {stereo: {
                 position: clamp(stereo.position, 0, 127),
-                slope: clamp(stereo.slope, 1, 255),
+                slope: clamp(stereo.slope, 1, STEREO_VOLUME_MAX),
                 width: clamp(stereo.width, 0, 127),
             }});
             previewRouter.stereoChanged(coil);
+            // A UD3 with the stereo settings plays them (StereoSync.ts)
+            requestConfig(this.coil, (config) => sendStereoToUD3(this.coil, config));
         });
         processIPC.on(mainIPCs.menu.disconnect, () => disconnectFrom(coil));
         processIPC.on(mainIPCs.menu.reconnect, () => {

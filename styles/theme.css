@@ -2008,6 +2008,8 @@ body {
     line-height: 1.35;
 }
 
+.tt-setting-error { color: var(--tt-danger); font-size: 12px; align-self: center; }
+
 .tt-setting-range {
     margin-top: 4px;
     color: var(--tt-muted);

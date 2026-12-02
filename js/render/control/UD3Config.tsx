@@ -4,6 +4,7 @@ import {CoilID} from "../../common/constants";
 import {getToMainIPCPerCoil} from "../../common/IPCConstantsToMain";
 import {UD3ConfigOption, UD3ConfigType} from '../../common/IPCConstantsToRenderer';
 import {TTConfig} from "../../common/TTConfig";
+import {belowMinimum} from "../../common/UD3Minimums";
 import {downloadJSON, uploadFile} from "../FileHelper";
 import {commands} from "../ipc/commands";
 import {processIPC} from "../ipc/IPCProvider";
@@ -47,6 +48,8 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
 
     public render() {
         const changed = this.getChangedCount();
+        // Values Teslaterm never sends (common/UD3Minimums.ts)
+        const invalid = this.state.current.filter((o) => belowMinimum(o.name, o.current)).length;
         return <div className={'tt-settings-panel'}>
             <header className={'tt-settings-header'}>
                 <div>
@@ -93,15 +96,18 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
                     <Button variant={'link'} onClick={this.props.close}>
                         {changed > 0 ? 'Close without applying' : 'Close'}
                     </Button>
+                    {invalid > 0 && <span className={'tt-setting-error'}>
+                        {invalid === 1 ? 'One value is' : `${invalid} values are`} too low (marked)
+                    </span>}
                     <Button
                         variant={'secondary'}
-                        disabled={changed === 0}
+                        disabled={changed === 0 || invalid > 0}
                         title={'Send the changes to the UD3. They are lost when it is switched off, until saved to EEPROM.'}
                         onClick={() => this.sendAndClose()}
                     >Apply</Button>
                     <Button
                         variant={'primary'}
-                        disabled={changed === 0}
+                        disabled={changed === 0 || invalid > 0}
                         title={'Send the changes and store them permanently in the UD3'}
                         onClick={() => this.sendAndSave()}
                     >Apply and save to EEPROM</Button>
@@ -163,6 +169,7 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
     private makeOption(option: IndexedOption): React.JSX.Element {
         const original = this.props.original[option.index];
         const changed = original !== undefined && option.option.current !== original.current;
+        const tooLow = belowMinimum(option.option.name, option.option.current);
         return <div className={'tt-setting-card' + (changed ? ' tt-setting-card-changed' : '')} key={option.index}>
             <div className={'tt-setting-card-header'}>
                 <label className={'tt-setting-name'} htmlFor={'tt-setting-' + option.index}>
@@ -174,8 +181,10 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
                 id={'tt-setting-' + option.index}
                 type={UD3Config.getTypeFor(option.option.type)}
                 value={option.option.current}
+                isInvalid={!!tooLow}
                 onChange={(ev: React.ChangeEvent<HTMLInputElement>) => this.updateOption(option.index, ev.target.value)}
             />
+            {tooLow && <div className={'tt-setting-error'}>{tooLow}</div>}
             <div className={'tt-setting-help'}>{option.option.help}</div>
             {option.option.type !== UD3ConfigType.TYPE_STRING &&
                 <div className={'tt-setting-range'}>
