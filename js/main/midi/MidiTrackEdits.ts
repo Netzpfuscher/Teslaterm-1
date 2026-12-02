@@ -224,6 +224,41 @@ export function setProgramChangeAt(data: MidiData, channel: number, tick: number
  * Removes a channel: all its events in every track. A track that only held this channel (and no tempo or time
  * signature) is removed with it; the first track always stays.
  */
+/**
+ * Several tracks of the file on one channel: every track after the first moves to a channel nobody uses (not 10, the
+ * drum channel, unless the shared channel is 10 itself). Returns the moves; fewer than the extra tracks if the free
+ * channels ran out.
+ */
+export function splitChannel(data: MidiData, channel: number): Array<{track: number, name?: string, to: number}> {
+    const used = new Set<number>();
+    for (const track of data.tracks) {
+        for (const event of track) {
+            if ('channel' in event) {
+                used.add(event.channel);
+            }
+        }
+    }
+    const free = [...Array(16).keys()].filter((c) => !used.has(c) && (c !== 9 || channel === 9));
+    const sharing = data.tracks
+        .map((track, index) => ({index, track}))
+        .filter(({track}) => track.some((e) => 'channel' in e && e.channel === channel));
+    const moves: Array<{track: number, name?: string, to: number}> = [];
+    for (const {index, track} of sharing.slice(1)) {
+        const to = free.shift();
+        if (to === undefined) {
+            break;
+        }
+        for (const event of track) {
+            if ('channel' in event && event.channel === channel) {
+                event.channel = to;
+            }
+        }
+        const name = track.find((e) => e.type === 'trackName');
+        moves.push({name: name && name.type === 'trackName' ? name.text : undefined, to, track: index});
+    }
+    return moves;
+}
+
 export function deleteChannel(data: MidiData, channel: number) {
     const keep: MidiEvent[][] = [];
     data.tracks.forEach((track, index) => {

@@ -133,6 +133,7 @@ export function TrackToolsMenu(props: {model: ScreenModel, at: TrackMenuPosition
     const position = positionNow(model.media) ?? 0;
     const programs = model.timeline?.programs?.[at.channel] || [];
     const allPrograms = Object.values(model.timeline?.programs || {}).reduce((n, list) => n + list.length, 0);
+    const sharedBy = model.timeline?.trackCounts?.[at.channel] ?? 1;
     // The program change to remove: the one right-clicked on the lane, else the one at the play position
     const picked = at.atMs !== undefined && props.pxPerMs ? programs.find((pc) =>
         Math.abs(pc.ms - at.atMs) * props.pxPerMs <= PROGRAM_PICK_PX) : undefined;
@@ -198,6 +199,10 @@ export function TrackToolsMenu(props: {model: ScreenModel, at: TrackMenuPosition
             stopped && programs.length > 0, editHint ?? 'The preset dropdown applies to the whole song then')}
         <div className={'dropdown-divider'}/>
         {header('Track')}
+        {sharedBy > 1 && item(`Move to free channels (${sharedBy} tracks of the file share this one)`,
+            {channel: at.channel, kind: 'splitChannel'}, stopped, editHint ?? 'Every track of the file after the ' +
+                'first gets a channel of its own, so each has its own row, fader and preset (it starts with this ' +
+                'one\'s preset)')}
         {item('Delete this track', {channel: at.channel, kind: 'deleteTrack'}, stopped, editHint ?? 'Removes the ' +
             'channel with all its notes and settings from the file (undo with Ctrl+Z)')}
         {header('Whole file')}

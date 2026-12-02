@@ -28,6 +28,7 @@ import {
 import {
     deleteChannel,
     laterProgramChanges,
+    splitChannel,
     limitVoices,
     removeProgramChanges,
     setProgramChangeAt,
@@ -163,6 +164,23 @@ async function handle(request: MidiEditRequest) {
                 return undefined;
             });
             break;
+        case 'splitChannel': {
+            let moves: ReturnType<typeof splitChannel> = [];
+            editData((data) => {
+                moves = splitChannel(data, request.channel);
+                if (moves.length === 0) {
+                    return 'No free channel left';
+                }
+                return moves.map((m) => `${m.name ?? `Track ${m.track + 1}`} -> channel ${m.to + 1}`).join(', ');
+            });
+            // The moved tracks start with the shared channel's preset
+            const mixer = getMixer();
+            const program = mixer?.getProgramFor(request.channel);
+            if (mixer && program !== undefined) {
+                moves.forEach((m) => mixer.setProgramForChannel(m.to, program));
+            }
+            break;
+        }
         case 'deleteTrack':
             editData((data) => {
                 deleteChannel(data, request.channel);

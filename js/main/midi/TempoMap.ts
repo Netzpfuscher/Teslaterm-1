@@ -128,6 +128,12 @@ export class TempoMap {
             }
         }
         Object.values(programs).forEach((list) => list.sort((a, b) => a.ms - b.ms));
+        const trackCounts: {[channel: number]: number} = {};
+        for (const track of data.tracks) {
+            const channels = new Set<number>();
+            track.forEach((e) => 'channel' in e && channels.add(e.channel));
+            channels.forEach((c) => trackCounts[c] = (trackCounts[c] ?? 0) + 1);
+        }
         for (const list of Object.values(notes)) {
             // Sort by start time (groups of NOTE_FIELDS)
             const groups: number[][] = [];
@@ -142,6 +148,7 @@ export class TempoMap {
             durationMs: this.durationMs,
             notes,
             programs,
+            trackCounts,
             tempos: this.segments.map((s) => ({bpm: 60_000_000 / s.usPerQuarter, ms: s.ms})),
         };
     }

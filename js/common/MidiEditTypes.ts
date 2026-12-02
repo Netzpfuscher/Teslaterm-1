@@ -9,6 +9,8 @@ export type MidiEditRequest =
     {kind: 'programAt', channel: number, ms: number, program: number} |
     // Removes the program change at a position (from the list in the state), or all after the start
     {kind: 'removeProgram', channel: number, ms?: number} |
+    // Several tracks of the file share this channel: all but the first move to free channels
+    {kind: 'splitChannel', channel: number} |
     // Removes a channel with all its events (a track of the file that only held it goes too)
     {kind: 'deleteTrack', channel: number} |
     // Removes the program changes after the start in all channels

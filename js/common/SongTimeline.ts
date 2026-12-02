@@ -7,6 +7,8 @@ export interface SongTimeline {
     tempos: Array<{ms: number, bpm: number}>;
     // Notes per MIDI channel as a flat list: startMs, durationMs, note, velocity, startMs, ...
     notes: {[channel: number]: number[]};
+    // Number of tracks of the file that use each MIDI channel (more than 1: they share one mixer track)
+    trackCounts?: {[channel: number]: number};
     // Program changes after the start per MIDI channel, sorted (the one at the start is the track's preset dropdown)
     programs?: {[channel: number]: Array<{ms: number, program: number}>};
     // SID songs: no tempo, `bars` are whole seconds and the ruler shows times instead of bar numbers
