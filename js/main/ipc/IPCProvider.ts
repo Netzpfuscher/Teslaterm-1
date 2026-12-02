@@ -14,6 +14,7 @@ import {CommonMenuIPC, PerCoilMenuIPC} from "./Menu";
 import {registerVMSIPC} from "./block";
 import {registerSignalIPC} from "./signals";
 import {registerMidiEditIPC} from "../midi/MidiEdits";
+import {registerShowModeIPC} from "../ShowMode";
 import {initSessionVMS} from "../vms/SessionVMS";
 import {MetersIPC} from "./Meters";
 import {ByCoilMiscIPC, CommonMiscIPC, sendCoilSync} from "./Misc";
@@ -192,5 +193,6 @@ export function init() {
     registerVMSIPC(processIPC);
     registerSignalIPC(processIPC);
     registerMidiEditIPC(processIPC);
+    registerShowModeIPC(processIPC);
     initSessionVMS();
 }

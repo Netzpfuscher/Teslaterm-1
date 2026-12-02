@@ -4,6 +4,9 @@ import {init} from "./init";
 import {saveUIConfigNow} from "./UIConfigHandler";
 import {confirmQuitWithVMS} from "./vms/SessionVMS";
 import {confirmQuitWithSongSettings} from "./midi/MidiSettingsPrompt";
+import {IPC_CONSTANTS_TO_RENDERER} from "../common/IPCConstantsToRenderer";
+import {askUser} from "./ipc/AppQuestion";
+import {isShowMode} from "./ShowMode";
 
 export let mainWindow: BrowserWindow;
 
@@ -45,7 +48,20 @@ function createWindow() {
             return;
         }
         event.preventDefault();
-        confirmQuitWithVMS()
+        if (isShowMode()) {
+            // Not even a question during a show: a note near the close button says why
+            mainWindow?.webContents.send(IPC_CONSTANTS_TO_RENDERER.closeBlocked.channel);
+            return;
+        }
+        askUser({
+            buttons: ['Quit', 'Cancel'],
+            cancelId: 1,
+            defaultId: 1,
+            detail: 'Connected coils are disconnected.',
+            message: 'Do you really want to quit Teslaterm?',
+            title: 'Quit',
+        })
+            .then(async ({response}) => response === 0 && await confirmQuitWithVMS())
             .then(async (ok) => ok && await confirmQuitWithSongSettings())
             .then((ok) => {
                 if (ok) {

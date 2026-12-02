@@ -94,6 +94,9 @@ function killedReasonText(killed: CoilInfo[]) {
     return lines.length > 0 ? '. Faults: ' + lines.join('; ') : '';
 }
 
+// Leaving show mode needs a hold, so it isn't left by accident
+const SHOW_OFF_MS = 1000;
+
 export function TopBar(props: TopBarProps) {
     const {model} = props;
     // Live mode needs a MIDI input: the MIDI devices of this computer or network MIDI (advanced options)
@@ -196,6 +199,24 @@ export function TopBar(props: TopBarProps) {
                 'a MIDI keyboard or program on this computer (or network MIDI), mixed per channel; songs don\'t play ' +
                 'meanwhile')}
         </div>
+        {model.showMode ?
+            <HoldButton
+                holdMs={SHOW_OFF_MS}
+                className={'tt-bar-btn tt-show-on'}
+                hint={'Show mode is on: settings, files, editing and closing Teslaterm are locked; volume, duty, the ' +
+                    'mix, the player and TR work. Hold to switch it off.'}
+                placement={'bottom'}
+                label={'Show mode on'}
+                onTooShort={() => model.flash('Hold the button to leave show mode')}
+                onComplete={() => model.setShowMode(false)}
+            ><Icon name={'lock-fill'}/>Show</HoldButton> :
+            <Hint placement={'bottom'} hint={'Show mode: locks settings, files, editing and closing Teslaterm, so ' +
+                'nothing risky can happen by accident during a show. Volume, duty, the mix, the player and TR keep ' +
+                'working.'}>
+                <button type={'button'} className={'tt-bar-btn'} onClick={() => model.setShowMode(true)}>
+                    <Icon name={'unlock'}/>Show
+                </button>
+            </Hint>}
         {modeMessage && <span className={'tt-inline-msg'}>Stop playback/TR before switching mode</span>}
         <div className={'tt-spacer'}/>
         {props.alarmBell}
@@ -258,10 +279,10 @@ export function TopBar(props: TopBarProps) {
             </Dropdown.Item>
             <Dropdown.Divider/>
             {props.backToConnect ?
-                <Dropdown.Item as={'button'} onClick={props.backToConnect}>
+                <Dropdown.Item as={'button'} onClick={props.backToConnect} disabled={model.showMode}>
                     <Icon name={'box-arrow-left'}/> Back to the connection screen
                 </Dropdown.Item> :
-                <Dropdown.Item as={'button'} onClick={props.disconnectAll}>
+                <Dropdown.Item as={'button'} onClick={props.disconnectAll} disabled={model.showMode}>
                     <Icon name={'plug'}/> Disconnect all coils
                 </Dropdown.Item>}
         </TTDropdown>

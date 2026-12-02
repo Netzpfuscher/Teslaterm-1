@@ -8,6 +8,7 @@ import {FirmwareFiletype, handleBootloaderFileDrop} from "../connection/state/Bo
 import {isMediaFile} from "../media/media_player";
 import * as media_player from "../media/media_player";
 import {readShowBundle} from "../media/mixer/ShowBundle";
+import {refusedInShowMode} from "../ShowMode";
 import {loadVMS} from "./block";
 import {ipcs, MainIPC} from "./IPCProvider";
 
@@ -18,7 +19,7 @@ export class FileUploadIPC {
             const loadedZip: JSZip = await loadZipSafely(file.bytes);
             const fileNames = Object.keys(loadedZip.files);
             const scriptName = FileUploadIPC.findScriptName(fileNames);
-            if (scriptName !== undefined) {
+            if (scriptName !== undefined && !refusedInShowMode('Loading a script')) {
                 await ipcs.scripting.loadScript(loadedZip, scriptName);
             }
             // A show bundle (playlist + songs + settings) or any zip with MIDI/SID files
@@ -29,9 +30,13 @@ export class FileUploadIPC {
                 ipcs.misc.openGenericToast('Open', `${file.name} contains no songs and no script`, ToastSeverity.warning);
             }
         } else if (extension === FirmwareFiletype.ud3 || extension === FirmwareFiletype.fibernet) {
-            await handleBootloaderFileDrop(extension, file);
+            if (!refusedInShowMode('A firmware update')) {
+                await handleBootloaderFileDrop(extension, file);
+            }
         } else if (isVMSFileName(file.name)) {
-            loadVMS(file);
+            if (!refusedInShowMode('Loading VMS presets')) {
+                loadVMS(file);
+            }
         } else {
             await media_player.loadMediaFile(file);
         }

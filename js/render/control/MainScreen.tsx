@@ -84,6 +84,8 @@ export function isTyping(target: EventTarget | null) {
 }
 
 let lastPlayMode: PlayMode = 'music';
+let lastShowMode = false;
+const CLOSE_NOTE_MS = 4000;
 
 /** The play mode of the main screen (also while another screen, e.g. the VMS editor, is shown) */
 export function currentPlayMode() {
@@ -111,6 +113,19 @@ export function MainScreen(props: MainScreenProps) {
         actions.setPlayMode(mode === 'tr' ? 'tr' : 'music');
         actions.setLiveMode(mode === 'live');
     }, [mode]);
+    // Show mode: kept like the play mode while another screen is shown
+    const [showMode, setShowModeState] = useState(() => lastShowMode);
+    const setShowMode = (on: boolean) => {
+        lastShowMode = on;
+        setShowModeState(on);
+    };
+    useEffect(() => processIPC.send(IPC_CONSTANTS_TO_MAIN.setShowMode, showMode), [showMode]);
+    // Closing was refused in show mode: a short note near the close button
+    const [closeNote, setCloseNote] = useState(false);
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.closeBlocked, () => {
+        setCloseNote(true);
+        window.setTimeout(() => setCloseNote(false), CLOSE_NOTE_MS);
+    });
     const [tab, setTab] = useState<TabKey>('play');
     const [media, setMedia] = useState<MediaState>(EMPTY_MEDIA);
     const [mixer, setMixer] = useState<MixerSnapshot>(EMPTY_MIXER);
@@ -313,6 +328,8 @@ export function MainScreen(props: MainScreenProps) {
         media,
         mixer,
         mode,
+        setShowMode,
+        showMode,
         openTab,
         setMasterDuty,
         setMasterOntime,
@@ -510,6 +527,9 @@ export function MainScreen(props: MainScreenProps) {
             (alarmsPinned && !standard ? ' tt-pin-left' : '') + (gaugesPinned && !standard ? ' tt-pin-right' : '')}
         ref={mainDiv}
     >
+        {closeNote && <div className={'tt-close-note'} role={'status'}>
+            Show mode is on, so Teslaterm can't be closed. Hold the Show button to leave show mode first.
+        </div>}
         {/* Full width above the side panels, so its buttons don't move when a panel is pinned */}
         <TopBar
             model={model}

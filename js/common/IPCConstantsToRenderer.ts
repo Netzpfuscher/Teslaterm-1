@@ -26,6 +26,8 @@ function makeKey<Type>(channel: string): IPCToRendererKey<Type> {
 export const IPC_CONSTANTS_TO_RENDERER = {
     // Track tools state: undo / redo, unsaved changes, sustain off (common/MidiEditTypes.ts)
     midiEditState: makeKey<MidiEditState>('midi-edit-state'),
+    // Closing the window was refused (show mode): a short note near the close button
+    closeBlocked: makeKey<undefined>('close-blocked'),
     // A question for the user, shown in Teslaterm's own dialog (common/AppQuestion.ts)
     askQuestion: makeKey<AppQuestion>('ask-question'),
     centralTab: {

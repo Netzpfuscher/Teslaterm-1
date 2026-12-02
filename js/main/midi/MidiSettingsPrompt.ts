@@ -1,4 +1,5 @@
 import {askUser} from "../ipc/AppQuestion";
+import {isShowMode} from "../ShowMode";
 import {dismissUnsavedMidiSettings, getUnsavedMidiSettings, PendingMidiSettings, writeMidiSettings} from "./midi_file";
 
 /*
@@ -52,6 +53,10 @@ async function handle(pending: PendingMidiSettings, answer: 'save' | 'discard' |
  * itself); the answer applies to the old song.
  */
 export function askAboutUnsavedSongSettings() {
+    // No questions popping up during a show (Teslaterm keeps the settings either way)
+    if (isShowMode()) {
+        return;
+    }
     const pending = getUnsavedMidiSettings();
     if (!pending || asking) {
         return;

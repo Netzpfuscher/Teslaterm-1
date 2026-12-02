@@ -6,6 +6,7 @@ import {MediaFileType, PlayerActivity} from "../../common/MediaTypes";
 import {MidiEditRequest, MidiEditState} from "../../common/MidiEditTypes";
 import {ipcs, MainIPC} from "../ipc/IPCProvider";
 import {mainWindow} from "../main_electron";
+import {refusedInShowMode} from "../ShowMode";
 import {media_state} from "../media/media_player";
 import {getDefaultVolumes, setSongSustainOff} from "../UIConfigHandler";
 import {buildControllerMessage} from "./MidiMessages";
@@ -114,6 +115,9 @@ async function saveAs() {
 }
 
 async function handle(request: MidiEditRequest) {
+    if (refusedInShowMode('Editing tracks')) {
+        return;
+    }
     switch (request.kind) {
         case 'transpose':
             editData((data) => {

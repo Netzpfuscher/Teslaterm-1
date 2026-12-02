@@ -2,6 +2,7 @@ import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER, SongListData} from "../../common/IPCConstantsToRenderer";
 import {AllFaders, MixerLayer, MixerSnapshot} from "../../common/MixerTypes";
 import {getMixer} from "../connection/connection";
+import {refusedInShowMode} from "../ShowMode";
 import {askAboutUnsavedSongSettings} from "../midi/MidiSettingsPrompt";
 import {setSidSubtune} from "../sid/sid";
 import {saveShowBundle} from "./SaveShow";
@@ -31,8 +32,12 @@ export class MixerIPC {
         processIPC.on(playback.step, (step) => getMixer()?.stepNextSong(step));
         processIPC.on(IPC_CONSTANTS_TO_MAIN.songSettingsCheckpoint, () => askAboutUnsavedSongSettings());
         processIPC.onAsync(playback.loadNext, async () => getMixer()?.loadNextSong());
-        processIPC.on(playback.clear, () => getMixer()?.clearPlaylist());
-        processIPC.onAsync(playback.remove, async (index) => getMixer()?.removeFromPlaylist(index));
+        processIPC.on(playback.clear, () => !refusedInShowMode('Clearing the playlist') && getMixer()?.clearPlaylist());
+        processIPC.onAsync(playback.remove, async (index) => {
+            if (!refusedInShowMode('Removing songs')) {
+                await getMixer()?.removeFromPlaylist(index);
+            }
+        });
         processIPC.on(playback.move, ([from, to]) => getMixer()?.movePlaylistEntry(from, to));
         processIPC.on(playback.setEndMode, (mode) => getMixer()?.setEndOfSongMode(mode));
         processIPC.on(playback.setLoop, (loop) => getMixer()?.setLoop(loop));

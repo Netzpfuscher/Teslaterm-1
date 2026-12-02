@@ -2369,6 +2369,14 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
 .tt-program.tt-program-changed { border-color: var(--tt-accent); }
 .tt-midi-file-bar { display: flex; align-items: center; gap: 6px; padding: 4px 2px; }
 
+/* Show mode button while on, and the note near the close button when closing was refused */
+.tt-bar-btn.tt-show-on { color: var(--tt-accent-text); border-color: var(--tt-accent); }
+.tt-close-note {
+    position: fixed; top: 6px; right: 8px; z-index: 2000; max-width: 320px; padding: 8px 12px; border-radius: 8px;
+    background: var(--tt-surface-2); border: 1px solid var(--tt-accent); color: var(--tt-text-strong);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); font-size: 13px;
+}
+
 /* Live mode: the MIDI input chooser */
 .tt-live-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 2px 10px; }
 .tt-live-select.form-select { width: auto; min-width: 200px; max-width: 320px; }

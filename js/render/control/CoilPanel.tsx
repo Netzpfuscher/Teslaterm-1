@@ -69,7 +69,7 @@ export function CoilPanel(props: CoilPanelProps) {
         state={!connected ? 'nolink' : isArmed(coil) && model.firing(coil) ? 'live' : 'idle'}
     />;
     const terminal = <div className={'tt-console-wrap'}>
-        <Terminal coil={coil.id} disabled={!connected}/>
+        <Terminal coil={coil.id} disabled={!connected || model.showMode}/>
         <div className={'tt-note'}>
             Type UD3 commands here ("help" lists them). ↑ / ↓ go through earlier commands, Tab completes a command or
             parameter name; both are handled by the UD3 itself.
@@ -134,7 +134,7 @@ export function CoilPanel(props: CoilPanelProps) {
                 <button
                     type={'button'}
                     className={'btn btn-outline-secondary'}
-                    disabled={!connected}
+                    disabled={!connected || model.showMode}
                     onClick={() => actions.requestSettings(coil.id)}
                 ><Icon name={'gear'}/> Settings</button>
             </Hint>
@@ -144,7 +144,7 @@ export function CoilPanel(props: CoilPanelProps) {
                 <button
                     type={'button'}
                     className={'btn btn-outline-secondary' + (props.eepromDirty ? ' tt-btn-dirty' : '')}
-                    disabled={!connected}
+                    disabled={!connected || model.showMode}
                     onClick={() => {
                         actions.saveEEPROM(coil.id);
                         props.setEepromDirty(false);
@@ -152,12 +152,12 @@ export function CoilPanel(props: CoilPanelProps) {
                     }}
                 >{props.eepromDirty && <span className={'tt-dirty-dot'}/>}Save to EEPROM</button>
             </Hint>
-            {connectionButton}
+            {!model.showMode && connectionButton}
         </div>
         <div className={'tt-subtabs'}>
             {subTab('scope', 'graph-up', 'Scope')}
             {subTab('console', 'terminal', 'Console')}
-            {subTab('quick', 'sliders2', 'Quick settings')}
+            {!model.showMode && subTab('quick', 'sliders2', 'Quick settings')}
             {subTab('signals', 'activity', 'Signals')}
             {coil.ud.isQCW && subTab('qcw', 'sliders', 'QCW')}
             <span className={'tt-spacer'}/>
@@ -201,7 +201,7 @@ export function CoilPanel(props: CoilPanelProps) {
             {sub === 'signals' && (isConnected(coil) ?
                 <SignalPanel coil={coil.id} active={props.visible}/> :
                 <div className={'tt-empty-note'}>Connect to {coilName(coil)} to see its signals.</div>)}
-            {sub === 'quick' && <QuickSettingsPanel
+            {sub === 'quick' && !model.showMode && <QuickSettingsPanel
                 coil={coil}
                 visible={props.visible}
                 onPending={(pending) => quickPending.current = pending}

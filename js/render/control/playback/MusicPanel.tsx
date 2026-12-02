@@ -219,7 +219,7 @@ export function Playlist(props: {model: ScreenModel, openFiles: () => any, overl
                     type={'button'}
                     className={'tt-small-btn'}
                     aria-label={'Clear playlist'}
-                    disabled={songs.songs.length === 0}
+                    disabled={songs.songs.length === 0 || props.model.showMode}
                     onClick={clearAll}
                 ><Icon name={'x-circle'}/></button>
             </Hint>
@@ -305,7 +305,7 @@ export function Playlist(props: {model: ScreenModel, openFiles: () => any, overl
                     {(current || next) && <span className={'tt-song-tag' + (current ? ' tt-song-tag-current' : '')}>
                         {current ? (playing ? 'PLAYING' : 'LOADED') : 'NEXT'}
                     </span>}
-                    {showTools && <span className={'tt-song-delete-wrap'}>
+                    {showTools && !props.model.showMode && <span className={'tt-song-delete-wrap'}>
                         <HoldButton
                             holdMs={1500}
                             className={'tt-song-delete'}
@@ -665,7 +665,7 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
             'program at the start, before the first change.') + ' Right-click the track to add or remove program ' +
         'changes.';
     const openMenu = (ev: React.MouseEvent) => {
-        if (midiChannel === undefined) {
+        if (midiChannel === undefined || model.showMode) {
             return;
         }
         ev.preventDefault();
@@ -1060,7 +1060,7 @@ export function MusicPanel(props: MusicPanelProps) {
     const {model} = props;
     const config = useContext(UIConfigContext);
     // Undo / redo / save of the loaded MIDI file (track tools)
-    useMidiEditHotkeys(model.media.type === MediaFileType.midi);
+    useMidiEditHotkeys(model.media.type === MediaFileType.midi && !model.showMode);
     const [picker, openFiles] = useFilePicker();
     const narrow = useWindowWidth() < NARROW_WIDTH;
     const [listOpen, setListOpen] = useState(false);
@@ -1081,22 +1081,25 @@ export function MusicPanel(props: MusicPanelProps) {
     const [vmsWarningOff, setVmsWarningOff] = useState(false);
     const isSid = model.media.type === MediaFileType.sid_dmp || model.media.type === MediaFileType.sid_emulated;
     const hasSong = model.media.type !== MediaFileType.none;
-    const railButton = (icon: string, label: string, hint: string, onClick: () => any, active = false) =>
+    const railButton = (icon: string, label: string, hint: string, onClick: () => any, active = false,
+                        disabled = false) =>
         <Hint hint={hint} placement={'right'}>
-            <button type={'button'} className={'tt-rail-btn' + (active ? ' tt-rail-btn-on' : '')} onClick={onClick}>
+            <button type={'button'} className={'tt-rail-btn' + (active ? ' tt-rail-btn-on' : '')} onClick={onClick}
+                disabled={disabled}>
                 <Icon name={icon}/>{label}
             </button>
         </Hint>;
     return <div className={'tt-music'}>
         {picker}
         <div className={'tt-rail'}>
-            {railButton('sliders2-vertical', 'VMS', 'Edit the VMS sound presets', () => {
+            {railButton('sliders2-vertical', 'VMS', model.showMode ? 'The VMS editor is locked in show mode' :
+                'Edit the VMS sound presets', () => {
                 if (isSid && !vmsWarningOff) {
                     setVmsWarning(!vmsWarning);
                 } else {
                     props.openVMSEditor();
                 }
-            })}
+            }, false, model.showMode)}
             {overlayList && railButton(
                 'music-note-list', 'List', 'Show the playlist', () => setListOpen(!listOpen),
                 listOpen,
@@ -1133,7 +1136,7 @@ export function MusicPanel(props: MusicPanelProps) {
                 <TrackList {...props}/>
             </> : hasSong ? <>
                 <Transport model={model}/>
-                {model.media.type === MediaFileType.midi && <MidiFileBar/>}
+                {model.media.type === MediaFileType.midi && !model.showMode && <MidiFileBar/>}
                 <TrackList {...props}/>
             </> : <div className={'tt-load-card'}>
                 <Icon name={'music-note-beamed'} className={'tt-load-icon'}/>

@@ -26,6 +26,9 @@ export interface AlarmEntry {
 /** State and helpers shared by all parts of the main screen */
 export interface ScreenModel {
     coils: CoilInfo[];
+    // Show mode: changes that could go wrong during a show are locked (main/ShowMode.ts)
+    showMode: boolean;
+    setShowMode: (on: boolean) => any;
     single: boolean;
     ui: (coil: CoilID) => CoilUIState;
     setUI: (coil: CoilID, patch: Partial<CoilUIState>) => any;
