@@ -2,6 +2,7 @@ import {IPC_CONSTANTS_TO_RENDERER} from "../../common/IPCConstantsToRenderer";
 import {SongTimeline} from "../../common/SongTimeline";
 import {TempoMap} from "./TempoMap";
 import fs from "fs";
+import * as path from "path";
 import {MidiData, MidiEvent, parseMidi, writeMidi} from "midi-file";
 import {DroppedFile} from "../../common/IPCConstantsToMain";
 import {ChannelID, ToastSeverity} from "../../common/IPCConstantsToRenderer";
@@ -43,6 +44,17 @@ interface MIDIStoredMixerState {
     channelPrograms: string[];
     channelPans?: number[];
     coils?: StoredCoil[];
+    cueMs?: number;
+    stopMs?: number;
+}
+
+/** Changed song settings that can be written into a MIDI file (asked first, see MidiSettingsPrompt.ts) */
+export interface PendingMidiSettings {
+    source: string;
+    name: string;
+    midi: MidiData;
+    state: MIDIStoredMixerState;
+    json: string;
 }
 
 const META_PREFIX = 'ud3_teslaterm__';
@@ -128,12 +140,13 @@ function findStoredCoil(stored: StoredCoil[], coil: CoilIdentity): {entry: Store
     return byName ? {byName: true, entry: byName} : undefined;
 }
 
-// Last stored settings written to / read from the current file, to only write the file when something changed
-let lastStoredJson: string | undefined;
+// The current song's settings as the file holds them (loaded or last saved; JSON): different now = unsaved changes
+let savedJson: string | undefined;
 
-export async function writeMidiWithMixerState() {
+/** The settings of the loaded MIDI song as they would be stored in its file */
+function currentStoredState(): MIDIStoredMixerState | undefined {
     if (!currentMidiSource || !currentMidiFile) {
-        return;
+        return undefined;
     }
     const mixerData = getDefaultVolumes(media_state.settingsKey);
     const previous = getStoredMixerData(currentMidiFile);
@@ -152,33 +165,62 @@ export async function writeMidiWithMixerState() {
             coils.push(entry);
         }
     }
-    const state: MIDIStoredMixerState = {
+    return {
         channelPans: mixerData.channelPans,
         channelPrograms: mixerData.channelPrograms,
         channelVolumes: mixerData.masterSettings.channelSettings,
         coils,
+        cueMs: mixerData.cueMs,
         masterVolume: mixerData.masterSettings.masterSetting,
+        stopMs: mixerData.stopMs,
     };
-    const json = JSON.stringify(state);
-    if (json === lastStoredJson) {
-        return;
+}
+
+/** The loaded MIDI song's settings if they differ from what its file holds, else undefined */
+export function getUnsavedMidiSettings(): PendingMidiSettings | undefined {
+    const state = currentStoredState();
+    if (!state) {
+        return undefined;
     }
-    const withMixer = addStoredMixerData(currentMidiFile, state);
+    const json = JSON.stringify(state);
+    if (json === savedJson) {
+        return undefined;
+    }
+    return {json, midi: currentMidiFile, name: path.basename(currentMidiSource), source: currentMidiSource, state};
+}
+
+/** Writes settings into their MIDI file (also for a song that isn't loaded any more) */
+export async function writeMidiSettings(pending: PendingMidiSettings) {
+    const withMixer = addStoredMixerData(pending.midi, pending.state);
     const newBytes = Buffer.from(writeMidi(withMixer));
     // Never write a file that can't be read back
     parseMidi(newBytes);
-    const temp = currentMidiSource + '.tt-tmp';
+    const temp = pending.source + '.tt-tmp';
     await fs.promises.writeFile(temp, newBytes);
-    await fs.promises.rename(temp, currentMidiSource);
-    currentMidiFile = withMixer;
-    lastStoredJson = json;
+    await fs.promises.rename(temp, pending.source);
+    if (pending.source === currentMidiSource) {
+        currentMidiFile = withMixer;
+        savedJson = pending.json;
+    }
+}
+
+/** "Don't save": the file keeps its settings, and this is not asked again until the settings change again */
+export function dismissUnsavedMidiSettings(pending: PendingMidiSettings) {
+    if (pending.source === currentMidiSource) {
+        savedJson = pending.json;
+    }
 }
 
 function applyMixerStateFromMIDI(state: SavedMixerState, midi: MidiData) {
     const midiData = getStoredMixerData(midi);
-    lastStoredJson = midiData ? JSON.stringify(midiData) : undefined;
     if (!midiData) {
         return;
+    }
+    if (midiData.cueMs !== undefined) {
+        state.cueMs = midiData.cueMs;
+    }
+    if (midiData.stopMs !== undefined) {
+        state.stopMs = midiData.stopMs;
     }
     (midiData.channelPrograms || []).forEach((program, channel) => {
         if (program) {
@@ -352,6 +394,9 @@ export async function loadMidiFile(file: DroppedFile) {
     );
     getMixer()?.setFilePans(findFilePans(currentMidiFile));
     ipcs.misc.updateMediaInfo();
+    // What the file holds now: changes from here on are unsaved
+    const loaded = currentStoredState();
+    savedJson = loaded ? JSON.stringify(loaded) : undefined;
 }
 
 /** The first pan (CC 10) of every channel in the file */

@@ -21,7 +21,6 @@ import {CachedCoil, CoilMixerState, CoilSettings, FullUIConfig, SavedMixerState,
 import {getOptionalUD3Connection} from "./connection/connection";
 import {getDefaultSerialPortForConfig} from "./connection/types/SerialCommon";
 import {ipcs} from "./ipc/IPCProvider";
-import {writeMidiWithMixerState} from "./midi/midi_file";
 
 
 let uiConfig: FullUIConfig | undefined;
@@ -179,9 +178,7 @@ export function saveUIConfigNow() {
             fs.writeFile(FILENAME, content, () => {});
         }
         configDirty = false;
-        // The song's settings always go into the MIDI file too (only written if they changed)
-        writeMidiWithMixerState()
-            .catch((e) => console.error('Failed to save mixer settings to MIDI', e));
+        // The song's settings only go into the MIDI file after asking (midi/MidiSettingsPrompt.ts)
     }
 }
 

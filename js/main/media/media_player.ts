@@ -15,6 +15,7 @@ import {getUD3State} from "../connection/telemetry/UD3State";
 import {sleep} from "../../common/helper";
 import {IPCCollection, ipcs, processIPC} from "../ipc/IPCProvider";
 import {CommonMenuIPC} from "../ipc/Menu";
+import {askAboutUnsavedSongSettings} from "../midi/MidiSettingsPrompt";
 import {clearMidiFile, currentMidiFile, guessMicrosecondsPerQuarter, loadMidiFile} from "../midi/midi_file";
 import * as scripting from "../scripting";
 import {clearSidFile, loadSidFile} from "../sid/sid";
@@ -414,6 +415,8 @@ export function isMediaFile(filename: string): boolean {
 }
 
 export async function loadMediaFile(file: DroppedFile): Promise<void> {
+    // The settings of the song loaded so far: save them into its file? (asked, doesn't hold up loading)
+    askAboutUnsavedSongSettings();
     if (media_state.state === PlayerActivity.playing) {
         media_state.stopPlaying();
     }
