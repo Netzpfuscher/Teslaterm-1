@@ -152,6 +152,32 @@ export class MixerState {
         }
     }
 
+    /**
+     * Sends every track's state to the coils again: volume per coil (incl. mute and solo), pan and program. The UD3
+     * resets all of them on a MIDI panic (MidiProcessor_resetMidi), which Teslaterm sends on stop, pause and jumps; so
+     * this runs before MIDI playback starts, continues or jumps.
+     */
+    public async resendChannelState() {
+        if (media_state.type !== MediaFileType.midi) {
+            return;
+        }
+        const sends: Array<Promise<any>> = [];
+        for (const channel of this.volumes.getChannelMap()) {
+            const program = getForcedProgram() ?? this.programByVoice.get(channel);
+            if (program !== undefined) {
+                sends.push(sendProgramChange(channel, program));
+            }
+            const pan = this.panByVoice.get(channel);
+            if (pan !== undefined) {
+                sends.push(sendPan(channel, pan));
+            }
+            forEachCoil((coil) => {
+                sends.push(sendVolume(coil, channel, this.volumes.getCoilVoiceMultiplier(coil, channel) * 100));
+            });
+        }
+        await Promise.all(sends);
+    }
+
     public getVolumeMultiplier(coil: CoilID, channel: ChannelID) {
         return this.volumes.getCoilVoiceMultiplier(coil, channel);
     }

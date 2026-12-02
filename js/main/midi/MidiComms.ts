@@ -2,7 +2,7 @@ import {MidiEvent} from "midi-file";
 import {CoilID} from "../../common/constants";
 import {ChannelID} from "../../common/IPCConstantsToRenderer";
 import {PlayerActivity} from "../../common/MediaTypes";
-import {forEachCoilAsync, getConnectionState, isMulticoil} from "../connection/connection";
+import {forEachCoilAsync, getConnectionState, getMixer, isMulticoil} from "../connection/connection";
 import {Connected} from "../connection/state/Connected";
 import {ipcs} from "../ipc/IPCProvider";
 import {checkTransientDisabled, media_state} from "../media/media_player";
@@ -18,8 +18,14 @@ import {maybeRedirectEvent} from "./MidiRedirector";
 
 export let activeMidiPlayer: MidiPlayer;
 
+/** The track state (volumes incl. mute / solo, pan, program) again: the MIDI panic on stop / pause reset it */
+async function resendTrackState() {
+    await getMixer()?.resendChannelState().catch((e) => console.error('Sending the track state', e));
+}
+
 export async function startCurrentMidiFile() {
     const startAt = media_state.takeStartPosition();
+    await resendTrackState();
     activeMidiPlayer = new MidiPlayer(
         currentMidiFile,
         currentTempoMap,
@@ -46,11 +52,30 @@ export const midiControls = {
         stopMidiOutput();
     },
     position: () => activeMidiPlayer?.positionMs() ?? 0,
-    resume: () => activeMidiPlayer?.resume(),
+    resume: () => {
+        const player = activeMidiPlayer;
+        void resendTrackState().then(() => {
+            if (player === activeMidiPlayer) {
+                player?.resume();
+            }
+        });
+    },
     seek: (ms: number) => {
-        // Notes that were on would hang otherwise; the player then sends the channel state at the new position
+        // Notes that were on would hang otherwise; the panic also resets the track state, so that is sent again
+        // before the player sends the file's channel state at the new position
         stopMidiOutput();
-        activeMidiPlayer?.seek(ms);
+        if (activeMidiPlayer?.isPlaying()) {
+            const player = activeMidiPlayer;
+            player.pause();
+            void resendTrackState().then(() => {
+                if (player === activeMidiPlayer) {
+                    player.seek(ms);
+                    player.resume();
+                }
+            });
+        } else {
+            activeMidiPlayer?.seek(ms);
+        }
     },
 };
 
