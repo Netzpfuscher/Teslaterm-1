@@ -12,6 +12,7 @@ export enum UD3MinIDs {
     // TODO handle in flight recording
     EVENT = 40,
     VMS = 43,
+    SIGNALS = 45,
 }
 
 export const SYNTH_CMD_FLUSH = 0x01;
@@ -39,3 +40,7 @@ export function parseEventInfo(fullMinPacket: number[]) {
         ],
     };
 }
+
+
+export const SIGNAL_CMD = Object.freeze({METADATA: 1, STREAM: 2});
+export const SIGNAL_RSP = Object.freeze({METADATA: 0x80, METADATA_END: 0x81, VALUES: 0x82});

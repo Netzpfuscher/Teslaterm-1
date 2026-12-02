@@ -9,11 +9,15 @@ import {ipcs} from "../ipc/IPCProvider";
 const FRAME_TIMEOUT_MS = 3000;
 
 /** Sends the presets to the coil. Rejects if a frame isn't acknowledged (connection lost, coil not answering). */
-export async function sendBlocks(programs: FullVMSData, connection: UD3Connection) {
-    await sendVMSFramesToUD(connection, buildVMSMessages(programs));
+export async function sendBlocks(
+    programs: FullVMSData, connection: UD3Connection, onProgress?: (current: number, total: number) => void,
+) {
+    await sendVMSFramesToUD(connection, buildVMSMessages(programs), onProgress);
 }
 
-export async function sendVMSFramesToUD(connection: UD3Connection, messages: Buffer[]) {
+export async function sendVMSFramesToUD(
+    connection: UD3Connection, messages: Buffer[], onProgress?: (current: number, total: number) => void,
+) {
     const showToast = (message: string) => {
         ipcs.coilMisc(connection.getCoil()).openToast('VMS progress', message, ToastSeverity.info, 'vms-progress');
     };
@@ -22,6 +26,7 @@ export async function sendVMSFramesToUD(connection: UD3Connection, messages: Buf
             showToast(`Transmitting frame ${i + 1} of ${messages.length}`);
         }
         await withTimeout(connection.sendVMSFrame(messages[i]), FRAME_TIMEOUT_MS, `VMS frame ${i + 1}`);
+        onProgress?.(i + 1, messages.length);
     }
     showToast(`Transmitted ${messages.length} frames`);
 }

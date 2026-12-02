@@ -1,5 +1,6 @@
 import {randomBytes} from "crypto";
 import {CoilID, FEATURE_MINSID, FEATURE_NOTELEMETRY} from "../../../common/constants";
+import {SignalMetadata, SignalStatePayload, SignalValue} from "../../../common/SignalTypes";
 import {FlightEventType} from "../../../common/FlightRecorderTypes";
 import {convertBufferToString, withTimeout} from "../../../common/helper";
 import {SynthType} from "../../../common/MediaTypes";
@@ -21,9 +22,14 @@ import {
     EVENT_GET_INFO,
     MIN_HANDSHAKE_VERSION,
     parseEventInfo,
+    SIGNAL_CMD,
+    SIGNAL_RSP,
     SYNTH_CMD_FLUSH,
     UD3MinIDs,
 } from "./UD3MINConstants";
+
+const VMS_READBACK_COMMAND = 0x10;
+const VMS_READBACK_TIMEOUT_MS = 30000;
 
 // MIN handshake (new UD3 firmware): tries and time per try. Older firmware never answers, so this is also how long
 // connecting to it takes longer.
@@ -50,6 +56,20 @@ export abstract class MinConnection extends BootloadableConnection {
     private handshakeResolve: (() => void) | undefined;
     private handshakeReject: ((error: Error) => void) | undefined;
     private handshakeTimer: NodeJS.Timeout | undefined;
+    private vmsReadback?: {
+        frames: Buffer[];
+        resolve: (frames: Buffer[]) => void;
+        reject: (error: Error) => void;
+        timer: NodeJS.Timeout;
+    };
+
+    private signalMetadata = new Map<number, SignalMetadata>();
+    private signalValues = new Map<number, number>();
+    private signalListeners = new Set<(state: SignalStatePayload) => void>();
+    private signalQueryPromise: Promise<SignalMetadata[]> | undefined;
+    private signalQueryResolve: ((metadata: SignalMetadata[]) => void) | undefined;
+    private signalQueryReject: ((error: Error) => void) | undefined;
+    private signalQueryTimer: NodeJS.Timeout | undefined;
 
     protected constructor(coil: CoilID) {
         super(coil);
@@ -79,6 +99,22 @@ export abstract class MinConnection extends BootloadableConnection {
     }
 
     public releaseResources() {
+        if (this.vmsReadback) {
+            clearTimeout(this.vmsReadback.timer);
+            this.vmsReadback.reject(new Error('Connection released during VMS readback'));
+            this.vmsReadback = undefined;
+        }
+        if (this.signalQueryTimer) {
+            clearTimeout(this.signalQueryTimer);
+            this.signalQueryTimer = undefined;
+        }
+        if (this.signalQueryReject) {
+            this.signalQueryReject(new Error('Connection released during signal query'));
+            this.signalQueryResolve = undefined;
+            this.signalQueryReject = undefined;
+            this.signalQueryPromise = undefined;
+        }
+        this.signalListeners.clear();
         this.min_wrapper = undefined;
     }
 
@@ -102,6 +138,149 @@ export abstract class MinConnection extends BootloadableConnection {
     public async sendVMSFrame(data: Buffer) {
         if (this.min_wrapper) {
             await this.min_wrapper.enqueueFrame(UD3MinIDs.VMS, data);
+        }
+    }
+
+    /** Request the upload-compatible VMS block/map/flush stream from the coil. */
+    public async readVMSFrames(): Promise<Buffer[]> {
+        if (this.vmsReadback) {
+            throw new Error('A VMS readback is already in progress');
+        }
+        if (!this.min_wrapper) {
+            throw new Error('VMS readback requires an active MIN connection');
+        }
+        return new Promise<Buffer[]>((resolve, reject) => {
+            const timer = setTimeout(() => {
+                this.vmsReadback = undefined;
+                reject(new Error('Timed out waiting for VMS readback'));
+            }, VMS_READBACK_TIMEOUT_MS);
+            this.vmsReadback = {frames: [], reject, resolve, timer};
+            this.min_wrapper.enqueueFrame(UD3MinIDs.VMS, Buffer.from([VMS_READBACK_COMMAND])).catch((error) => {
+                clearTimeout(timer);
+                this.vmsReadback = undefined;
+                reject(error);
+            });
+        });
+    }
+
+    /** Current metadata/value snapshot for an open signal-state view. */
+    public getSignalSnapshot(): SignalStatePayload {
+        return {
+            coil: this.getCoil(),
+            metadata: [...this.signalMetadata.values()].sort((a, b) => a.id - b.id),
+            values: [...this.signalValues.entries()].map(([id, value]) => ({id, value})).sort((a, b) => a.id - b.id),
+        };
+    }
+
+    public onSignalState(listener: (state: SignalStatePayload) => void) {
+        this.signalListeners.add(listener);
+        return () => this.signalListeners.delete(listener);
+    }
+
+    /** Ask the coil for the hardware signal metadata. */
+    public async querySignals(timeoutMs: number = 5000): Promise<SignalMetadata[]> {
+        if (this.signalQueryPromise) {
+            return this.signalQueryPromise;
+        }
+        if (!this.min_wrapper) {
+            throw new Error('Signal metadata requires an active MIN connection');
+        }
+        this.signalMetadata.clear();
+        this.signalQueryPromise = new Promise<SignalMetadata[]>((resolve, reject) => {
+            this.signalQueryResolve = resolve;
+            this.signalQueryReject = reject;
+            this.signalQueryTimer = setTimeout(() => {
+                this.signalQueryResolve = undefined;
+                this.signalQueryReject = undefined;
+                this.signalQueryPromise = undefined;
+                reject(new Error('Timed out waiting for signal metadata'));
+            }, timeoutMs);
+            this.min_wrapper.enqueueFrame(UD3MinIDs.SIGNALS, [SIGNAL_CMD.METADATA]).catch((error) => {
+                clearTimeout(this.signalQueryTimer);
+                this.signalQueryTimer = undefined;
+                this.signalQueryResolve = undefined;
+                this.signalQueryReject = undefined;
+                this.signalQueryPromise = undefined;
+                reject(error);
+            });
+        });
+        return this.signalQueryPromise;
+    }
+
+    public async setSignalStreaming(enabled: boolean): Promise<void> {
+        if (!this.min_wrapper) {
+            return;
+        }
+        await this.min_wrapper.enqueueFrame(UD3MinIDs.SIGNALS, [SIGNAL_CMD.STREAM, enabled ? 1 : 0]);
+    }
+
+    private emitSignalState() {
+        const state = this.getSignalSnapshot();
+        for (const listener of this.signalListeners) {
+            listener(state);
+        }
+    }
+
+    private handleSignalResponse(data: number[]) {
+        if (data.length === 0) {
+            return;
+        }
+        const type = data[0];
+        if (type === SIGNAL_RSP.METADATA) {
+            if (data.length < 15) return;
+            let offset = 15;
+            let end = offset;
+            while (end < data.length && data[end] !== 0) end++;
+            const name = Buffer.from(data.slice(offset, end)).toString('utf8');
+            offset = end + 1;
+            end = offset;
+            while (end < data.length && data[end] !== 0) end++;
+            const unit = Buffer.from(data.slice(offset, end)).toString('utf8');
+            const readI32 = (at: number) => (data[at] | (data[at + 1] << 8) | (data[at + 2] << 16) | (data[at + 3] << 24)) | 0;
+            this.signalMetadata.set(data[1], {
+                id: data[1], kind: data[2], min: readI32(3), max: readI32(7),
+                divider: readI32(11) || 1, name, unit,
+            });
+            return;
+        }
+        if (type === SIGNAL_RSP.METADATA_END) {
+            const metadata = [...this.signalMetadata.values()].sort((a, b) => a.id - b.id);
+            const resolve = this.signalQueryResolve;
+            this.signalQueryResolve = undefined;
+            this.signalQueryReject = undefined;
+            this.signalQueryPromise = undefined;
+            if (this.signalQueryTimer) {
+                clearTimeout(this.signalQueryTimer);
+                this.signalQueryTimer = undefined;
+            }
+            if (resolve) resolve(metadata);
+            this.emitSignalState();
+            return;
+        }
+        if (type === SIGNAL_RSP.VALUES && data.length >= 2) {
+            const count = data[1];
+            let offset = 2;
+            for (let i = 0; i < count && offset + 5 <= data.length; i++) {
+                const id = data[offset++];
+                const value = (data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16) | (data[offset + 3] << 24)) | 0;
+                offset += 4;
+                this.signalValues.set(id, value);
+            }
+            this.emitSignalState();
+        }
+    }
+
+    private handleVMSFrame(data: number[]) {
+        if (!this.vmsReadback) {
+            return;
+        }
+        const frame = Buffer.from(data);
+        this.vmsReadback.frames.push(frame);
+        if (frame.length > 0 && frame[0] === 4) {
+            const readback = this.vmsReadback;
+            this.vmsReadback = undefined;
+            clearTimeout(readback.timer);
+            readback.resolve(readback.frames);
         }
     }
 
@@ -413,6 +592,10 @@ export abstract class MinConnection extends BootloadableConnection {
         const handler = async (id: number, data: number[]) => {
             if (id === UD3MinIDs.COMMAND) {
                 await this.handleMinCommand(data);
+            } else if (id === UD3MinIDs.VMS) {
+                this.handleVMSFrame(data);
+            } else if (id === UD3MinIDs.SIGNALS) {
+                this.handleSignalResponse(data);
             } else if (id === UD3MinIDs.MEDIA) {
                 if (data[0] === 0x78) {
                     this.sidConnection.setBusy(true);

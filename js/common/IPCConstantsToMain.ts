@@ -87,8 +87,17 @@ export const IPC_CONSTANTS_TO_MAIN = {
         // A preset file dropped on the editor
         loadFile: makeKey<DroppedFile>('vms-load-file'),
         syncAnswer: makeKey<[CoilID, boolean]>('vms-sync-answer'),
+        // Read the presets stored on the coil instead of sending Teslaterm's
+        loadFromCoil: makeKey<CoilID>('vms-load-from-coil'),
+        // Send the editor's presets to one connected coil or to all of them
+        uploadTo: makeKey<[CoilID | 'all', FullVMSData]>('vms-upload-to'),
         // "Retry now" on the upload banner (disarms an armed coil first)
         retryUpload: makeKey<CoilID>('vms-retry-upload'),
+    },
+    signals: {
+        // A signal-state view opened/closed for this coil
+        start: makeKey<CoilID>('signals-start'),
+        stop: makeKey<CoilID>('signals-stop'),
     },
     preview: {
         // All coils in preview back to firing

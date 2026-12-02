@@ -4,7 +4,8 @@ import {DroppedFile, IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMai
 import {VMS_OPEN_SUFFIXES} from "../../common/vms/VMSFileIO";
 import {mainWindow} from "../main_electron";
 import {
-    answerVMSSync, editSessionVMS, loadDroppedVMS, retryUpload, saveSessionVMS, sendSessionState, sendUploadProblems,
+    answerVMSSync, editSessionVMS, loadDroppedVMS, loadVMSFromCoil, retryUpload, saveSessionVMS, sendSessionState,
+    sendUploadProblems, uploadSessionTo,
     uploadToCoils,
 } from "../vms/SessionVMS";
 import {MainIPC} from "./IPCProvider";
@@ -41,5 +42,7 @@ export function registerVMSIPC(processIPC: MainIPC) {
         }
     });
     processIPC.onAsync(channels.syncAnswer, ([coil, send]) => answerVMSSync(coil, send));
+    processIPC.onAsync(channels.loadFromCoil, loadVMSFromCoil);
+    processIPC.onAsync(channels.uploadTo, ([target, programs]) => uploadSessionTo(target, programs));
     processIPC.onAsync(channels.retryUpload, retryUpload);
 }

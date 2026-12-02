@@ -12,6 +12,7 @@ import {FileUploadIPC} from "./FileUpload";
 import {FlightRecorderIPC} from "./FlightRecorderIPC";
 import {CommonMenuIPC, PerCoilMenuIPC} from "./Menu";
 import {registerVMSIPC} from "./block";
+import {registerSignalIPC} from "./signals";
 import {initSessionVMS} from "../vms/SessionVMS";
 import {MetersIPC} from "./Meters";
 import {ByCoilMiscIPC, CommonMiscIPC, sendCoilSync} from "./Misc";
@@ -188,5 +189,6 @@ export function init() {
     registerCommonSliderIPC(processIPC);
     previewRouter.init(processIPC);
     registerVMSIPC(processIPC);
+    registerSignalIPC(processIPC);
     initSessionVMS();
 }

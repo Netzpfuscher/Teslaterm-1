@@ -7,6 +7,7 @@ import {SongTimeline} from "./SongTimeline";
 import {TTConfig} from "./TTConfig";
 import {SyncedUIConfig} from "./UIConfig";
 import {FullVMSData} from "./vms/VMS";
+import {SignalStatePayload} from "./SignalTypes";
 import {StereoSettings} from "./Stereo";
 import {SurfaceAction} from "./SurfaceTypes";
 
@@ -46,6 +47,10 @@ export const IPC_CONSTANTS_TO_RENDERER = {
         state: makeKey<PreviewSyncState>('preview-state'),
         twin: makeKey<TwinMessage>('preview-twin'),
     },
+    signals: {
+        // Live signal metadata and values for an open signal-state view
+        state: makeKey<SignalStatePayload>('signals-state'),
+    },
     vms: {
         // The session's VMS presets (what the editor shows, and what the coils are assumed to hold)
         state: makeKey<VMSSessionState>('vms-state'),
@@ -53,6 +58,8 @@ export const IPC_CONSTANTS_TO_RENDERER = {
         syncQuestion: makeKey<VMSSyncQuestion>('vms-sync-question'),
         // Coils that don't have the session's presets because an upload didn't happen or failed (banner)
         uploadProblems: makeKey<VMSUploadProblem[]>('vms-upload-problems'),
+        // Upload/download progress while the editor is open (also for the initial load)
+        progress: makeKey<VMSProgress>('vms-progress'),
     },
     redrawMedia: makeKey<MediaState>('scope-draw-media'),
     // Control surface (X-Touch) keys that act on screen state
@@ -247,9 +254,25 @@ export enum UD3ConfigType {
     TYPE_STRING,
 }
 
+export interface VMSCoilInfo {
+    coil: CoilID;
+    name: string;
+}
+
+export interface VMSProgress {
+    operation: 'upload' | 'download';
+    target: string;
+    current: number;
+    total: number;
+    state: 'running' | 'done' | 'error';
+    detail?: string;
+}
+
 export interface VMSSessionState {
     programs: FullVMSData;
     name: string;
+    // Connected coils the editor can upload to / download from
+    coils: VMSCoilInfo[];
     // The file the presets came from
     path?: string;
     // "Save" can write to `path` (a .tcf file); otherwise only "Save as"

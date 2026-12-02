@@ -42,6 +42,10 @@ export class PlainSerialConnection extends UD3Connection {
         throw new Error('VMS is not supported for plain serial connections');
     }
 
+    public async readVMSFrames(): Promise<Buffer[]> {
+        throw new Error('VMS readback is not supported for plain serial connections');
+    }
+
     public async sendDisconnectData(): Promise<void> {
         await this.sendTelnet(Buffer.from("tterm stop"));
     }
