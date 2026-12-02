@@ -1,4 +1,4 @@
-import React, {useContext, useState} from "react";
+import React, {useContext, useRef, useState} from "react";
 import {Modal} from "react-bootstrap";
 import {ConnectionStatus, getToRenderIPCPerCoil, UD3ConfigOption} from "../../common/IPCConstantsToRenderer";
 import {TTConfig} from "../../common/TTConfig";
@@ -11,7 +11,7 @@ import {CoilInfo, coilColor, coilName, isArmed, isConnected} from "./CoilModel";
 import {StatusPill} from "./Controls";
 import {QCWControls} from "./qcw/QCWControls";
 import {SignalPanel} from "./SignalPanel";
-import {QuickSettingsPanel} from "./QuickSettings";
+import {QuickSettingsPanel, QuickSettingsPending} from "./QuickSettings";
 import {ScreenModel} from "./ScreenModel";
 import {Oscilloscope} from "./scope/Oscilloscope";
 import {Terminal} from "./Terminal";
@@ -34,7 +34,28 @@ export interface CoilPanelProps {
 /** Tab of one coil: header with its safety controls and settings, scope and console */
 export function CoilPanel(props: CoilPanelProps) {
     const {coil, model} = props;
-    const [sub, setSub] = useState<SubTab>('scope');
+    const [sub, setSubNow] = useState<SubTab>('scope');
+    // Leaving Quick settings with unsent changes: asks first (the sub-tab to go to)
+    const quickPending = useRef<QuickSettingsPending>(undefined);
+    const [leaveTo, setLeaveTo] = useState<SubTab>();
+    const setSub = (key: SubTab) => {
+        if (sub === 'quick' && key !== 'quick' && (quickPending.current?.count ?? 0) > 0) {
+            setLeaveTo(key);
+        } else {
+            setSubNow(key);
+        }
+    };
+    const leave = (what: 'send' | 'discard' | 'stay') => {
+        if (what === 'send') {
+            quickPending.current?.send();
+        } else if (what === 'discard') {
+            quickPending.current?.discard();
+        }
+        if (what !== 'stay' && leaveTo) {
+            setSubNow(leaveTo);
+        }
+        setLeaveTo(undefined);
+    };
     // Scope and console can be shown in their own windows
     const [scopeOut, setScopeOut] = useState(false);
     const [consoleOut, setConsoleOut] = useState(false);
@@ -183,12 +204,33 @@ export function CoilPanel(props: CoilPanelProps) {
             {sub === 'quick' && <QuickSettingsPanel
                 coil={coil}
                 visible={props.visible}
+                onPending={(pending) => quickPending.current = pending}
                 onSent={() => {
                     props.setEepromDirty(true);
                     model.log('info', 'Settings changed', coil.id);
                 }}
             />}
         </div>
+        <Modal show={leaveTo !== undefined} onHide={() => leave('stay')} centered>
+            <Modal.Header>
+                <Modal.Title>Send the changed settings to {coilName(coil)}?</Modal.Title>
+            </Modal.Header>
+            <Modal.Body>
+                {quickPending.current?.count ?? 0} changed value{(quickPending.current?.count ?? 0) === 1 ? '' : 's'} in
+                Quick settings {(quickPending.current?.count ?? 0) === 1 ? 'was' : 'were'} not sent to the UD3 yet.
+            </Modal.Body>
+            <Modal.Footer>
+                <button type={'button'} className={'btn btn-primary'} autoFocus onClick={() => leave('send')}>
+                    <Icon name={'send'}/> Send
+                </button>
+                <button type={'button'} className={'btn btn-outline-secondary'} onClick={() => leave('discard')}>
+                    Discard
+                </button>
+                <button type={'button'} className={'btn btn-outline-secondary'} onClick={() => leave('stay')}>
+                    Stay here
+                </button>
+            </Modal.Footer>
+        </Modal>
         <Modal show={settings !== undefined} size={'xl'} onHide={() => setSettings(undefined)}>
             <Modal.Body>
                 {settings && <UD3Config

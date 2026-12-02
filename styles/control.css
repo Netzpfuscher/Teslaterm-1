@@ -2351,6 +2351,8 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
 .tt-quick-input.form-control { flex: 0 0 110px; width: 110px; font-family: var(--tt-font-mono); text-align: right; }
 .tt-quick-dirty.form-control { border-color: var(--tt-accent); }
 .tt-quick-buttons { display: flex; gap: 6px; padding-top: 4px; }
+.tt-option-tools { display: inline-flex; gap: 2px; flex: 0 0 auto; }
+.tt-icon-btn.tt-icon-btn-accent { color: var(--tt-accent-text); }
 
 /* "All" column of the gauge matrix: shows or hides a gauge on every coil */
 .tt-gauge-matrix .tt-gauge-matrix-all {

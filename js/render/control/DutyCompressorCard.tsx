@@ -7,10 +7,53 @@ import {Hint, Icon} from "../TTWidgets";
  * - duty above max_tr_duty: the gain drops by comp_attac (unity gain = 32767); comp_attac = 0 switches it off
  * - duty below it for comp_sustain ticks in a row: the gain rises again by comp_release per tick
  * - on top, a hard limit at max_tr_duty × comp_dutyOffset / 64 (SignalGenerator.c): above it the ontime is scaled
- *   down at once
+ *   down at once. The compressor measures the requested duty times its gain, before this limit, so it also works
+ *   when the hard limit equals max_tr_duty (comp_dutyOffset 64)
  */
 
 export const COMPRESSOR_OPTIONS = ['comp_attac', 'comp_sustain', 'comp_release', 'comp_dutyOffset'];
+
+// The firmware's defaults (cli_common.c, eeprom defaults)
+export const OPTION_DEFAULTS: {[name: string]: string} = {
+    comp_attac: '20',
+    comp_dutyOffset: '64',
+    comp_release: '20',
+    comp_sustain: '44',
+};
+
+/** Per option: back to the firmware default, read it from the UD3 again, send just this one */
+export interface OptionTools {
+    dirty: (name: string) => boolean;
+    reset: (name: string) => any;
+    reload: (name: string) => any;
+    sendOne: (name: string) => any;
+}
+
+function OptionButtons(props: {name: string, value: string, tools: OptionTools, disabled?: boolean}) {
+    const {name, tools} = props;
+    const dirty = tools.dirty(name);
+    const atDefault = props.value === OPTION_DEFAULTS[name];
+    return <span className={'tt-option-tools'}>
+        <Hint hint={`Back to the firmware default (${OPTION_DEFAULTS[name]}); not sent yet`}>
+            <button type={'button'} className={'tt-icon-btn'} aria-label={'Firmware default'}
+                disabled={props.disabled || atDefault} onClick={() => tools.reset(name)}>
+                <Icon name={'arrow-counterclockwise'}/>
+            </button>
+        </Hint>
+        <Hint hint={'Load the value from the UD3 (drops the change)'}>
+            <button type={'button'} className={'tt-icon-btn'} aria-label={'Load from the UD3'}
+                onClick={() => tools.reload(name)}>
+                <Icon name={'download'}/>
+            </button>
+        </Hint>
+        <Hint hint={dirty ? 'Send just this value to the UD3' : 'Not changed'}>
+            <button type={'button'} className={'tt-icon-btn' + (dirty ? ' tt-icon-btn-accent' : '')}
+                aria-label={'Send to the UD3'} disabled={!dirty} onClick={() => tools.sendOne(name)}>
+                <Icon name={'upload'}/>
+            </button>
+        </Hint>
+    </span>;
+}
 
 const UNITY = 32767;
 const TICK_MS = 10;
@@ -45,21 +88,23 @@ function simulate(v: CompressorValues) {
     for (let tick = 0; tick <= GRAPH_SECONDS * 1000 / TICK_MS; ++tick) {
         const t = tick * TICK_MS / 1000;
         const demand = demandAt(t);
-        let duty = v.attack > 0 ? demand * gain / UNITY : demand;
-        // The hard limit scales the ontime down right away
-        duty = Math.min(duty, hard);
+        // What the compressor measures (SigGen_getCurrDuty): the requested duty times the gain, before the hard
+        // limit (at gain 0 the firmware leaves it unscaled)
+        const measured = v.attack > 0 && gain > 0 ? demand * gain / UNITY : demand;
+        // What the coil gets: the hard limit scales the ontime down right away (SigGen_limit)
+        const duty = Math.min(v.attack > 0 ? demand * gain / UNITY : demand, hard);
         out.push({demand, duty, gain: gain / UNITY, t});
         if (v.attack === 0) {
             continue;
         }
-        if (duty > 1) {
+        if (measured > 1) {
             state = 'attack';
             gain = Math.max(0, gain - v.attack);
         } else if (state === 'attack' || state === 'sustain') {
             if (state === 'attack') {
                 held = 0;
             }
-            if (duty < 1) {
+            if (measured < 1) {
                 if (held >= v.sustain) {
                     state = 'release';
                     held = 0;
@@ -112,6 +157,7 @@ export function DutyCompressorCard(props: {
     maxDutyPercent?: number,
     changed: number,
     send: () => any,
+    tools: OptionTools,
 }) {
     const has = (name: string) => props.options.some((o) => o.name === name);
     if (!COMPRESSOR_OPTIONS.every(has)) {
@@ -144,6 +190,7 @@ export function DutyCompressorCard(props: {
             onChange={(ev) => props.edit(name, ev.target.value)}
         />
         <span className={'tt-quick-value'}>{shown}</span>
+        <OptionButtons name={name} value={String(num(name))} tools={props.tools} disabled={disabled}/>
     </label>;
     return <section className={'tt-quick-card'}>
         <div className={'tt-section-label tt-comp-head'}>

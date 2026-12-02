@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from "react";
+import React, {useEffect, useRef, useState} from "react";
 import {getToMainIPCPerCoil} from "../../common/IPCConstantsToMain";
 import {getToRenderIPCPerCoil, QuickSettings} from "../../common/IPCConstantsToRenderer";
 import {processIPC} from "../ipc/IPCProvider";
@@ -6,7 +6,7 @@ import {useIPCListener} from "../TTComponent";
 import {Hint} from "../TTWidgets";
 import {CoilInfo, coilName, isConnected} from "./CoilModel";
 import {DEFAULT_STEREO, StereoSettings, stereoGain} from "../../common/Stereo";
-import {DutyCompressorCard} from "./DutyCompressorCard";
+import {DutyCompressorCard, OPTION_DEFAULTS, OptionTools} from "./DutyCompressorCard";
 
 function stereoLabel(position: number) {
     const offset = position - 64;
@@ -63,7 +63,15 @@ function StereoGraph(props: {stereo: StereoSettings}) {
  * Coil tab "Quick settings": the settings changed most often, without opening the full settings dialog. The stereo
  * position is Teslaterm's own (saved per coil); the rest are UD3 options, sent to the UD3 like in the settings dialog.
  */
-export function QuickSettingsPanel(props: {coil: CoilInfo, visible: boolean, onSent: () => any}) {
+export interface QuickSettingsPending {
+    count: number;
+    send: () => any;
+    discard: () => any;
+}
+
+export function QuickSettingsPanel(props: {coil: CoilInfo, visible: boolean, onSent: () => any,
+    // Unsent changes (to ask before leaving the sub-tab)
+    onPending?: (pending: QuickSettingsPending) => any}) {
     const {coil} = props;
     const connected = isConnected(coil);
     const [settings, setSettings] = useState<QuickSettings>();
@@ -72,7 +80,9 @@ export function QuickSettingsPanel(props: {coil: CoilInfo, visible: boolean, onS
     useIPCListener(getToRenderIPCPerCoil(coil.id).quickSettings, (s) => {
         setSettings(s);
         setStereo(s.stereo);
-        setEdits({});
+        // Edits that differ from what the UD3 now holds stay (reading one option back keeps the others)
+        setEdits((old) => Object.fromEntries(Object.entries(old).filter(([name, value]) =>
+            s.options.find((o) => o.name === name)?.current !== value)));
     });
     useEffect(() => {
         if (props.visible && connected) {
@@ -83,12 +93,47 @@ export function QuickSettingsPanel(props: {coil: CoilInfo, visible: boolean, onS
         processIPC.send(getToMainIPCPerCoil(coil.id).menu.setStereo, patch);
     const changed = Object.entries(edits).filter(([name, value]) =>
         settings?.options.find((o) => o.name === name)?.current !== value);
-    const send = () => {
-        processIPC.send(getToMainIPCPerCoil(coil.id).commands.setParms, new Map(changed));
+    const readBack = (delayMs: number) => window.setTimeout(
+        () => processIPC.send(getToMainIPCPerCoil(coil.id).menu.requestQuickSettings, undefined), delayMs);
+    const sendThese = (entries: Array<[string, string]>) => {
+        processIPC.send(getToMainIPCPerCoil(coil.id).commands.setParms, new Map(entries));
         props.onSent();
         // Read back what the UD3 accepted
-        window.setTimeout(() => processIPC.send(getToMainIPCPerCoil(coil.id).menu.requestQuickSettings, undefined), 500);
+        readBack(500);
     };
+    const send = () => sendThese(changed);
+    const optionTools: OptionTools = {
+        dirty: (name) => changed.some(([n]) => n === name),
+        reload: (name) => {
+            setEdits((old) => {
+                const result = {...old};
+                delete result[name];
+                return result;
+            });
+            readBack(0);
+        },
+        reset: (name) => {
+            const value = OPTION_DEFAULTS[name];
+            if (value !== undefined) {
+                setEdits((old) => ({...old, [name]: value}));
+            }
+        },
+        sendOne: (name) => {
+            const entry = changed.find(([n]) => n === name);
+            if (entry) {
+                sendThese([entry]);
+            }
+        },
+    };
+    const latestPending = useRef<QuickSettingsPending>(undefined);
+    latestPending.current = {count: changed.length, discard: () => setEdits({}), send};
+    useEffect(() => {
+        props.onPending?.({
+            count: changed.length,
+            discard: () => latestPending.current.discard(),
+            send: () => latestPending.current.send(),
+        });
+    }, [changed.length]);
     if (!connected) {
         return <div className={'tt-empty-note'}>Connect to {coilName(coil)} to change its settings.</div>;
     }
@@ -132,6 +177,7 @@ export function QuickSettingsPanel(props: {coil: CoilInfo, visible: boolean, onS
             })()}
             changed={changed.length}
             send={send}
+            tools={optionTools}
         />}
     </div>;
 }
