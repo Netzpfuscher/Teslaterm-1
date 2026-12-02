@@ -85,6 +85,8 @@ export const IPC_CONSTANTS_TO_MAIN = {
         // A preset file dropped on the editor
         loadFile: makeKey<DroppedFile>('vms-load-file'),
         syncAnswer: makeKey<[CoilID, boolean]>('vms-sync-answer'),
+        // Read the presets stored on the coil instead of sending Teslaterm's
+        loadFromCoil: makeKey<CoilID>('vms-load-from-coil'),
         // "Retry now" on the upload banner (disarms an armed coil first)
         retryUpload: makeKey<CoilID>('vms-retry-upload'),
     },

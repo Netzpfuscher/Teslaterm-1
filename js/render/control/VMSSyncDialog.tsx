@@ -8,7 +8,7 @@ import {Hint, Icon} from "../TTWidgets";
 
 /**
  * Asked when a coil connects that may hold other VMS presets than Teslaterm's (docs 04: Teslaterm assumes the coils
- * hold its presets). The UD3 can't send its presets back yet, so "load from the UD3" waits for the firmware.
+ * hold its presets). "Load from the UD3" reads the coil's VMS flash back over MIN and makes it the session preset set.
  */
 export function VMSSyncDialog() {
     const [questions, setQuestions] = useState<VMSSyncQuestion[]>([]);
@@ -38,12 +38,16 @@ export function VMSSyncDialog() {
                 </p>
             </Modal.Body>
             <Modal.Footer>
-                <Hint hint={'Needs a firmware feature: the UD3 can\'t send its presets to Teslaterm yet (on the ' +
-                    'firmware to-do list)'}>
-                    <button type={'button'} className={'btn btn-outline-secondary'} disabled>
-                        <Icon name={'download'}/> Load from the UD3
-                    </button>
-                </Hint>
+                <button
+                    type={'button'}
+                    className={'btn btn-outline-secondary'}
+                    onClick={() => {
+                        processIPC.send(IPC_CONSTANTS_TO_MAIN.vms.loadFromCoil, current.coil);
+                        setQuestions((old) => old.slice(1));
+                    }}
+                >
+                    <Icon name={'download'}/> Load from the UD3
+                </button>
                 <Hint hint={'Leave the presets on the coil as they are. Teslaterm asks again at the next connect.'}>
                     <button type={'button'} className={'btn btn-outline-secondary'} onClick={() => answer(false)}>
                         Keep the coil's presets

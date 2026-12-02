@@ -25,6 +25,9 @@ import {
     UD3MinIDs,
 } from "./UD3MINConstants";
 
+const VMS_READBACK_COMMAND = 0x10;
+const VMS_READBACK_TIMEOUT_MS = 30000;
+
 // MIN handshake (new UD3 firmware): tries and time per try. Older firmware never answers, so this is also how long
 // connecting to it takes longer.
 const HANDSHAKE_ATTEMPTS = 2;
@@ -50,6 +53,12 @@ export abstract class MinConnection extends BootloadableConnection {
     private handshakeResolve: (() => void) | undefined;
     private handshakeReject: ((error: Error) => void) | undefined;
     private handshakeTimer: NodeJS.Timeout | undefined;
+    private vmsReadback?: {
+        frames: Buffer[];
+        resolve: (frames: Buffer[]) => void;
+        reject: (error: Error) => void;
+        timer: NodeJS.Timeout;
+    };
 
     protected constructor(coil: CoilID) {
         super(coil);
@@ -79,6 +88,11 @@ export abstract class MinConnection extends BootloadableConnection {
     }
 
     public releaseResources() {
+        if (this.vmsReadback) {
+            clearTimeout(this.vmsReadback.timer);
+            this.vmsReadback.reject(new Error('Connection released during VMS readback'));
+            this.vmsReadback = undefined;
+        }
         this.min_wrapper = undefined;
     }
 
@@ -102,6 +116,42 @@ export abstract class MinConnection extends BootloadableConnection {
     public async sendVMSFrame(data: Buffer) {
         if (this.min_wrapper) {
             await this.min_wrapper.enqueueFrame(UD3MinIDs.VMS, data);
+        }
+    }
+
+    /** Request the upload-compatible VMS block/map/flush stream from the coil. */
+    public async readVMSFrames(): Promise<Buffer[]> {
+        if (this.vmsReadback) {
+            throw new Error('A VMS readback is already in progress');
+        }
+        if (!this.min_wrapper) {
+            throw new Error('VMS readback requires an active MIN connection');
+        }
+        return new Promise<Buffer[]>((resolve, reject) => {
+            const timer = setTimeout(() => {
+                this.vmsReadback = undefined;
+                reject(new Error('Timed out waiting for VMS readback'));
+            }, VMS_READBACK_TIMEOUT_MS);
+            this.vmsReadback = {frames: [], reject, resolve, timer};
+            this.min_wrapper.enqueueFrame(UD3MinIDs.VMS, Buffer.from([VMS_READBACK_COMMAND])).catch((error) => {
+                clearTimeout(timer);
+                this.vmsReadback = undefined;
+                reject(error);
+            });
+        });
+    }
+
+    private handleVMSFrame(data: number[]) {
+        if (!this.vmsReadback) {
+            return;
+        }
+        const frame = Buffer.from(data);
+        this.vmsReadback.frames.push(frame);
+        if (frame.length > 0 && frame[0] === 4) {
+            const readback = this.vmsReadback;
+            this.vmsReadback = undefined;
+            clearTimeout(readback.timer);
+            readback.resolve(readback.frames);
         }
     }
 
@@ -413,6 +463,8 @@ export abstract class MinConnection extends BootloadableConnection {
         const handler = async (id: number, data: number[]) => {
             if (id === UD3MinIDs.COMMAND) {
                 await this.handleMinCommand(data);
+            } else if (id === UD3MinIDs.VMS) {
+                this.handleVMSFrame(data);
             } else if (id === UD3MinIDs.MEDIA) {
                 if (data[0] === 0x78) {
                     this.sidConnection.setBusy(true);

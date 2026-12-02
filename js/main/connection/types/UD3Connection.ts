@@ -42,6 +42,9 @@ export abstract class UD3Connection {
 
     public abstract sendVMSFrame(frames: Buffer): Promise<void>;
 
+    /** Read the VMS preset flash from a MIN-capable connection. */
+    public abstract readVMSFrames(): Promise<Buffer[]>;
+
     public abstract getSidConnection(): ISidConnection;
 
     public abstract connect(): Promise<void>;

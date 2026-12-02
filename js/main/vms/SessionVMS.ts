@@ -15,14 +15,15 @@ import {mainWindow} from "../main_electron";
 import {previewRouter} from "../preview/PreviewRouter";
 import {getUIConfig, getVMSSentHash, setUIConfig, setVMSSentHash} from "../UIConfigHandler";
 import {sendBlocks} from "./VMSWireSerializer";
+import {parseVMSFrames} from "../../common/vms/VMSWireParser";
 
 /*
  * The VMS presets of this Teslaterm session (docs 04). Teslaterm starts with the file chosen in the advanced options
  * (or the built-in default); opening another file replaces it until Teslaterm is restarted. The coils are assumed to
  * hold the same presets: the editor edits these, and leaving the editor sends changes to the coils.
  *
- * The UD3 can't send its presets back (firmware to-do list), so Teslaterm remembers per coil (UD3 name) a hash of what
- * it last sent there, and asks on connect if that differs.
+ * Teslaterm remembers per coil (UD3 name) a hash of what it last sent there, and asks on connect if that differs. The
+ * user can also read the coil's presets back over MIN, replacing the session presets.
  */
 
 interface Session {
@@ -290,6 +291,40 @@ export function checkCoilVMS(coil: CoilID) {
 export async function answerVMSSync(coil: CoilID, send: boolean) {
     if (send && await uploadTo(coil, session.programs)) {
         ipcs.coilMisc(coil).openToast('VMS', `Sent the presets "${session.name}"`, ToastSeverity.info);
+    }
+}
+
+/** Read the presets that are stored on a coil and make them the session presets. */
+export async function loadVMSFromCoil(coil: CoilID) {
+    const connection = getOptionalUD3Connection(coil);
+    if (!connection) {
+        ipcs.coilMisc(coil).openToast('VMS', 'The coil is not connected', ToastSeverity.error);
+        return;
+    }
+    const coilName = connection.getUDName() || `Coil ${coil + 1}`;
+    try {
+        const frames = await connection.readVMSFrames();
+        const programs = parseVMSFrames(frames);
+        if (programs.length === 0) {
+            throw new Error('the coil did not return any VMS programs');
+        }
+        session = {
+            builtIn: false,
+            name: `From ${coilName}`,
+            programs,
+            savedTcf: vmsToTCF(programs),
+        };
+        ++loadId;
+        sessionChanged();
+        const name = connection.getUDName();
+        if (name) {
+            setVMSSentHash(name, wireHash(programs));
+        }
+        setUploadProblem(coil, undefined);
+        ipcs.coilMisc(coil).openToast('VMS', `Loaded ${programs.length} VMS programs from ${coilName}`, ToastSeverity.info);
+    } catch (e) {
+        console.error('Loading the VMS presets from', coilName, e);
+        ipcs.coilMisc(coil).openToast('VMS', `Could not load the VMS presets from ${coilName}: ${e}`, ToastSeverity.error);
     }
 }
 
