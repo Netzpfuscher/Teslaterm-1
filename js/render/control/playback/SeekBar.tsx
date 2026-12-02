@@ -67,6 +67,11 @@ export function SeekBar(props: {media: MediaState, className?: string}) {
             }}
         >
             <div className={'tt-progress-played'} style={{width: `${shown * 100}%`}}/>
+            {media.stopMs !== undefined && duration > 0 && <span
+                className={'tt-progress-stop'}
+                style={{left: `${Math.min(1, media.stopMs / duration) * 100}%`}}
+                title={'Stop point ' + formatTime(media.stopMs)}
+            />}
             {media.cueMs !== undefined && duration > 0 && <span
                 className={'tt-progress-cue'}
                 style={{left: `${Math.min(1, media.cueMs / duration) * 100}%`}}

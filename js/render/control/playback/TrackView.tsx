@@ -246,7 +246,11 @@ export function Playhead(props: {
 }
 
 /** The cue point as a red line over the lanes (hidden while it is outside the visible part) */
-export function CueLine(props: {media: MediaState, view: TrackViewWindow, lanes: React.RefObject<HTMLElement>}) {
+export function CueLine(props: {
+    media: MediaState, view: TrackViewWindow, lanes: React.RefObject<HTMLElement>,
+    // The stop point instead of the cue point
+    stop?: boolean,
+}) {
     const line = useRef<HTMLDivElement>(null);
     const latest = useRef(props);
     latest.current = props;
@@ -260,7 +264,7 @@ export function CueLine(props: {media: MediaState, view: TrackViewWindow, lanes:
             if (!element || !area) {
                 return;
             }
-            const cue = media.cueMs;
+            const cue = latest.current.stop ? media.stopMs : media.cueMs;
             const fraction = cue === undefined ? -1 : (cue - view.startMs) / view.lengthMs;
             element.style.display = fraction >= 0 && fraction <= 1 ? '' : 'none';
             element.style.left = `${area.offsetLeft + fraction * area.offsetWidth}px`;
@@ -269,7 +273,7 @@ export function CueLine(props: {media: MediaState, view: TrackViewWindow, lanes:
         frame = requestAnimationFrame(update);
         return () => cancelAnimationFrame(frame);
     }, []);
-    return <div ref={line} className={'tt-cueline'} aria-hidden={true}/>;
+    return <div ref={line} className={props.stop ? 'tt-cueline tt-stopline' : 'tt-cueline'} aria-hidden={true}/>;
 }
 
 /** −, +, Fit song, the visible bars, and an overview of the whole song with the visible part outlined */
@@ -348,6 +352,10 @@ export function ZoomBar(props: {
             >
                 <canvas ref={overview} className={'tt-overview-notes'} aria-hidden={true}/>
                 <span className={'tt-overview-window'} style={{left: `${left}%`, width: `${width}%`}}/>
+                {props.media.stopMs !== undefined && timeline.durationMs > 0 && <span
+                    className={'tt-overview-cue tt-overview-stop'}
+                    style={{left: `${Math.min(1, props.media.stopMs / timeline.durationMs) * 100}%`}}
+                />}
                 {props.media.cueMs !== undefined && timeline.durationMs > 0 && <span
                     className={'tt-overview-cue'}
                     style={{left: `${Math.min(1, props.media.cueMs / timeline.durationMs) * 100}%`}}

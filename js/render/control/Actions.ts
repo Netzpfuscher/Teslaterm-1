@@ -13,6 +13,8 @@ export const actions = {
     exportFlightRecording: (coil: CoilID) => processIPC.send(getToMainIPCPerCoil(coil).dumpFlightRecorder, coil),
     loadSong: (index: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.loadIndex, index),
     stepSong: (step: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.step, step),
+    loadNextSong: () => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.loadNext, undefined),
+    clearPlaylist: () => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.clear, undefined),
     moveSong: (from: number, to: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.move, [from, to]),
     reconnect: (coil: CoilID) => processIPC.send(getToMainIPCPerCoil(coil).menu.reconnect, undefined),
     removeSong: (index: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.remove, index),
@@ -60,4 +62,5 @@ export const actions = {
     pauseMedia: () => processIPC.send(IPC_CONSTANTS_TO_MAIN.menu.pauseMedia, undefined),
     seekMedia: (ms: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.menu.seekMedia, ms),
     setCue: (ms: number | undefined) => processIPC.send(IPC_CONSTANTS_TO_MAIN.menu.setCue, ms),
+    setStopPoint: (ms: number | undefined) => processIPC.send(IPC_CONSTANTS_TO_MAIN.menu.setStopPoint, ms),
 };

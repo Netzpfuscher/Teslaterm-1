@@ -19,7 +19,7 @@ import {clearMidiFile, currentMidiFile, guessMicrosecondsPerQuarter, loadMidiFil
 import * as scripting from "../scripting";
 import {clearSidFile, loadSidFile} from "../sid/sid";
 import {songSettingsKey} from "./SongSettingsKey";
-import {getDefaultVolumes, getUIConfig, overwriteStoredMixerState, setSongCue} from "../UIConfigHandler";
+import {getDefaultVolumes, getUIConfig, overwriteStoredMixerState, setSongCue, setSongStop} from "../UIConfigHandler";
 import {MixerState} from "./mixer/MixerState";
 
 export function isSID(type: MediaFileType): boolean {
@@ -189,6 +189,33 @@ export class PlayerState {
         }
         setSongCue(this.settingsKey, ms);
         ipcs.misc.updateMediaInfo();
+    }
+
+    /** Stop point of the loaded song (ms): playback ends there as if the song were over. MIDI and SID. */
+    public get stopMs(): number | undefined {
+        if (this.type === MediaFileType.none || !this.settingsKey) {
+            return undefined;
+        }
+        const stop = getDefaultVolumes(this.settingsKey).stopMs;
+        return stop !== undefined && stop > 0 && (this.durationMs === undefined || stop < this.durationMs) ?
+            stop : undefined;
+    }
+
+    /** Sets the stop point (at a position after the start), or removes it (undefined) */
+    public setStopPoint(ms: number | undefined) {
+        if (this.type === MediaFileType.none || !this.settingsKey || (ms !== undefined && ms <= 0)) {
+            return;
+        }
+        setSongStop(this.settingsKey, ms);
+        ipcs.misc.updateMediaInfo();
+    }
+
+    /** Called regularly: ends the song at its stop point */
+    public checkStopPoint() {
+        const stop = this.stopMs;
+        if (stop !== undefined && this.state === PlayerActivity.playing && (this.positionMs ?? 0) >= stop) {
+            this.finishSong();
+        }
     }
 
     /**

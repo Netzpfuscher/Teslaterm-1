@@ -192,21 +192,63 @@ export class MixerState {
         this.sendSongList();
     }
 
-    /**
-     * Loads the previous / next song of the playlist; stops at the ends (no wrapping). Not while a song plays or is
-     * paused (X-Touch up / down, arrow keys): stop it first.
-     * @return false if it was blocked because a song is playing
-     */
-    public async stepPlaylist(step: number) {
-        if (media_state.state !== PlayerActivity.idle) {
+    /** Up / down (X-Touch, arrow keys): moves the "next" marker of the playlist, also while playing; stops at the ends */
+    public stepNextSong(step: number) {
+        if (this.playlist.stepNext(step)) {
+            this.sendSongList();
+        }
+    }
+
+    public canStepNextSong(step: number) {
+        return this.playlist.nextAfterStep(step) >= 0;
+    }
+
+    /** Enter: loads the song marked as next, only while stopped. @return false if nothing happened */
+    public async loadNextSong() {
+        if (media_state.state !== PlayerActivity.idle || !this.canLoadNextSong()) {
             return false;
         }
-        const {current, songs} = this.playlist.getSyncState();
-        const next = Math.max(0, Math.min(songs.length - 1, current + step));
-        if (songs.length > 0 && next !== current) {
-            await this.setPlaylistIndex(next);
+        await this.playlist.loadNext();
+        this.sendSongList();
+        return true;
+    }
+
+    public canLoadNextSong() {
+        const next = this.playlist.getNext();
+        return next >= 0 && next !== this.playlist.getSyncState().current;
+    }
+
+    /**
+     * Skip forward / back (X-Touch left / right): the next song (as marked, random with shuffle) or the one played
+     * before. Also while playing: then the new song starts playing.
+     */
+    public async skipSong(forward: boolean) {
+        if (!this.canSkipSong(forward)) {
+            return false;
+        }
+        const wasPlaying = media_state.state === PlayerActivity.playing;
+        if (media_state.state !== PlayerActivity.idle) {
+            media_state.stopPlaying();
+        }
+        if (forward) {
+            await this.playlist.loadNext();
+        } else {
+            await this.playlist.skipBack();
+        }
+        this.sendSongList();
+        if (wasPlaying) {
+            await media_state.startPlaying();
         }
         return true;
+    }
+
+    public canSkipSong(forward: boolean) {
+        return forward ? this.playlist.getNext() >= 0 : this.playlist.previousIndex() >= 0;
+    }
+
+    public clearPlaylist() {
+        this.playlist.clear();
+        this.sendSongList();
     }
 
     public updatePhysicalMixer() {

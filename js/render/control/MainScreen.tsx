@@ -314,8 +314,8 @@ export function MainScreen(props: MainScreenProps) {
             .forEach((c) => actions.setTR(c.id, false));
     };
 
-    // Esc = E-stop, Space = stop playback/TR, Arrow up / down = previous / next song (only while stopped). No key ever
-    // starts output.
+    // Esc = E-stop, Space = stop playback/TR, Arrow up / down = choose the next song, Enter = load it (only while
+    // stopped). No key ever starts output.
     const keyHandler = useRef<(ev: KeyboardEvent) => any>(undefined);
     keyHandler.current = (ev: KeyboardEvent) => {
         if (isTyping(ev.target)) {
@@ -337,12 +337,24 @@ export function MainScreen(props: MainScreenProps) {
                 return;
             }
             ev.preventDefault();
-            if (songs.songs.length === 0) {
-                return;
-            } else if (isPlaying(media) || isPaused(media)) {
-                flash('Stop the song first to change to another one');
-            } else {
+            if (songs.songs.length > 0) {
                 actions.stepSong(ev.key === 'ArrowUp' ? -1 : 1);
+            }
+        } else if (ev.key === 'Enter' && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+            // Only when nothing else takes Enter (a focused button, link, menu ...)
+            const target = ev.target as HTMLElement | null;
+            if (document.querySelector('.modal.show') ||
+                target?.closest?.('button, a, [role="button"], [role="menu"], [role="listbox"], .dropdown-menu')) {
+                return;
+            }
+            if (songs.next < 0 || songs.next === songs.current) {
+                return;
+            }
+            ev.preventDefault();
+            if (isPlaying(media) || isPaused(media)) {
+                flash('Stop the song first to load the next one');
+            } else {
+                actions.loadNextSong();
             }
         }
     };

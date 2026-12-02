@@ -65,6 +65,8 @@ export interface SavedMixerState {
     channelPans?: number[];
     // Cue point in ms (songs that can jump, MIDI): loading and stopping the song go there
     cueMs?: number;
+    // Stop point in ms (MIDI and SID): playback ends there as if the song were over
+    stopMs?: number;
 }
 
 export interface FullUIConfig {

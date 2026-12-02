@@ -314,6 +314,32 @@ function CueButton(props: {media: MediaState, position: number | undefined}) {
     </Hint>;
 }
 
+/**
+ * Stop point: playback ends there as if the song were over (MIDI and SID). Sets it at the current position; at the stop
+ * point itself it removes it. Also the Drop key of the X-Touch.
+ */
+function StopPointButton(props: {media: MediaState, position: number | undefined}) {
+    const {media, position} = props;
+    const stop = media.stopMs;
+    const atStop = stop !== undefined && position !== undefined && Math.abs(position - stop) < 250;
+    const usable = media.type !== MediaFileType.none && position !== undefined && position > 0;
+    const hint = atStop ? `Remove the stop point at ${formatTime(stop)}` :
+        !usable ? (stop !== undefined ? `Stop point at ${formatTime(stop)}. Go to a position (or play to it) to ` +
+            'move it there.' : 'Stop point: play to (or jump to) where the song should end, then click here') :
+            stop !== undefined ? `Move the stop point (now at ${formatTime(stop)}) to the current position` :
+                'Set a stop point at the current position: playback ends there as if the song were over';
+    return <Hint hint={hint}>
+        <button
+            type={'button'}
+            className={'tt-transport-btn' + (stop !== undefined ? ' tt-transport-on' : '')}
+            aria-label={atStop ? 'Remove stop point' : 'Set stop point'}
+            aria-pressed={stop !== undefined}
+            disabled={!usable && !atStop}
+            onClick={() => actions.setStopPoint(atStop ? undefined : position)}
+        ><Icon name={stop !== undefined ? 'sign-stop-fill' : 'sign-stop'}/></button>
+    </Hint>;
+}
+
 function Transport(props: {model: ScreenModel}) {
     const {media, songs, timeline} = props.model;
     const playing = isPlaying(media);
@@ -355,6 +381,7 @@ function Transport(props: {model: ScreenModel}) {
             ><Icon name={'stop-fill'}/></button>
         </Hint>
         <CueButton media={media} position={position}/>
+        <StopPointButton media={media} position={position}/>
         <Hint hint={songs.loop ? 'Loop is on: the song starts again when it ends' : 'Loop: play the song again when it ends'}>
             <button
                 type={'button'}
@@ -821,6 +848,7 @@ function TrackList(props: MusicPanelProps) {
             view={lanes ? view : undefined}
         />)}
         {lanes && <CueLine media={model.media} view={view} lanes={ruler}/>}
+        {lanes && <CueLine media={model.media} view={view} lanes={ruler} stop/>}
         {lanes && <Playhead
             media={model.media}
             timeline={timeline}

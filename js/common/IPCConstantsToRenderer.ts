@@ -193,6 +193,8 @@ export interface MediaState {
     readonly canSeek?: boolean;
     // Cue point of the song (ms): loading and stopping go there
     readonly cueMs?: number;
+    // Stop point of the song (ms): playback ends there
+    readonly stopMs?: number;
     // .sid files: composer, release info and subtunes
     readonly sidInfo?: SidInfo;
     // The song may go on after durationMs (a SID tune still playing at the end of the preview scan, e.g. a loop)

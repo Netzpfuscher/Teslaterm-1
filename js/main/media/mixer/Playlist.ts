@@ -17,6 +17,9 @@ export class Playlist {
     private nextSong: number = -1;
     // Shuffle: songs already played in this round, so every song comes once before any repeats
     private played = new Set<DroppedFile>();
+    // Songs loaded before the current one, newest last (skip back, also with shuffle)
+    private readonly history: DroppedFile[] = [];
+    private goingBack = false;
 
     private pickNext() {
         if (this.songs.length === 0) {
@@ -94,10 +97,88 @@ export class Playlist {
         if (index < 0 || index >= this.songs.length) {
             return;
         }
+        if (!this.goingBack && this.currentSong >= 0 && this.currentSong !== index) {
+            this.history.push(this.songs[this.currentSong]);
+            if (this.history.length > 200) {
+                this.history.shift();
+            }
+        }
         this.currentSong = index;
         this.played.add(this.songs[index]);
         this.pickNext();
         await loadMediaFile(this.songs[index]);
+    }
+
+    /** Index the "next" marker would move to (up / down keys), or -1 at the ends of the list */
+    public nextAfterStep(step: number) {
+        const base = this.nextSong >= 0 ? this.nextSong : this.currentSong;
+        const target = Math.max(0, Math.min(this.songs.length - 1, base + step));
+        return this.songs.length > 0 && target !== base ? target : -1;
+    }
+
+    /** Moves the "next" marker (what Enter / the end of the song loads) without loading anything */
+    public stepNext(step: number) {
+        const target = this.nextAfterStep(step);
+        if (target >= 0) {
+            this.nextSong = target;
+        }
+        return target >= 0;
+    }
+
+    /** Loads the song marked as next; false if there is none */
+    public async loadNext() {
+        if (this.nextSong < 0) {
+            return false;
+        }
+        await this.setIndex(this.nextSong);
+        return true;
+    }
+
+    public getNext() {
+        return this.nextSong;
+    }
+
+    /** The song "skip back" goes to: the one played before (shuffle too), or the one above; -1 if none */
+    public previousIndex() {
+        for (let i = this.history.length - 1; i >= 0; --i) {
+            const index = this.songs.indexOf(this.history[i]);
+            if (index >= 0 && index !== this.currentSong) {
+                return index;
+            }
+        }
+        return !this.shuffle && this.currentSong > 0 ? this.currentSong - 1 : -1;
+    }
+
+    public async skipBack() {
+        const index = this.previousIndex();
+        if (index < 0) {
+            return false;
+        }
+        // Drop the history up to that song (it becomes the current one)
+        const at = this.history.lastIndexOf(this.songs[index]);
+        if (at >= 0) {
+            this.history.length = at;
+        }
+        this.goingBack = true;
+        try {
+            await this.setIndex(index);
+        } finally {
+            this.goingBack = false;
+        }
+        return true;
+    }
+
+    /** Removes every song */
+    public clear() {
+        if (media_state.state !== PlayerActivity.idle) {
+            media_state.stopPlaying();
+        }
+        this.songs.length = 0;
+        this.history.length = 0;
+        this.played.clear();
+        this.currentSong = -1;
+        this.nextSong = -1;
+        resetMediaPlayer();
     }
 
     public async remove(index: number) {

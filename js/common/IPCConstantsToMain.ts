@@ -51,12 +51,18 @@ export const IPC_CONSTANTS_TO_MAIN = {
         seekMedia: makeKey<number>('seek-media'),
         // Cue point of the loaded song at this position (ms), undefined removes it
         setCue: makeKey<number | undefined>('set-media-cue'),
+        // Stop point of the loaded song at this position (ms), undefined removes it
+        setStopPoint: makeKey<number | undefined>('set-media-stop-point'),
     },
     midiMessage: makeKey<Uint8Array>('midi-message'),
     playback: {
         loadIndex: makeKey<number>('playlist-load-index'),
-        // Previous (-1) / next (+1) song, only while stopped (arrow keys)
+        // Moves the "next" marker up (-1) / down (+1) (arrow keys)
         step: makeKey<number>('playlist-step'),
+        // Loads the song marked as next, only while stopped (Enter)
+        loadNext: makeKey<undefined>('playlist-load-next'),
+        // Removes every song
+        clear: makeKey<undefined>('playlist-clear'),
         move: makeKey<[from: number, to: number]>('playlist-move'),
         remove: makeKey<number>('playlist-remove'),
         setEndMode: makeKey<EndOfSongMode>('playlist-end-mode'),

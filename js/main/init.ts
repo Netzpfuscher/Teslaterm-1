@@ -3,6 +3,7 @@ import {getMixer} from "./connection/connection";
 import * as connection from "./connection/connection";
 import {ipcs} from "./ipc/IPCProvider";
 import * as IPC from "./ipc/IPCProvider";
+import {media_state} from "./media/media_player";
 import * as sid from "./sid/sid";
 import {loadConfig} from "./TTConfigLoader";
 
@@ -30,6 +31,7 @@ function tick100() {
 
 function tick20() {
     sid.update();
+    media_state.checkStopPoint();
 }
 
 function tick10() {

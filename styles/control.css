@@ -2095,6 +2095,22 @@
     pointer-events: none;
 }
 
+/* Stop point: yellow, dashed */
+.tt-stopline,
+.tt-overview-stop {
+    background: repeating-linear-gradient(to bottom, var(--tt-warn-strong) 0 4px, transparent 4px 7px);
+}
+
+.tt-progress-stop {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    transform: translateX(-50%);
+    background: var(--tt-warn-strong);
+    pointer-events: none;
+}
+
 .tt-overview-cue {
     position: absolute;
     top: 0;

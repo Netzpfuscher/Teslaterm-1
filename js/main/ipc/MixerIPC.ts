@@ -27,7 +27,9 @@ export class MixerIPC {
         );
         const playback = IPC_CONSTANTS_TO_MAIN.playback;
         processIPC.onAsync(playback.loadIndex, async (index) => getMixer()?.setPlaylistIndex(index));
-        processIPC.onAsync(playback.step, async (step) => getMixer()?.stepPlaylist(step));
+        processIPC.on(playback.step, (step) => getMixer()?.stepNextSong(step));
+        processIPC.onAsync(playback.loadNext, async () => getMixer()?.loadNextSong());
+        processIPC.on(playback.clear, () => getMixer()?.clearPlaylist());
         processIPC.onAsync(playback.remove, async (index) => getMixer()?.removeFromPlaylist(index));
         processIPC.on(playback.move, ([from, to]) => getMixer()?.movePlaylistEntry(from, to));
         processIPC.on(playback.setEndMode, (mode) => getMixer()?.setEndOfSongMode(mode));

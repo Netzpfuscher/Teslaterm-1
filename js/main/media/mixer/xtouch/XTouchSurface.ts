@@ -211,9 +211,13 @@ export class XTouchSurface {
     private stripContent(strip: number): StripContent {
         const bank = this.currentBank();
         const fader = this.stripFader(strip);
-        const flash = this.flashes[strip] && this.flashes[strip].until > Date.now() ? this.flashes[strip].text : undefined;
+        let flash = this.flashes[strip] && this.flashes[strip].until > Date.now() ? this.flashes[strip].text : undefined;
         if (!fader) {
             return {bottom: '', color: 'off', mute: false, rec: false, solo: false, top: ''};
+        }
+        if (this.touched[strip]) {
+            // Touched: the fader's value, as long as it is held
+            flash = `${Math.round(fader.volume.volumePercent)} %`.padStart(6);
         }
         const key = fader.key;
         if (bank.kind === 'coils') {
@@ -344,6 +348,13 @@ export class XTouchSurface {
         led(Note.PLAY, state === PlayerActivity.playing ? LED.on : state === PlayerActivity.paused ? LED.flash : LED.off);
         led(Note.STOP, state === PlayerActivity.idle && media_state.type !== MediaFileType.none);
         led(Note.RECORD, media_state.cueMs !== undefined);
+        led(Note.DROP, media_state.stopMs !== undefined);
+        // Arrow keys: lit when they would do something
+        led(Note.UP, this.mixer.canStepNextSong(-1));
+        led(Note.DOWN, this.mixer.canStepNextSong(1));
+        led(Note.LEFT, this.mixer.canSkipSong(false));
+        led(Note.RIGHT, this.mixer.canSkipSong(true));
+        led(Note.ZOOM, state === PlayerActivity.idle && this.mixer.canLoadNextSong());
 
         // Displays
         const assignment = this.flipHeld ? 'DU' : bankID(bank) + (this.page > 0 ? '.' : '');
@@ -385,8 +396,21 @@ export class XTouchSurface {
         const minutes = Math.floor(ms / 60_000) % 60;
         const seconds = Math.floor(ms / 1000) % 60;
         const millis = Math.floor(ms % 1000);
-        return (hours > 0 ? String(hours).padStart(3) : '   ') + twoDigits(minutes) + twoDigits(seconds) +
-            String(millis).padStart(3, '0');
+        // Track banks with more than eight strips: the channel of the first strip in the hours digits ("C 9")
+        const channel = this.firstStripChannel();
+        const left = channel !== undefined ? 'C' + String(channel).padStart(2) :
+            hours > 0 ? String(hours).padStart(3) : '   ';
+        return left + twoDigits(minutes) + twoDigits(seconds) + String(millis).padStart(3, '0');
+    }
+
+    /** Channel number (1-based) of the first strip, for track banks that need paging */
+    private firstStripChannel() {
+        const bank = this.currentBank();
+        if (bank.kind === 'coils' || this.bankFaders(bank).length <= STRIPS) {
+            return undefined;
+        }
+        const channel = this.stripFader(0)?.key.channel;
+        return typeof channel === 'number' ? Math.min(99, channel + 1) : undefined;
     }
 
     // ---- Input ----
@@ -435,6 +459,10 @@ export class XTouchSurface {
     private onButton(note: number, pressed: boolean) {
         if (note >= Note.FADER_TOUCH && note <= Note.FADER_TOUCH + MASTER_FADER) {
             const index = note - Note.FADER_TOUCH;
+            if (pressed && index < STRIPS && !this.stripFader(index)) {
+                // A strip without a value: the touch is ignored
+                return;
+            }
             this.touched[index] = pressed;
             if (!pressed) {
                 // Let go: back to the value Teslaterm has (it may have changed meanwhile)
@@ -539,12 +567,33 @@ export class XTouchSurface {
                 }
                 break;
             }
+            // Up / down choose the next song, Zoom (the middle key) loads it while stopped, left / right skip
             case Note.UP:
-                await this.mixer.stepPlaylist(-1);
+                this.mixer.stepNextSong(-1);
                 break;
             case Note.DOWN:
-                await this.mixer.stepPlaylist(1);
+                this.mixer.stepNextSong(1);
                 break;
+            case Note.ZOOM:
+                await this.mixer.loadNextSong();
+                break;
+            case Note.LEFT:
+                await this.mixer.skipSong(false);
+                break;
+            case Note.RIGHT:
+                await this.mixer.skipSong(true);
+                break;
+            case Note.DROP: {
+                // Stop point at the current position; at the stop point: remove it
+                const position = media_state.positionMs;
+                const stop = media_state.stopMs;
+                if (stop !== undefined && position !== undefined && Math.abs(position - stop) < 250) {
+                    media_state.setStopPoint(undefined);
+                } else if (position !== undefined && position > 0) {
+                    media_state.setStopPoint(position);
+                }
+                break;
+            }
         }
     }
 
