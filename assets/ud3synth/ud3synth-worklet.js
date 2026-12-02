@@ -13,8 +13,11 @@
  *   {type: 'synth', command: number}         MIN_ID_SYNTH payload (SYNTH_CMD_MIDI 3, _SID 2, _OFF 4, _FLUSH 1)
  * Messages to the page:
  *   {type: 'ready'}  {type: 'error', message}
- *   {type: 'state', blocks: number[], voiceOn: boolean, timeMs, values?: number[], audioLevel: number}
- *     (values: see ud3synth_voice_values; audioLevel: RMS of the output since the last state on a dB scale, 0..1)
+ *   {type: 'state', blocks: number[], voiceOn: boolean, timeMs, values?: number[], audioLevel: number,
+ *    dutyPercent?: number}
+ *     (values: see ud3synth_voice_values; audioLevel: mean magnitude of the output since the last state, 0..1;
+ *     dutyPercent: ontime of the pulses since the last state per elapsed time, i.e. the duty cycle the coil would
+ *     fire at; undefined with an engine build that doesn't count it)
  *   {type: 'alarm', message, value}  {type: 'log', text}
  */
 
@@ -267,6 +270,10 @@ class UD3SynthProcessor extends AudioWorkletProcessor {
         this.levelFrames += frames;
         this.framesSinceState += frames;
         if (this.framesSinceState >= STATE_INTERVAL_FRAMES) {
+            // Duty cycle of the pulses the audio was made from, over the frames since the last state
+            const ontimeUs = this.exports.ud3synth_take_ontime_us ? this.exports.ud3synth_take_ontime_us() : undefined;
+            const elapsedUs = this.framesSinceState / sampleRate * 1e6;
+            const dutyPercent = ontimeUs !== undefined && elapsedUs > 0 ? ontimeUs / elapsedUs * 100 : undefined;
             this.framesSinceState = 0;
             const count = this.exports.ud3synth_active_blocks(this.scratch + SCRATCH_BLOCKS, MAX_BLOCKS);
             const ids = Array.from(new Uint16Array(this.memory.buffer, this.scratch + SCRATCH_BLOCKS, count));
@@ -278,6 +285,7 @@ class UD3SynthProcessor extends AudioWorkletProcessor {
             this.port.postMessage({
                 blocks: ids,
                 audioLevel: this.takeAudioLevel(),
+                dutyPercent,
                 values,
                 timeMs: Number(this.exports.ud3synth_time_ms()),
                 type: 'state',

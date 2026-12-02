@@ -90,6 +90,15 @@ float *ud3synth_output(void) {
 }
 
 static uint32_t debugPulses;
+/* Ontime of the pulses drawn since the last ud3synth_take_ontime_us, in µs (the coil's duty cycle) */
+static uint64_t ontimeUs;
+
+/* Ontime of the pulses since the last call in µs: with the time in between, the duty cycle the coil would fire at */
+uint32_t ud3synth_take_ontime_us(void) {
+    uint32_t taken = (uint32_t) ontimeUs;
+    ontimeUs = 0;
+    return taken;
+}
 
 /* Number of audible pulses rendered so far (for tests) */
 uint32_t ud3synth_debug_pulses(void) {
@@ -111,6 +120,7 @@ static void addPulse(const SigGen_pulseData_t *pulse) {
         return;
     }
     ++debugPulses;
+    ontimeUs += (uint64_t) pulse->onTime;
     /* onTime is in µs (SIGGEN_US_TO_OT_COUNT), current is the DAC value of the current limit */
     double start = pulseClock / countsPerSample;
     double length = pulse->onTime * 1e-6 * sampleRate;

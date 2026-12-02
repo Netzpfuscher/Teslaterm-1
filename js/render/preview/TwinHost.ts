@@ -42,6 +42,9 @@ const SID_EXTRA_DELAY_MS = 60;
 const TWIN_LATENCY_MS = 60;
 // The twins' audio levels go to the main process (level meters) at most this often
 const LEVEL_SEND_MS = 50;
+// A twin's duty cycle is the average over this many engine states (about 21 ms each: about a third of a second, like
+// the averaging of the coils' meters)
+const DUTY_STATES = 16;
 // Watchdog of the audio output: a suspended context is resumed, one whose clock stands still is built anew
 const WATCHDOG_MS = 2000;
 // A twin that failed this often within a minute is not rebuilt again
@@ -82,6 +85,10 @@ class TwinHost {
     private readonly levels = new Map<CoilID, number>();
     private sentLevels = '';
     private levelTimer?: ReturnType<typeof setTimeout>;
+    // Per twin: the duty cycles of the last engine states, and the average shown (0.1 % steps)
+    private readonly dutyHistory = new Map<CoilID, number[]>();
+    private readonly duties = new Map<CoilID, number>();
+    private readonly dutyListeners = new Set<() => any>();
     private watchdog?: ReturnType<typeof setInterval>;
     private lastAudioTime = -1;
     private state: PreviewUIState = {
@@ -204,6 +211,9 @@ class TwinHost {
                 engine.subscribe((s) => {
                     this.setSounding(coil, s.voiceOn);
                     this.addLevel(coil, s.audioLevel ?? 0);
+                    if (s.dutyPercent !== undefined) {
+                        this.addDuty(coil, s.dutyPercent);
+                    }
                 });
                 if (rebuild) {
                     entry.setup.forEach((m) => this.apply(engine, m));
@@ -291,8 +301,9 @@ class TwinHost {
         const levels = [...this.levels.entries()].map(([c, l]): [CoilID, number] => [c, Math.round(l * 100) / 100]);
         this.levels.clear();
         const asString = JSON.stringify(levels);
-        // Silent twins: sent once
-        if (asString !== this.sentLevels) {
+        // Silent twins: sent once. A sounding twin is sent every time, also with the same level (a held note): the
+        // main process takes a level it hasn't heard of for a while as silence
+        if (asString !== this.sentLevels || levels.some(([, level]) => level > 0)) {
             this.sentLevels = asString;
             processIPC.send(IPC_CONSTANTS_TO_MAIN.preview.twinLevels, levels);
         }
@@ -306,6 +317,34 @@ class TwinHost {
             this.twins.delete(coil);
         }
         this.setSounding(coil, false);
+        this.dutyHistory.delete(coil);
+        if (this.duties.delete(coil)) {
+            this.dutyListeners.forEach((l) => l());
+        }
+    }
+
+    /** A twin's duty cycle in %, averaged over about a third of a second; undefined without a twin */
+    public getDuty = (coil: CoilID) => this.duties.get(coil);
+
+    public subscribeDuty = (listener: () => any) => {
+        this.dutyListeners.add(listener);
+        return () => {
+            this.dutyListeners.delete(listener);
+        };
+    };
+
+    private addDuty(coil: CoilID, percent: number) {
+        const history = this.dutyHistory.get(coil) ?? [];
+        history.push(percent);
+        if (history.length > DUTY_STATES) {
+            history.shift();
+        }
+        this.dutyHistory.set(coil, history);
+        const average = Math.round(history.reduce((sum, d) => sum + d, 0) / history.length * 10) / 10;
+        if (this.duties.get(coil) !== average) {
+            this.duties.set(coil, average);
+            this.dutyListeners.forEach((l) => l());
+        }
     }
 
     private setSounding(coil: CoilID, on: boolean) {
@@ -323,4 +362,9 @@ export const twinHost = new TwinHost();
 /** Preview state for React components */
 export function usePreview(): PreviewUIState {
     return useSyncExternalStore(twinHost.subscribe, twinHost.getState);
+}
+
+/** The duty cycle (%) a coil's twin fires at, from the pulses of its preview; undefined without a twin */
+export function useTwinDuty(coil: CoilID): number | undefined {
+    return useSyncExternalStore(twinHost.subscribeDuty, () => twinHost.getDuty(coil));
 }

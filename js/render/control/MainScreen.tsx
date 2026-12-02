@@ -571,8 +571,10 @@ export function MainScreen(props: MainScreenProps) {
             </Modal.Header>
             <Modal.Body>
                 {eepromOffer !== undefined && coilName(coils.find((c) => c.id === eepromOffer) ?? coils[0])} reports
-                that the checksum of its EEPROM was wrong at the last boot, so its settings may be corrupted. The setup
-                assistant goes through the important settings and saves them again (that also clears the fault).
+                that the settings in its EEPROM were not complete or not valid at the last boot. After a firmware update
+                that is normal: the new settings aren't saved yet and start at their defaults. Otherwise the stored
+                settings may be corrupted. The setup assistant goes through the important settings and saves them
+                again, which also clears the fault.
             </Modal.Body>
             <Modal.Footer>
                 <button type={'button'} className={'btn btn-outline-secondary'}

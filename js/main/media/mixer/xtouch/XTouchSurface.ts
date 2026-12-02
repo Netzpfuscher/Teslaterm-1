@@ -143,6 +143,9 @@ export class XTouchSurface {
     private readonly touched: boolean[] = [];
     // Per fader: until when it still counts as held after its touch ended (0: not in the grace time)
     private readonly releaseGraceUntil: number[] = [];
+    // Per fader: when its current hold started (a touch that comes back within the grace time continues the hold).
+    // The ten-digit display shows the held fader whose touch started last
+    private readonly touchStartedAt: number[] = [];
     private readonly flashes: Array<{text: string, until: number} | undefined> = [];
     private scrollTicks = 0;
     private scrubTicks = 0;
@@ -546,14 +549,25 @@ export class XTouchSurface {
     private touchedFaderText() {
         const format = (percent: number) => `${percent.toFixed(1).replace('.', '')}`.padStart(4);
         const now = Date.now();
+        // Several held: the one whose touch started last
+        let latest: number | undefined;
+        const consider = (index: number) => {
+            if (latest === undefined || (this.touchStartedAt[index] ?? 0) > (this.touchStartedAt[latest] ?? 0)) {
+                latest = index;
+            }
+        };
         if (this.isHeld(MASTER_FADER, now) && !this.flipHeld) {
-            return 'MAST  ' + format(this.mixer.getFaderStatesFor('coilMaster').masterVolumePercent);
+            consider(MASTER_FADER);
         }
         for (let strip = 0; strip < STRIPS; ++strip) {
-            const fader = this.isHeld(strip, now) ? this.stripFader(strip) : undefined;
-            if (fader) {
-                return ('VOL ' + (strip + 1)).padEnd(6) + format(fader.volume.volumePercent);
+            if (this.isHeld(strip, now) && this.stripFader(strip)) {
+                consider(strip);
             }
+        }
+        if (latest === MASTER_FADER) {
+            return 'MAST  ' + format(this.mixer.getFaderStatesFor('coilMaster').masterVolumePercent);
+        } else if (latest !== undefined) {
+            return ('VOL ' + (latest + 1)).padEnd(6) + format(this.stripFader(latest).volume.volumePercent);
         }
         return undefined;
     }
@@ -636,12 +650,17 @@ export class XTouchSurface {
                 // A strip without a value: the touch is ignored
                 return;
             }
-            this.touched[index] = pressed;
             // A touch ends pushing a bumped fader back: the hand decides now
             this.faderReturns.delete(index);
             // Touch ended: still held for a moment (the touch sensing drops out near running coils); render lets it
             // go once it was left alone for that long. A new touch ends the grace time
-            this.releaseGraceUntil[index] = pressed ? 0 : Date.now() + FADER_RELEASE_GRACE_MS;
+            const now = Date.now();
+            if (pressed && !this.touched[index] && now >= (this.releaseGraceUntil[index] ?? 0)) {
+                // A new hold (not the touch coming back after dropping out)
+                this.touchStartedAt[index] = now;
+            }
+            this.touched[index] = pressed;
+            this.releaseGraceUntil[index] = pressed ? 0 : now + FADER_RELEASE_GRACE_MS;
             return;
         }
         if (note === Note.FLIP) {

@@ -21,6 +21,8 @@ export interface PreviewState {
     voiceOn: boolean;
     // Output level since the last state, 0..1 on a dB scale (for the level meters of coils in preview)
     audioLevel?: number;
+    // Duty cycle of the pulses since the last state, in % (what the coil would fire); undefined with older engines
+    dutyPercent?: number;
     // Values of the sounding voice in VOICE_VALUE_ORDER (firmware factors, 1e6 = 1.0); undefined if none sounds
     values?: number[];
 }
@@ -147,8 +149,8 @@ export class PreviewEngine {
                     }
                     break;
                 case 'state':
-                    this.listeners.forEach((l) => l({blocks: message.blocks, audioLevel: message.audioLevel,
-                        values: message.values, voiceOn: message.voiceOn}));
+                    this.listeners.forEach((l) => l({audioLevel: message.audioLevel, blocks: message.blocks,
+                        dutyPercent: message.dutyPercent, values: message.values, voiceOn: message.voiceOn}));
                     break;
                 case 'alarm':
                     this.alarms.push(message.message);

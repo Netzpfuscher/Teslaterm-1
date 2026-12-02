@@ -8,6 +8,7 @@ import {
 import {HoldButton, StatusPill, VFader} from "./Controls";
 import {CoilLevelMeter, LedMeter} from "./LevelMeter";
 import {coilDuty, formatDuty, ScreenModel, useOptimistic} from "./ScreenModel";
+import {useTwinDuty} from "../preview/TwinHost";
 
 const SINGLE_ARM_MS = 600;
 
@@ -192,6 +193,10 @@ function CoilStrip(props: {model: ScreenModel, coil: CoilInfo}) {
     const measuredDuty = findMeter(coil, 'Dutycycle', 'Duty');
     const dutyScale = dutyInfo.known ? dutyInfo.max : measuredDuty?.config.max || 100;
     const simulated = model.preview.sync.simulated.includes(coil.id);
+    // A coil that plays on the PC doesn't fire: the duty cycle of its preview's pulses instead
+    const twinDuty = useTwinDuty(coil.id);
+    const playsOnPC = model.inPreview(coil.id) || simulated;
+    const shownDuty = playsOnPC ? twinDuty ?? 0 : measuredDuty?.value ?? 0;
     // A simulated coil can be adjusted while offline (it plays on the PC)
     const disabled = !isConnected(coil) && !simulated;
     const previewOn = model.inPreview(coil.id) && !simulated;
@@ -283,15 +288,16 @@ function CoilStrip(props: {model: ScreenModel, coil: CoilInfo}) {
                 color={color}
                 disabled={disabled}
                 format={(v) => formatDuty(v, dutyInfo.known)}
-                meterElement={<LedMeter level={dutyScale > 0 ? (measuredDuty?.value ?? 0) / dutyScale : 0}
-                    label={'Measured duty cycle'}/>}
+                meterElement={<LedMeter level={dutyScale > 0 ? shownDuty / dutyScale : 0}
+                    label={playsOnPC ? 'Duty cycle of the preview' : 'Measured duty cycle'}/>}
                 real={`real ${formatDuty(dutyInfo.real, dutyInfo.known)}`}
                 realLimited={model.masterDuty < 1}
                 hint={(dutyInfo.known ?
                     `Duty cycle of this coil in Music mode, up to its limit of ${dutyInfo.max} % (max_tr_duty). ` :
                     'Duty cycle of this coil in Music mode, in % of its limit (max_tr_duty, not read yet). ') +
                     'The master duty scales it. Double-click resets to 0. The LEDs show the duty cycle the UD3 ' +
-                    'measures (Dutycycle gauge), on the same scale as the fader.'}
+                    'measures (Dutycycle gauge), on the same scale as the fader; while the coil plays on the PC, ' +
+                    'the duty cycle of the preview\'s pulses.'}
                 onChange={(v) => {
                     setDuty(v);
                     actions.setCoilDuty(coil.id, dutyInfo.max > 0 ? v / dutyInfo.max : 0);

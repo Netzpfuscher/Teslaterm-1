@@ -33,7 +33,7 @@ const EXPORTS = [
     'ud3synth_midi_bytes', 'ud3synth_vms', 'ud3synth_vms_clear', 'ud3synth_render', 'ud3synth_active_blocks',
     'ud3synth_any_voice_on', 'ud3synth_time_ms', 'ud3synth_alarm_count', 'ud3synth_alarm', 'ud3synth_scratch',
     'ud3synth_output', 'ud3synth_command', 'ud3synth_synth', 'ud3synth_sid_payload', 'ud3synth_sid_frame',
-    'ud3synth_voice_values',
+    'ud3synth_voice_values', 'ud3synth_take_ontime_us',
 ];
 
 const args = process.argv.slice(2);
