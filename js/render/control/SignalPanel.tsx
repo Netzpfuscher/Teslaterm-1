@@ -57,6 +57,64 @@ const NAMES: {[id: number]: string} = {
     28: 'Average power',
 };
 
+const UVLO_TEXT = 'Gate driver undervoltage (from the UVLO pin or the ADC threshold, see uvlo_analog). Make sure ' +
+    'the supply has the right voltage (24 V) and the gate drive voltage setting is correct. A weak supply that sags ' +
+    'under load can also cause it.';
+const TEMP_TEXT = (n: number) => `Temperature ${n} went over its limit (temp${n}_max). Check the cooling and fans, and ` +
+    'the sensor and its wiring if the reading looks wrong.';
+
+// What a signal means and what to check when it is in fault (shown on hover)
+const EXPLANATIONS: {[id: number]: string} = {
+    0: UVLO_TEXT,
+    1: 'The UD3\'s crystal clock failed (it then runs on its internal oscillator, so all timing is off). That points ' +
+        'to a hardware problem on the board.',
+    2: 'The UD3\'s combined fault line: it blocks firing while any of the faults below is set. Look at those for the ' +
+        'cause.',
+    3: UVLO_TEXT,
+    4: TEMP_TEXT(1),
+    5: TEMP_TEXT(2),
+    6: 'Fuse blown (the current firmware doesn\'t set this).',
+    7: 'The bus is waiting to charge. If it stays like this, check the mains connection, the precharge resistors and ' +
+        'the contactors.',
+    8: 'The connection to the PC was lost (the watchdog timed out). Reset the kill bit to clear it.',
+    9: 'The EEPROM checksum was wrong at the last boot, so the settings may be corrupted. Check all settings and save ' +
+        'them to the EEPROM again to clear this.',
+    10: 'The bus voltage dropped too low while running. Check the wiring, and the breakers for trips.',
+    11: 'Too many feedback errors: the UD3 saw no signal on the CT input in time for too many pulses (more than ' +
+        'max_fb_errors per second). Check the feedback wiring and the tuning; a wrong start_freq can cause this too.',
+    12: 'The kill bit (interlock) is set, so the coil can\'t fire. Reset the kill bit to clear it.',
+    13: 'Link control, set by the PC over the MIN connection. Teslaterm doesn\'t use it, so it is normally off.',
+    14: 'Pulses where the UD3 saw no signal on the CT input in time. More than max_fb_errors of them per second ' +
+        'cause a feedback fault.',
+    15: 'Main bus contactor.',
+    16: 'Charge contactor (bridges the precharge resistors once the bus is charged).',
+    17: 'Relay output 3.',
+    18: 'Relay output 4.',
+    19: 'Fan output (switched by temp1_setpoint).',
+    21: 'Temperature sensor 1 (its limit is temp1_max).',
+    22: 'Temperature sensor 2 (its limit is temp2_max).',
+    26: 'Gate driver supply voltage.',
+    27: 'Primary current measured by the UD3.',
+};
+
+// What the bus state means (hover on the Bus card)
+const BUS_EXPLANATIONS: {[value: number]: string} = {
+    0: 'The bus is switched off.',
+    1: EXPLANATIONS[7],
+    2: 'The bus is charged and ready.',
+    3: TEMP_TEXT(1),
+    4: TEMP_TEXT(2),
+    5: 'Temperature 3 went over its limit. Check the cooling and the sensor.',
+    6: 'The bus voltage went over its limit. Check the mains voltage and the voltage measurement settings.',
+    7: EXPLANATIONS[10],
+};
+
+/** Hover text: the state, then what it means */
+function hintFor(meta: SignalMetadata, state: string) {
+    const explanation = EXPLANATIONS[meta.id];
+    return `${signalName(meta)}: ${state}` + (explanation ? `. ${explanation}` : '');
+}
+
 function signalName(meta: SignalMetadata) {
     return NAMES[meta.id] || meta.name?.replace(/_/g, ' ') || `Signal ${meta.id}`;
 }
@@ -160,25 +218,25 @@ export function SignalPanel(props: {coil: number, active: boolean}) {
                     name={signalName(meta)}
                     value={'FAULT'}
                     health={'bad'}
-                    hint={`${meta.name}: ${ONE_IS_OK.has(meta.id) ? 'low (0)' : 'set (1)'} – not ok`}
+                    hint={hintFor(meta, ONE_IS_OK.has(meta.id) ? 'low (0), not ok' : 'set (1), not ok')}
                 />)}
                 {bus && <SignalCard
                     name={'Bus'}
                     value={bus[0]}
                     health={bus[1]}
-                    hint={'State of the bus (the UD3\'s bus state machine)'}
+                    hint={`Bus: ${bus[0]}. ` + (BUS_EXPLANATIONS[busValue] ?? 'State of the UD3\'s bus.')}
                 />}
                 {errors !== undefined && <SignalCard
                     name={'Feedback errors'}
                     value={String(errors)}
                     health={errors > 0 ? 'warn' : 'ok'}
-                    hint={'Feedback errors counted by the UD3 (max_fb_errors of them cause a fault)'}
+                    hint={EXPLANATIONS[ID_FEEDBACK_ERRORS]}
                 />}
             </div>
             {fine.length > 0 && <div className={'tt-sig-chips'}>
                 <span className={'tt-sig-chips-label'}>OK</span>
-                {fine.map(({meta, health}) => <Hint key={meta.id} hint={`${meta.name}: ` + (health === 'unknown' ?
-                    'no value yet' : ONE_IS_OK.has(meta.id) ? 'high (1) – ok' : 'not set (0) – ok')}>
+                {fine.map(({meta, health}) => <Hint key={meta.id} hint={hintFor(meta, health === 'unknown' ?
+                    'no value yet' : ONE_IS_OK.has(meta.id) ? 'high (1), ok' : 'not set (0), ok')}>
                     <span className={'tt-sig-chip tt-sig-' + health}>{signalName(meta)}</span>
                 </Hint>)}
             </div>}
@@ -200,7 +258,8 @@ export function SignalPanel(props: {coil: number, active: boolean}) {
                         unit={meta.unit === 'C' ? '°C' : meta.unit}
                         health={v === undefined ? 'unknown' : over ? 'bad' : 'neutral'}
                         bar={v !== undefined && max > min ? (v - min) / (max - min) : undefined}
-                        hint={`${meta.name}: range ${formatNumber(min)} … ${formatNumber(max)} ${meta.unit}`}
+                        hint={(EXPLANATIONS[meta.id] ? EXPLANATIONS[meta.id] + ' ' : '') +
+                            `Range ${formatNumber(min)} … ${formatNumber(max)} ${meta.unit}`}
                     />;
                 })}
             </div>
@@ -211,8 +270,8 @@ export function SignalPanel(props: {coil: number, active: boolean}) {
             <div className={'tt-sig-chips'}>
                 {outputs.map((meta) => {
                     const on = valueOf(meta) === 1;
-                    return <Hint key={meta.id} hint={`${meta.name}: ${valueOf(meta) === undefined ? 'no value yet' :
-                        on ? 'on' : 'off'}`}>
+                    return <Hint key={meta.id} hint={hintFor(meta, valueOf(meta) === undefined ? 'no value yet' :
+                        on ? 'on' : 'off')}>
                         <span className={'tt-sig-chip' + (on ? ' tt-sig-on' : ' tt-sig-neutral')}>
                             <span className={'tt-sig-dot'}/>{signalName(meta)}
                         </span>
