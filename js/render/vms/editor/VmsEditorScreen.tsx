@@ -606,7 +606,6 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
                     selection={selection}
                     readOnly={readOnly}
                     updateBlock={(id, patch) => updateMap((m) => Object.assign(findIn(m, id), patch))}
-                    setStart={(id) => updateMap((m) => m.startBlock = id)}
                     removeConnection={removeConnection}
                     connect={connect}
                     deleteBlocks={deleteBlocks}

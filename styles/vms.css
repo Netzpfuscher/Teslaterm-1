@@ -414,6 +414,11 @@
 }
 
 .tt-vi-field { display: flex; flex-direction: column; gap: 4px; }
+.tt-vi-constant { display: flex; align-items: center; gap: 8px; }
+.tt-vi-constant > .tt-vi-slider { flex: 1 1 auto; min-width: 80px; }
+.tt-vi-constant > :not(.tt-vi-slider) { flex: 0 0 auto; }
+.tt-vi-more > summary { color: var(--tt-muted); font-size: 0.85em; cursor: pointer; }
+.tt-vi-more[open] > summary { margin-bottom: 4px; }
 .tt-vi-field-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .tt-vi-variable { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--tt-muted); }
 .tt-vi-variable .form-check-input { margin: 0; }

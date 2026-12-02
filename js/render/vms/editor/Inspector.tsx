@@ -75,8 +75,66 @@ function variableLabel(value: KnownValue) {
 
 const clampRange = (v: number) => Math.max(RANGE_MIN, Math.min(RANGE_MAX, Math.round(v)));
 
+/** A slider for a constant: maps the displayed number to 0..1 and back */
+export interface SliderScale {
+    toPosition: (display: number) => number;
+    fromPosition: (position: number) => number;
+}
+
+const SLIDER_STEPS = 1000;
+
+export function linearSlider(min: number, max: number): SliderScale {
+    return {
+        fromPosition: (p) => min + p * (max - min),
+        toPosition: (d) => (d - min) / (max - min),
+    };
+}
+
+// Exponential waveforms: what matters is how far the factor is from 1 (0.9 is common, 0.5 rare), so the slider is
+// logarithmic in that distance: from 0.001 to 0.5 away from 1
+const LOG_MIN_EXP = -3;
+const LOG_SPAN = Math.log10(0.5) - LOG_MIN_EXP;
+
+/** "Remaining difference per period": 0.5 .. 0.999 */
+const REMAINING_SLIDER: SliderScale = {
+    fromPosition: (p) => 1 - Math.pow(10, LOG_MIN_EXP + (1 - p) * LOG_SPAN),
+    toPosition: (d) => 1 - (Math.log10(Math.max(1e-3, Math.min(0.5, 1 - d))) - LOG_MIN_EXP) / LOG_SPAN,
+};
+
+/** "Factor per period": 0.5 .. 1 .. 1.5, the middle is 1 (no change) */
+const FACTOR_SLIDER: SliderScale = {
+    fromPosition: (p) => {
+        const side = p * 2 - 1;
+        if (Math.abs(side) < 0.5 / SLIDER_STEPS) {
+            return 1;
+        }
+        const distance = Math.pow(10, LOG_MIN_EXP + Math.abs(side) * LOG_SPAN);
+        return side < 0 ? 1 - distance : 1 + distance;
+    },
+    toPosition: (d) => {
+        if (d === 1) {
+            return 0.5;
+        }
+        const distance = Math.max(1e-3, Math.min(0.5, Math.abs(d - 1)));
+        const side = (Math.log10(distance) - LOG_MIN_EXP) / LOG_SPAN;
+        return (1 + (d < 1 ? -side : side)) / 2;
+    },
+};
+
+/** A slider for a value of this unit where one makes sense (percentages, the HyperVoice phase) */
+function sliderForUnit(info: UnitInfo): SliderScale | undefined {
+    if (info.unit === '%') {
+        return linearSlider(0, 100);
+    } else if (info.unit === '°') {
+        return linearSlider(0, 360);
+    }
+    return undefined;
+}
+
 /** A constant in display units, or "take from a variable" */
 function ValueField(props: {label: string, help: string, value: ConstantOrValue, info: UnitInfo,
+    // A slider next to the number (constants only)
+    slider?: SliderScale,
     // Firmware units per model unit of a constant here (getConstantScale): turns a mapped (raw) result into units
     scale: number,
     // The block's target value: warn if a range can only give a tiny part of 1
@@ -185,13 +243,32 @@ function ValueField(props: {label: string, help: string, value: ConstantOrValue,
             </Hint>
         </div>
         {value.type === 'constant' ?
-            <NumberField
-                label={props.label}
-                value={+info.toDisplay(value.value).toFixed(6)}
-                unit={info.unit}
-                disabled={props.readOnly}
-                onCommit={(v) => props.onChange({type: 'constant', value: info.fromDisplay(v)})}
-            /> :
+            <div className={'tt-vi-constant'}>
+                {props.slider && <input
+                    type={'range'}
+                    className={'form-range tt-vi-slider'}
+                    aria-label={props.label}
+                    min={0}
+                    max={SLIDER_STEPS}
+                    step={1}
+                    disabled={props.readOnly}
+                    value={Math.round(Math.max(0, Math.min(1,
+                        props.slider.toPosition(info.toDisplay(value.value)))) * SLIDER_STEPS)}
+                    onChange={(ev) => {
+                        const display = props.slider.fromPosition(Number(ev.target.value) / SLIDER_STEPS);
+                        // Rounded to what the field shows
+                        const rounded = +display.toFixed(info.decimals);
+                        props.onChange({type: 'constant', value: info.fromDisplay(rounded)});
+                    }}
+                />}
+                <NumberField
+                    label={props.label}
+                    value={+info.toDisplay(value.value).toFixed(6)}
+                    unit={info.unit}
+                    disabled={props.readOnly}
+                    onCommit={(v) => props.onChange({type: 'constant', value: info.fromDisplay(v)})}
+                />
+            </div> :
             variableRow()}
     </div>;
 }
@@ -213,6 +290,7 @@ function ModulationFields(props: {block: Block, update: (patch: Partial<Block>) 
                     'The difference to the target is multiplied by this every period (below 1 to get closer)'}
                 value={m.growthFactor}
                 info={UNITLESS}
+                slider={m.type === ModulationType.exp ? FACTOR_SLIDER : REMAINING_SLIDER}
                 scale={getConstantScale(AmbiguousValue.param1, m.type)}
                 readOnly={props.readOnly}
                 onChange={(growthFactor) => set({...m, growthFactor})}
@@ -230,11 +308,11 @@ function ModulationFields(props: {block: Block, update: (patch: Partial<Block>) 
         case ModulationType.sine:
             return <>
                 <ValueField label={'Amplitude'} help={'How far the value swings up and down'} value={m.scale}
-                    info={info} scale={getConstantScale(AmbiguousValue.param1, m.type)} readOnly={props.readOnly}
-                    onChange={(scale) => set({...m, scale})}/>
+                    info={info} slider={sliderForUnit(info)} scale={getConstantScale(AmbiguousValue.param1, m.type)}
+                    readOnly={props.readOnly} onChange={(scale) => set({...m, scale})}/>
                 <ValueField label={'Centre'} help={'The value it swings around'} value={m.offset}
-                    info={info} scale={getConstantScale(AmbiguousValue.param2, m.type)} readOnly={props.readOnly}
-                    onChange={(offset) => set({...m, offset})}/>
+                    info={info} slider={sliderForUnit(info)} scale={getConstantScale(AmbiguousValue.param2, m.type)}
+                    readOnly={props.readOnly} onChange={(offset) => set({...m, offset})}/>
                 <ValueField
                     label={'Speed (steps per period)'}
                     help={'One full swing takes 510 steps. Resulting rate: ' + sineFrequencyText(m, block.periodMS)}
@@ -255,7 +333,6 @@ export interface InspectorProps {
     selection: GraphSelection;
     readOnly: boolean;
     updateBlock: (id: BlockId, patch: Partial<Block>) => any;
-    setStart: (id: BlockId) => any;
     removeConnection: (from: BlockId, type: 'next' | 'off', to: BlockId) => any;
     connect: (from: BlockId, type: 'next' | 'off', to: BlockId) => any;
     deleteBlocks: (ids: BlockId[]) => any;
@@ -314,7 +391,6 @@ export function Inspector(props: InspectorProps) {
     const role = props.roles.get(block.uid) || 'unconnected';
     const update = (patch: Partial<Block>) => props.updateBlock(block.uid, patch);
     const info = targetInfo(block.target);
-    const others = map.blocks.filter((b) => b.uid !== block.uid);
     return <div className={'tt-vi'}>
         <div className={'tt-vi-title'}>
             Block #{block.uid}
@@ -353,19 +429,24 @@ export function Inspector(props: InspectorProps) {
                 help={'The block is done when the value reaches this. ' + info.help}
                 value={block.targetFactor}
                 info={info}
+                slider={sliderForUnit(info)}
                 scale={getConstantScale(AmbiguousValue.targetFactor, block.modulation.type)}
                 isTarget
                 readOnly={props.readOnly}
                 onChange={(targetFactor) => update({targetFactor})}
             />}
             <ModulationFields block={block} update={update} readOnly={props.readOnly}/>
-            <div className={'tt-vi-field'}>
-                <Hint hint={'How often the block updates the value'}>
-                    <span className={'tt-field-label'}>Period</span>
-                </Hint>
-                <NumberField label={'Period'} value={block.periodMS} unit={'ms'} step={1} min={MIN_PERIOD_MS}
-                    onCommit={(v) => update({periodMS: Math.max(MIN_PERIOD_MS, Math.round(v))})}/>
-            </div>
+            <details className={'tt-vi-more'}>
+                <summary>Timing: updates every {block.periodMS} ms</summary>
+                <div className={'tt-vi-field'}>
+                    <Hint hint={'How often the block updates the value. Rarely needs changing: the speed is usually ' +
+                        'set with the values above.'}>
+                        <span className={'tt-field-label'}>Period</span>
+                    </Hint>
+                    <NumberField label={'Period'} value={block.periodMS} unit={'ms'} step={1} min={MIN_PERIOD_MS}
+                        onCommit={(v) => update({periodMS: Math.max(MIN_PERIOD_MS, Math.round(v))})}/>
+                </div>
+            </details>
             <label className={'tt-check-row' + (role === 'inverted' ? ' tt-disabled' : '')}>
                 <input type={'checkbox'} className={'form-check-input'} checked={!!block.persistent && role !== 'inverted'}
                     disabled={role === 'inverted'}
@@ -378,33 +459,7 @@ export function Inspector(props: InspectorProps) {
                     <span>Sustain: hold until the key is released</span>
                 </Hint>
             </label>
-            <div className={'tt-field-label'}>Next blocks ({block.outputBlocks.length} of 4)</div>
-            <div className={'tt-vi-links'}>
-                {block.outputBlocks.length === 0 && <span className={'tt-note'}>None: the note keeps its last value.</span>}
-                {block.outputBlocks.map((to) => <Hint key={to} hint={'Click to remove this connection'}>
-                    <button type={'button'} className={'tt-chip-btn'}
-                        onClick={() => props.removeConnection(block.uid, 'next', to)}>
-                        #{to} <Icon name={'x'}/>
-                    </button>
-                </Hint>)}
-            </div>
-            {role !== 'inverted' && <>
-                <label className={'tt-field-label'} htmlFor={'tt-vi-off'}>When the key is released</label>
-                <select
-                    id={'tt-vi-off'}
-                    className={'form-select form-select-sm'}
-                    value={block.offBlock ?? ''}
-                    onChange={(ev) => ev.target.value === '' ?
-                        block.offBlock !== undefined && props.removeConnection(block.uid, 'off', block.offBlock) :
-                        props.connect(block.uid, 'off', Number(ev.target.value))}
-                >
-                    <option value={''}>Stop the note</option>
-                    {others.map((b) => <option key={b.uid} value={b.uid}>Start block #{b.uid} ({targetInfo(b.target).name})</option>)}
-                </select>
-            </>}
             <div className={'tt-vi-actions'}>
-                {role !== 'start' && <button type={'button'} className={'btn btn-outline-secondary btn-sm'}
-                    onClick={() => props.setStart(block.uid)}>Use as start block</button>}
                 <Hint hint={'An exact copy of this block, without its connections (Ctrl+D)'}>
                     <button type={'button'} className={'btn btn-outline-secondary btn-sm'}
                         onClick={() => props.duplicate([block.uid])}><Icon name={'copy'}/> Duplicate</button>
