@@ -12,6 +12,7 @@ import {FlightRecordingScreen} from "./flightrecord/FlightRecordingScreen";
 import {processIPC} from "./ipc/IPCProvider";
 import {useIPCListener} from "./TTComponent";
 import {VmsEditorScreen} from "./vms/editor/VmsEditorScreen";
+import {AppQuestionHost} from "./AppQuestionHost";
 
 export enum TopScreen {
     connect,
@@ -67,6 +68,7 @@ export function App() {
                 return <MainScreen
                     ttConfig={ttConfig}
                     returnToConnect={() => {
+                        processIPC.send(IPC_CONSTANTS_TO_MAIN.songSettingsCheckpoint, undefined);
                         processIPC.send(IPC_CONSTANTS_TO_MAIN.clearCoils, undefined);
                         setScreen(TopScreen.connect);
                         setCoils([]);
@@ -74,7 +76,10 @@ export function App() {
                     config={uiConfig}
                     coils={coils}
                     multicoil={multicoil}
-                    openVMSEditor={() => setScreen(TopScreen.vms_edit)}
+                    openVMSEditor={() => {
+                        processIPC.send(IPC_CONSTANTS_TO_MAIN.songSettingsCheckpoint, undefined);
+                        setScreen(TopScreen.vms_edit);
+                    }}
                     setDarkMode={setDarkMode}
                     setColorPalette={setColorPalette}
                     setView={(mainView) => processIPC.send(IPC_CONSTANTS_TO_MAIN.setUIConfig, {mainView})}
@@ -93,6 +98,7 @@ export function App() {
         <DarkModeContext.Provider value={uiConfig && uiConfig.darkMode}>
             <UIConfigContext.Provider value={uiConfig}>
                 {mainElement}
+                <AppQuestionHost/>
             </UIConfigContext.Provider>
         </DarkModeContext.Provider>
     </div>;

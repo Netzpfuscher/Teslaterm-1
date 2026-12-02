@@ -12,7 +12,7 @@ import {CoilMixerState, SavedMixerState} from "../../common/UIConfig";
 import {forEachCoil, getMixer, getOptionalUD3Connection, isMulticoil} from "../connection/connection";
 import {ipcs, processIPC} from "../ipc/IPCProvider";
 import {LoadedMixerState, media_state} from "../media/media_player";
-import {getDefaultVolumes, getUIConfig} from "../UIConfigHandler";
+import {getDefaultVolumes, getSongSettingsEdits, getUIConfig} from "../UIConfigHandler";
 import {midiControls, startCurrentMidiFile, stopMidiFile} from "./MidiComms";
 import {PAN_CC_KEY, VOLUME_CC_KEY} from "./MidiMessages";
 
@@ -140,8 +140,27 @@ function findStoredCoil(stored: StoredCoil[], coil: CoilIdentity): {entry: Store
     return byName ? {byName: true, entry: byName} : undefined;
 }
 
-// The current song's settings as the file holds them (loaded or last saved; JSON): different now = unsaved changes
+// The current song's settings as the file holds them (loaded or last saved; JSON): different now = unsaved changes.
+// Only after a change through the mixer, cue / stop point, pan or programs (getSongSettingsEdits): what changes by
+// itself after loading (coils connecting, defaults filled in) follows along without counting as a change.
 let savedJson: string | undefined;
+let savedAtEdit = 0;
+
+/** JSON with sorted keys and without undefined values, so equal settings always give the same text */
+function stableJson(value: any): string {
+    if (Array.isArray(value)) {
+        return '[' + value.map((v) => v === undefined || v === null ? 'null' : stableJson(v)).join(',') + ']';
+    } else if (value !== null && typeof value === 'object') {
+        return '{' + Object.keys(value).sort().filter((k) => value[k] !== undefined)
+            .map((k) => JSON.stringify(k) + ':' + stableJson(value[k])).join(',') + '}';
+    }
+    return JSON.stringify(value);
+}
+
+function setSaved(json: string | undefined) {
+    savedJson = json;
+    savedAtEdit = getSongSettingsEdits();
+}
 
 /** The settings of the loaded MIDI song as they would be stored in its file */
 function currentStoredState(): MIDIStoredMixerState | undefined {
@@ -182,7 +201,12 @@ export function getUnsavedMidiSettings(): PendingMidiSettings | undefined {
     if (!state) {
         return undefined;
     }
-    const json = JSON.stringify(state);
+    const json = stableJson(state);
+    if (getSongSettingsEdits() === savedAtEdit) {
+        // Nothing changed by hand since loading or saving
+        savedJson = json;
+        return undefined;
+    }
     if (json === savedJson) {
         return undefined;
     }
@@ -200,14 +224,14 @@ export async function writeMidiSettings(pending: PendingMidiSettings) {
     await fs.promises.rename(temp, pending.source);
     if (pending.source === currentMidiSource) {
         currentMidiFile = withMixer;
-        savedJson = pending.json;
+        setSaved(pending.json);
     }
 }
 
 /** "Don't save": the file keeps its settings, and this is not asked again until the settings change again */
 export function dismissUnsavedMidiSettings(pending: PendingMidiSettings) {
     if (pending.source === currentMidiSource) {
-        savedJson = pending.json;
+        setSaved(pending.json);
     }
 }
 
@@ -396,7 +420,7 @@ export async function loadMidiFile(file: DroppedFile) {
     ipcs.misc.updateMediaInfo();
     // What the file holds now: changes from here on are unsaved
     const loaded = currentStoredState();
-    savedJson = loaded ? JSON.stringify(loaded) : undefined;
+    setSaved(loaded ? stableJson(loaded) : undefined);
 }
 
 /** The first pan (CC 10) of every channel in the file */

@@ -1,3 +1,4 @@
+import {AppQuestion} from "./AppQuestion";
 import {CoilID, coilSuffix, UD3AlarmLevel} from "./constants";
 import {InitialFRState, ParsedEvent} from "./FlightRecorderTypes";
 import {MediaFileType, PlayerActivity} from './MediaTypes';
@@ -22,6 +23,8 @@ function makeKey<Type>(channel: string): IPCToRendererKey<Type> {
 }
 
 export const IPC_CONSTANTS_TO_RENDERER = {
+    // A question for the user, shown in Teslaterm's own dialog (common/AppQuestion.ts)
+    askQuestion: makeKey<AppQuestion>('ask-question'),
     centralTab: {
         informTelemetryNames: makeKey<string[]>('present-telemetry-names'),
         mixerSnapshot: makeKey<MixerSnapshot>('mixer-snapshot'),

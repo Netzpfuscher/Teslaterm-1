@@ -269,10 +269,19 @@ function updateVolume(
     }
 }
 
+// Counts changes of song settings made through the mixer, cue / stop points, pan and programs (midi_file.ts: no
+// change counted = nothing to save, whatever else settled after loading)
+let songSettingsEdits = 0;
+
+export function getSongSettingsEdits() {
+    return songSettingsEdits;
+}
+
 export function updateDefaultVolumes(mediaFile: string, key: VolumeKey, update: VolumeUpdate) {
     if (!mediaFile) {
         return;
     }
+    ++songSettingsEdits;
     const newDefaults: SavedMixerState = {...getDefaultVolumes(mediaFile)};
     if (key.coil === undefined) {
         newDefaults.masterSettings = updateVolume(key.channel, newDefaults.masterSettings, update);
@@ -294,6 +303,7 @@ export function updateDefaultPan(mediaFile: string, channel: ChannelID, pan: num
     if (!mediaFile) {
         return;
     }
+    ++songSettingsEdits;
     const newDefaults: SavedMixerState = {...getDefaultVolumes(mediaFile)};
     newDefaults.channelPans = [...(newDefaults.channelPans || [])];
     newDefaults.channelPans[channel] = pan;
@@ -306,6 +316,7 @@ export function setSongStop(mediaFile: string, stopMs: number | undefined) {
     if (!mediaFile) {
         return;
     }
+    ++songSettingsEdits;
     const newDefaults: SavedMixerState = {...getDefaultVolumes(mediaFile)};
     if (stopMs === undefined) {
         delete newDefaults.stopMs;
@@ -321,6 +332,7 @@ export function setSongCue(mediaFile: string, cueMs: number | undefined) {
     if (!mediaFile) {
         return;
     }
+    ++songSettingsEdits;
     const newDefaults: SavedMixerState = {...getDefaultVolumes(mediaFile)};
     if (cueMs === undefined) {
         delete newDefaults.cueMs;
@@ -335,6 +347,7 @@ export function updateDefaultProgram(mediaFile: string, channel: ChannelID, prog
     if (!mediaFile) {
         return;
     }
+    ++songSettingsEdits;
     const programName = getUIConfig().syncedConfig.midiPrograms[programID];
     if (programName !== undefined) {
         const newDefaults: SavedMixerState = {...getDefaultVolumes(mediaFile)};

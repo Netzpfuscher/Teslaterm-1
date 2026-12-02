@@ -2,6 +2,7 @@ import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER, SongListData} from "../../common/IPCConstantsToRenderer";
 import {AllFaders, MixerLayer, MixerSnapshot} from "../../common/MixerTypes";
 import {getMixer} from "../connection/connection";
+import {askAboutUnsavedSongSettings} from "../midi/MidiSettingsPrompt";
 import {setSidSubtune} from "../sid/sid";
 import {saveShowBundle} from "./SaveShow";
 import {MainIPC} from "./IPCProvider";
@@ -28,6 +29,7 @@ export class MixerIPC {
         const playback = IPC_CONSTANTS_TO_MAIN.playback;
         processIPC.onAsync(playback.loadIndex, async (index) => getMixer()?.setPlaylistIndex(index));
         processIPC.on(playback.step, (step) => getMixer()?.stepNextSong(step));
+        processIPC.on(IPC_CONSTANTS_TO_MAIN.songSettingsCheckpoint, () => askAboutUnsavedSongSettings());
         processIPC.onAsync(playback.loadNext, async () => getMixer()?.loadNextSong());
         processIPC.on(playback.clear, () => getMixer()?.clearPlaylist());
         processIPC.onAsync(playback.remove, async (index) => getMixer()?.removeFromPlaylist(index));

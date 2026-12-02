@@ -1,3 +1,4 @@
+import {AppAnswer} from "./AppQuestion";
 import {EndOfSongMode, MixerLayer, VolumeKey, VolumeUpdate} from "./MixerTypes";
 import {CoilID, coilSuffix} from "./constants";
 import {FullVMSData} from "./vms/VMS";
@@ -18,6 +19,10 @@ function makeKey<Type>(channel: string): IPCToMainKey<Type> {
 }
 
 export const IPC_CONSTANTS_TO_MAIN = {
+    // Answer to a question shown in Teslaterm's dialog (common/AppQuestion.ts)
+    questionAnswer: makeKey<AppAnswer>('question-answer'),
+    // Something else in Teslaterm opens (VMS editor, connect screen): ask about unsaved song settings now
+    songSettingsCheckpoint: makeKey<undefined>('song-settings-checkpoint'),
     centralTab: {
         requestCentralTelemetrySync: makeKey<undefined>('central-telemetry-sync'),
         requestTelemetryNames: makeKey<undefined>('request-telemetry-names'),

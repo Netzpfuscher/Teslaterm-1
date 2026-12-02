@@ -10,6 +10,7 @@ import {builtInDefaultMap} from "../../common/vms/VMSTemplates";
 import {enforceMinPeriod, MIN_PERIOD_MS} from "../../common/vms/VMSOperations";
 import {getCoilCommands, getConnectedCoils, getMixer, getOptionalUD3Connection} from "../connection/connection";
 import {getUD3State, setUD3State} from "../connection/telemetry/UD3State";
+import {askUser} from "../ipc/AppQuestion";
 import {ipcs} from "../ipc/IPCProvider";
 import {mainWindow} from "../main_electron";
 import {previewRouter} from "../preview/PreviewRouter";
@@ -415,14 +416,14 @@ export async function confirmQuitWithVMS(): Promise<boolean> {
     if (!isSessionVMSDirty()) {
         return true;
     }
-    const answer = await dialog.showMessageBox(mainWindow, {
+    const answer = await askUser({
         buttons: ['Save…', 'Don\'t save', 'Cancel'],
         cancelId: 2,
         defaultId: 0,
         detail: 'The VMS presets were changed and not saved to a file. The coils keep the changed presets until ' +
             'other presets are sent to them.',
         message: `Save the changes to the VMS presets "${session.name}"?`,
-        type: 'question',
+        title: 'VMS presets',
     });
     if (answer.response === 0) {
         return saveSessionVMS(session.programs, false);

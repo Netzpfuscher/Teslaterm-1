@@ -3,7 +3,7 @@ import * as path from "path";
 import {init} from "./init";
 import {saveUIConfigNow} from "./UIConfigHandler";
 import {confirmQuitWithVMS} from "./vms/SessionVMS";
-import {confirmQuitWithSongSettings, onMainWindowBlur, onMainWindowFocus} from "./midi/MidiSettingsPrompt";
+import {confirmQuitWithSongSettings} from "./midi/MidiSettingsPrompt";
 
 export let mainWindow: BrowserWindow;
 
@@ -37,10 +37,6 @@ function createWindow() {
         }
         return {action: 'deny'};
     });
-
-    // Unsaved song settings: asked when Teslaterm stays in the background for a moment
-    mainWindow.on("blur", onMainWindowBlur);
-    mainWindow.on("focus", onMainWindowFocus);
 
     // Unsaved VMS presets and song settings: ask before closing
     let closeConfirmed = false;
