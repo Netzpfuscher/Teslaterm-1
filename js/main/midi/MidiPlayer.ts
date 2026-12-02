@@ -1,6 +1,5 @@
 import {AsyncLocalStorage} from "async_hooks";
 import {MidiData, MidiEvent} from "midi-file";
-import {setBendRangesFrom} from "./BendRange";
 import {TempoMap} from "./TempoMap";
 
 /** Exact length of a MIDI file in ms, following all tempo changes */
@@ -15,9 +14,9 @@ interface TimedEvent {
 
 // Events within this time of each other are sent together
 const SCHEDULE_SLACK_MS = 1;
-// Not sent again when jumping: the panic CCs (they would reset the channel again) and the (N)RPN selection and
-// data entry (the UD3 only knows the bend range from them, which BendRange.ts handles)
-const NOT_CHASED_CCS = new Set([6, 38, 98, 99, 100, 101, 120, 121, 123]);
+// Not sent again when jumping: the panic CCs (all sound off, reset all controllers, all notes off) would reset the
+// channel on the UD3 again after its state was sent
+const NOT_CHASED_CCS = new Set([120, 121, 123]);
 
 // While a song event is being played (also across the awaits on its way to the coils): when it should have happened
 // (Date.now() time). The timer that plays it fires a bit late and unevenly; the PC preview uses this time instead, so
@@ -168,8 +167,6 @@ export class MidiPlayer {
             }
         }
         this.nextIndex = index;
-        // The bend ranges there (BendRange.ts), before the bends are sent
-        setBendRangesFrom(this.events.slice(0, index).map((e) => e.event));
         for (const event of [...programs.values(), ...controllers.values(), ...this.bendsBefore(target)]) {
             this.playCallback(event);
         }

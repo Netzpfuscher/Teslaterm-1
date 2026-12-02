@@ -8,7 +8,6 @@ import {ipcs} from "../ipc/IPCProvider";
 import {checkTransientDisabled, media_state} from "../media/media_player";
 import * as scripting from "../scripting";
 import {getUIConfig} from "../UIConfigHandler";
-import {adaptForUD3} from "./BendRange";
 import {currentMidiFile, currentTempoMap} from "./midi_file";
 import {
     ALL_SOUND_OFF_CC_KEY, buildControllerMessage, eventToWireBytes, PAN_CC_KEY, VOLUME_CC_KEY,
@@ -145,8 +144,6 @@ export function setForcedProgram(program: number | undefined) {
 
 export async function playMidiEvent(event: MidiEvent) {
     onMidiEvent(event);
-    // The UD3 bends by ±2 semitones only: bends are scaled to the song's range (BendRange.ts)
-    event = adaptForUD3(event);
     if (event.type === 'programChange' && forcedProgram !== undefined) {
         event = {...event, programNumber: forcedProgram};
     }
