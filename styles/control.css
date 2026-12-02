@@ -2391,12 +2391,12 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
 /* MIDI file tools next to the time (undo, redo / save, save as): a 2 x 2 block as high as the transport buttons, always
    there so nothing moves */
 .tt-file-tools { display: grid; grid-template-columns: repeat(2, 24px); grid-auto-rows: 23px; gap: 2px; }
+/* The transport buttons' look (.tt-transport-btn), smaller */
 .tt-file-btn {
     width: 24px;
     height: 23px;
     padding: 0;
     border-radius: 5px;
-    background: var(--tt-raised-2);
     font-size: 13px;
     line-height: 1;
 }

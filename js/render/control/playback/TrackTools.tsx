@@ -85,7 +85,7 @@ export function MidiFileTools() {
     const button = (kind: MidiEditRequest['kind'], icon: string, label: string, hint: string, enabled: boolean,
                     accent = false) =>
         <Hint hint={hint}>
-            <button type={'button'} className={'tt-file-btn' + (accent ? ' tt-file-btn-accent' : '')}
+            <button type={'button'} className={'tt-transport-btn tt-file-btn' + (accent ? ' tt-file-btn-accent' : '')}
                 aria-label={label} disabled={!state.available || !enabled}
                 onClick={() => sendMidiEdit({kind} as MidiEditRequest)}>
                 <Icon name={icon}/>
