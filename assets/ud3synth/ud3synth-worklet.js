@@ -13,7 +13,8 @@
  *   {type: 'synth', command: number}         MIN_ID_SYNTH payload (SYNTH_CMD_MIDI 3, _SID 2, _OFF 4, _FLUSH 1)
  * Messages to the page:
  *   {type: 'ready'}  {type: 'error', message}
- *   {type: 'state', blocks: number[], voiceOn: boolean, timeMs, values?: number[]} (values: see ud3synth_voice_values)
+ *   {type: 'state', blocks: number[], voiceOn: boolean, timeMs, values?: number[], pulseLevel?: number}
+ *     (values: see ud3synth_voice_values; pulseLevel: longest pulse since the last state relative to the ontime, 0..1)
  *   {type: 'alarm', message, value}  {type: 'log', text}
  */
 
@@ -258,6 +259,8 @@ class UD3SynthProcessor extends AudioWorkletProcessor {
                     new DataView(this.memory.buffer).getInt32(this.scratch + SCRATCH_VALUES + 4 * i, true)) : undefined;
             this.port.postMessage({
                 blocks: ids,
+                // Older engine builds don't have it
+                pulseLevel: this.exports.ud3synth_pulse_level ? this.exports.ud3synth_pulse_level() / 1000 : undefined,
                 values,
                 timeMs: Number(this.exports.ud3synth_time_ms()),
                 type: 'state',

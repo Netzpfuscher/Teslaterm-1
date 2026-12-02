@@ -9,7 +9,7 @@ import {SyncedUIConfig} from "./UIConfig";
 import {FullVMSData} from "./vms/VMS";
 import {SignalStatePayload} from "./SignalTypes";
 import {StereoSettings} from "./Stereo";
-import {SurfaceAction} from "./SurfaceTypes";
+import {LevelMeterState, SurfaceAction} from "./SurfaceTypes";
 
 // The type parameter is purely a compile-time safeguard to make sure both sides agree on what data should be sent over
 // this channel
@@ -64,6 +64,8 @@ export const IPC_CONSTANTS_TO_RENDERER = {
     redrawMedia: makeKey<MediaState>('scope-draw-media'),
     // Control surface (X-Touch) keys that act on screen state
     surfaceAction: makeKey<SurfaceAction>('surface-action'),
+    // Level meters of coils and tracks (only sent when they changed)
+    levelMeters: makeKey<LevelMeterState>('level-meters'),
     registerCoil: makeKey<[coil: CoilID, multicoil: boolean]>('register-coil'),
     script: {
         requestConfirm: makeKey<ConfirmationRequest>('script-request-confirm'),

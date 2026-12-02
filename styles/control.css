@@ -1504,6 +1504,27 @@
     transition: height 0.1s linear;
 }
 
+/* LED level meter next to a fader (LevelMeter.tsx): 12 segments, green, then yellow, then red */
+.tt-led-meter {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 8px;
+    height: clamp(70px, 14vh, 124px);
+}
+
+.tt-led {
+    flex: 1;
+    border-radius: 1px;
+    background: color-mix(in srgb, var(--tt-ok) 14%, var(--tt-sunken));
+}
+
+.tt-led-yellow { background: color-mix(in srgb, var(--tt-warn-strong) 14%, var(--tt-sunken)); }
+.tt-led-red { background: color-mix(in srgb, var(--tt-live) 14%, var(--tt-sunken)); }
+.tt-led.tt-led-on { background: var(--tt-ok); box-shadow: 0 0 3px color-mix(in srgb, var(--tt-ok) 60%, transparent); }
+.tt-led-yellow.tt-led-on { background: var(--tt-warn-strong); box-shadow: 0 0 3px color-mix(in srgb, var(--tt-warn-strong) 60%, transparent); }
+.tt-led-red.tt-led-on { background: var(--tt-live); box-shadow: 0 0 3px color-mix(in srgb, var(--tt-live) 60%, transparent); }
+
 .tt-fader-value {
     font-size: 13px;
     font-weight: 600;
@@ -1758,7 +1779,7 @@
     .tt-strip { gap: 3px; padding: 5px 6px 6px; }
     .tt-strip-telemetry:not(.tt-strip-master .tt-strip-telemetry) { display: none; }
     .tt-square { width: 28px; height: 28px; font-size: 12px; }
-    .tt-vfader-track, .tt-vfader-meter { height: 56px; }
+    .tt-vfader-track, .tt-vfader-meter, .tt-led-meter { height: 56px; }
     .tt-fader-real { display: none; }
     .tt-bar-btn, .tt-safety, .btn.tt-bar-menu { height: 36px; }
     .tt-estop { height: 38px; }

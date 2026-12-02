@@ -4,6 +4,7 @@ import * as connection from "./connection/connection";
 import {ipcs} from "./ipc/IPCProvider";
 import * as IPC from "./ipc/IPCProvider";
 import {media_state} from "./media/media_player";
+import {initLevelMeters} from "./media/mixer/LevelMeters";
 import * as sid from "./sid/sid";
 import {loadConfig} from "./TTConfigLoader";
 
@@ -12,6 +13,7 @@ export let config: TTConfig;
 export function init() {
     config = loadConfig("config.ini");
     IPC.init();
+    initLevelMeters();
     setInterval(tick200, 200);
     setInterval(tick100, 100);
     setInterval(tick20, 20);

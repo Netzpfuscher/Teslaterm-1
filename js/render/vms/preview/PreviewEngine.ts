@@ -19,6 +19,8 @@ export interface PreviewState {
     // VMS blocks running right now (IDs as in the map; 0xffff = built-in default block)
     blocks: number[];
     voiceOn: boolean;
+    // Longest pulse since the last state relative to the ontime, 0..1 (emulated coil level for the level meters)
+    pulseLevel?: number;
     // Values of the sounding voice in VOICE_VALUE_ORDER (firmware factors, 1e6 = 1.0); undefined if none sounds
     values?: number[];
 }
@@ -136,8 +138,8 @@ export class PreviewEngine {
                     this.onError?.(new Error(message.message));
                     break;
                 case 'state':
-                    this.listeners.forEach((l) => l({blocks: message.blocks, values: message.values,
-                        voiceOn: message.voiceOn}));
+                    this.listeners.forEach((l) => l({blocks: message.blocks, pulseLevel: message.pulseLevel,
+                        values: message.values, voiceOn: message.voiceOn}));
                     break;
                 case 'alarm':
                     this.alarms.push(message.message);

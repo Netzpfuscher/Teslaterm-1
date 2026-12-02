@@ -95,6 +95,8 @@ export interface FaderProps {
     format: (value: number) => string;
     // Live output, 0..1 of the range; shown as a meter next to the fader
     meter?: number;
+    // A meter of its own next to the fader instead (e.g. an LED level meter)
+    meterElement?: React.ReactNode;
     // Second line under the value, e.g. "real 200 µs"
     real?: string;
     // The real value is limited by the master
@@ -192,7 +194,8 @@ export function VFader(props: FaderProps) {
                     <div className={'tt-vfader-level'} style={{background: color, height: `${p}%`}}/>
                     <div className={'tt-vfader-cap'} style={{bottom: `${p}%`}}/>
                 </div>
-                {props.meter !== undefined &&
+                {props.meterElement}
+                {props.meter !== undefined && props.meterElement === undefined &&
                     <div className={'tt-vfader-meter'} role={'img'} aria-label={'Live output'}>
                         <div style={{background: color, height: `${clamp(props.meter, 0, 1) * 100}%`}}/>
                     </div>}

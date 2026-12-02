@@ -114,6 +114,8 @@ export const IPC_CONSTANTS_TO_MAIN = {
         setListen: makeKey<[number, boolean]>('preview-set-listen'),
         // Offline coil simulated from its cached settings (or back to the real coil)
         setSimulated: makeKey<[CoilID, boolean]>('preview-set-simulated'),
+        // Emulated coil level of each running twin (longest pulse relative to the ontime, 0..1), for the level meters
+        twinLevels: makeKey<Array<[CoilID, number]>>('preview-twin-levels'),
     },
     requestFullSync: makeKey<undefined>('request-full-sync'),
     // Mute, solo and preview of the coils and tracks for the control surface (X-Touch)

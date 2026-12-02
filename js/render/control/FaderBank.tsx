@@ -4,6 +4,7 @@ import {Hint, Icon} from "../TTWidgets";
 import {actions} from "./Actions";
 import {busVoltage, CoilInfo, coilColor, coilName, isArmed, isConnected, isHot, temperature} from "./CoilModel";
 import {HoldButton, StatusPill, VFader} from "./Controls";
+import {CoilLevelMeter} from "./LevelMeter";
 import {coilDuty, formatDuty, ScreenModel, useOptimistic} from "./ScreenModel";
 
 const SINGLE_ARM_MS = 600;
@@ -256,10 +257,11 @@ function CoilStrip(props: {model: ScreenModel, coil: CoilInfo}) {
                 defaultValue={100}
                 color={color}
                 format={(v) => `${v.toFixed(0)} %`}
-                meter={firing ? realVolume / 100 : 0}
+                meterElement={<CoilLevelMeter coil={coil.id}/>}
                 real={`real ${realVolume.toFixed(0)} %`}
                 realLimited={masterVolume < 100 || !audible}
-                hint={'Volume of this coil. Double-click resets to 100 %.'}
+                hint={'Volume of this coil. Double-click resets to 100 %. The LEDs show the primary current over the ' +
+                    'last half second (emulated from the PC preview while the coil plays there).'}
                 onChange={(v) => {
                     setVolume(v);
                     actions.setVolume({coil: coil.id}, {volumePercent: v});

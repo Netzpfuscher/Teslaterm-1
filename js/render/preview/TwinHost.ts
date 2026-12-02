@@ -1,5 +1,6 @@
 import {useSyncExternalStore} from "react";
 import {CoilID} from "../../common/constants";
+import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER} from "../../common/IPCConstantsToRenderer";
 import {PreviewSyncState, TwinMessage} from "../../common/PreviewTypes";
 import {processIPC} from "../ipc/IPCProvider";
@@ -35,6 +36,8 @@ const SID_EXTRA_DELAY_MS = 60;
 // MIDI for the twins plays this much after its time stamp: enough for the way from the main process (timer, IPC) to
 // the audio thread, so the notes come out evenly spaced
 const TWIN_LATENCY_MS = 60;
+// The twins' emulated coil levels go to the main process (level meters) at most this often
+const LEVEL_SEND_MS = 50;
 
 function loadPcVolume() {
     try {
@@ -49,6 +52,10 @@ class TwinHost {
     private output?: SharedOutput & {gain: GainNode};
     private readonly twins = new Map<CoilID, TwinEntry>();
     private readonly listeners = new Set<() => any>();
+    // Emulated coil level per twin (highest since the last send) and what was sent last
+    private readonly levels = new Map<CoilID, number>();
+    private sentLevels = '';
+    private levelTimer?: ReturnType<typeof setTimeout>;
     private state: PreviewUIState = {
         available: isPreviewAvailable(),
         pcVolume: loadPcVolume(),
@@ -117,7 +124,10 @@ class TwinHost {
                         return;
                     }
                     entry.engine = engine;
-                    engine.subscribe((s) => this.setSounding(coil, s.voiceOn));
+                    engine.subscribe((s) => {
+                        this.setSounding(coil, s.voiceOn);
+                        this.addLevel(coil, s.pulseLevel ?? 0);
+                    });
                     entry.queue.forEach((m) => this.apply(engine, m));
                     entry.queue = [];
                     output.context.resume().catch(() => undefined);
@@ -167,6 +177,25 @@ class TwinHost {
             case 'stereo':
                 engine.setStereoPosition(message.position);
                 break;
+        }
+    }
+
+    private addLevel(coil: CoilID, level: number) {
+        this.levels.set(coil, Math.max(level, this.levels.get(coil) ?? 0));
+        if (!this.levelTimer) {
+            this.levelTimer = setTimeout(() => this.sendLevels(), LEVEL_SEND_MS);
+        }
+    }
+
+    private sendLevels() {
+        this.levelTimer = undefined;
+        const levels = [...this.levels.entries()].map(([c, l]): [CoilID, number] => [c, Math.round(l * 100) / 100]);
+        this.levels.clear();
+        const asString = JSON.stringify(levels);
+        // Silent twins: sent once
+        if (asString !== this.sentLevels) {
+            this.sentLevels = asString;
+            processIPC.send(IPC_CONSTANTS_TO_MAIN.preview.twinLevels, levels);
         }
     }
 
