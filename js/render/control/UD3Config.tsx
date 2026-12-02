@@ -16,6 +16,8 @@ export interface UD3ConfigProps {
     coil: CoilID;
     // Called after the changes were sent; saved = also saved to EEPROM
     onSent?: (saved: boolean) => any;
+    // Opens the setup assistant instead (step by step through the important settings)
+    openAssistant?: () => any;
 }
 
 interface UD3ConfigState {
@@ -81,6 +83,11 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
                     <Button variant={'outline-secondary'} size={'sm'} onClick={() => this.loadJSON()}>
                         Import JSON
                     </Button>
+                    {this.props.openAssistant && <Button variant={'outline-primary'} size={'sm'}
+                        title={'Go through the important settings step by step, with explanations'}
+                        onClick={this.props.openAssistant}>
+                        Setup assistant…
+                    </Button>}
                 </div>
                 <div className={'tt-settings-actions-primary'}>
                     <Button variant={'link'} onClick={this.props.close}>

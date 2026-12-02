@@ -48,6 +48,7 @@ import {StandardView} from "./StandardView";
 import {addToast, getToasts, makeToastRemover, ToastManager} from "./ToastManager";
 import {Toasts} from "./Toasts";
 import {killReasons, useKillReasonWatch} from "./KillReasons";
+import {SetupAssistant} from "./SetupAssistant";
 import {TopBar} from "./TopBar";
 import {isShortcut, ShortcutAction, shortcutText} from "./Shortcuts";
 
@@ -127,6 +128,10 @@ export function MainScreen(props: MainScreenProps) {
         setCloseNote(true);
         window.setTimeout(() => setCloseNote(false), CLOSE_NOTE_MS);
     });
+    // Setup assistant, and the offer to open it when a coil reports an EEPROM fault (once per coil and session)
+    const [assistantCoil, setAssistantCoil] = useState<CoilID>();
+    const [eepromOffer, setEepromOffer] = useState<CoilID>();
+    const eepromOffered = useRef(new Set<CoilID>());
     const [tab, setTab] = useState<TabKey>('play');
     const [media, setMedia] = useState<MediaState>(EMPTY_MEDIA);
     const [mixer, setMixer] = useState<MixerSnapshot>(EMPTY_MIXER);
@@ -168,6 +173,18 @@ export function MainScreen(props: MainScreenProps) {
     });
     // Fault bits of killed coils: status hovers and the alarm list
     useKillReasonWatch(coils.filter((c) => isConnected(c) && c.ud.killBitSet).map((c) => c.id), log);
+    // An EEPROM fault (signal monitor, newer firmware): offer the setup assistant once per coil, not during a show
+    useEffect(() => {
+        if (showMode) {
+            return;
+        }
+        const faulty = coils.find((c) => isConnected(c) && c.ud.killBitSet && !eepromOffered.current.has(c.id) &&
+            killReasons(c.id).some((reason) => /eeprom/i.test(reason)));
+        if (faulty) {
+            eepromOffered.current.add(faulty.id);
+            setEepromOffer(faulty.id);
+        }
+    });
     const [toasts, setToasts] = useState<ToastManager>({allToasts: [], nextIndex: 0});
     // What connecting coils wait for (status hover)
     const [connectSteps, setConnectSteps] = useState(new Map<CoilID, string>());
@@ -340,6 +357,7 @@ export function MainScreen(props: MainScreenProps) {
         media,
         mixer,
         mode,
+        openAssistant: setAssistantCoil,
         setShowMode,
         showMode,
         openTab,
@@ -541,6 +559,30 @@ export function MainScreen(props: MainScreenProps) {
             (alarmsPinned && !standard ? ' tt-pin-left' : '') + (gaugesPinned && !standard ? ' tt-pin-right' : '')}
         ref={mainDiv}
     >
+        <SetupAssistant
+            coil={assistantCoil}
+            coilName={coils.find((c) => c.id === assistantCoil) ? coilName(coils.find((c) => c.id === assistantCoil)) : ''}
+            onHide={() => setAssistantCoil(undefined)}
+        />
+        <Modal show={eepromOffer !== undefined && assistantCoil === undefined} onHide={() => setEepromOffer(undefined)}
+            centered>
+            <Modal.Header closeButton>
+                <Modal.Title>EEPROM fault</Modal.Title>
+            </Modal.Header>
+            <Modal.Body>
+                {eepromOffer !== undefined && coilName(coils.find((c) => c.id === eepromOffer) ?? coils[0])} reports
+                that the checksum of its EEPROM was wrong at the last boot, so its settings may be corrupted. The setup
+                assistant goes through the important settings and saves them again (that also clears the fault).
+            </Modal.Body>
+            <Modal.Footer>
+                <button type={'button'} className={'btn btn-outline-secondary'}
+                    onClick={() => setEepromOffer(undefined)}>Later</button>
+                <button type={'button'} className={'btn btn-primary'} autoFocus onClick={() => {
+                    setAssistantCoil(eepromOffer);
+                    setEepromOffer(undefined);
+                }}>Open the setup assistant</button>
+            </Modal.Footer>
+        </Modal>
         {closeNote && <div className={'tt-close-note'} role={'status'}>
             Show mode is on, so Teslaterm can't be closed. Hold the Show button to leave show mode first.
         </div>}

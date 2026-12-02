@@ -12,6 +12,7 @@ import {StatusPill} from "./Controls";
 import {QCWControls} from "./qcw/QCWControls";
 import {SignalPanel} from "./SignalPanel";
 import {QuickSettingsPanel, QuickSettingsPending} from "./QuickSettings";
+import {assistantOpenFor} from "./SetupAssistant";
 import {ScreenModel} from "./ScreenModel";
 import {Oscilloscope} from "./scope/Oscilloscope";
 import {Terminal} from "./Terminal";
@@ -60,7 +61,12 @@ export function CoilPanel(props: CoilPanelProps) {
     const [scopeOut, setScopeOut] = useState(false);
     const [consoleOut, setConsoleOut] = useState(false);
     const [settings, setSettings] = useState<UD3ConfigOption[]>(undefined);
-    useIPCListener(getToRenderIPCPerCoil(coil.id).udConfig, setSettings);
+    // While the setup assistant is open for this coil, the settings are for it, not for the settings window
+    useIPCListener(getToRenderIPCPerCoil(coil.id).udConfig, (received: UD3ConfigOption[]) => {
+        if (!assistantOpenFor.has(coil.id)) {
+            setSettings(received);
+        }
+    });
     const ui = model.ui(coil.id);
     const connected = isConnected(coil);
     const scope = <Oscilloscope
@@ -236,6 +242,10 @@ export function CoilPanel(props: CoilPanelProps) {
                 {settings && <UD3Config
                     original={settings}
                     close={() => setSettings(undefined)}
+                    openAssistant={() => {
+                        setSettings(undefined);
+                        model.openAssistant(coil.id);
+                    }}
                     ttConfig={props.ttConfig}
                     coil={coil.id}
                     onSent={(saved) => {

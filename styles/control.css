@@ -2388,6 +2388,15 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); font-size: 13px;
 }
 
+/* Setup assistant */
+.tt-assistant-steps { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 12px; font-size: 12px; }
+.tt-assistant-step { color: var(--tt-muted); }
+.tt-assistant-step-done { color: var(--tt-text); }
+.tt-assistant-step-on { color: var(--tt-accent-text); font-weight: 600; }
+.tt-assistant-field { display: grid; grid-template-columns: 220px 160px; gap: 2px 12px; margin-bottom: 10px; }
+.tt-assistant-label { display: flex; flex-direction: column; color: var(--tt-text-strong); }
+.tt-assistant-field > .tt-note { grid-column: 1 / -1; }
+
 /* Keyboard shortcut editor */
 .tt-shortcut-table { width: 100%; margin-top: 8px; border-collapse: collapse; }
 .tt-shortcut-table td { padding: 5px 4px; border-top: 1px solid var(--tt-border); vertical-align: middle; }
