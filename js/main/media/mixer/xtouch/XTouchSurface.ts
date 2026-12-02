@@ -54,6 +54,11 @@ const SCROLL_TRAILING_SPACES = 2;
 // sent again this often (the device lets it fall otherwise)
 const METER_RESEND_MS = 200;
 
+// A fader moved without a touch is pushed back this long after it was last moved, then again after these pauses (the
+// last one repeats until the fader is touched): each push is short when the fader is still blocked
+const FADER_RETURN_SETTLE_MS = 300;
+const FADER_RETURN_RETRY_MS = [1000, 2000, 5000, 10_000];
+
 // Not connected this long after starting (or losing the device): a warning in the alarm list says what to check
 const NOT_CONNECTED_WARN_MS = 8000;
 
@@ -147,6 +152,8 @@ export class XTouchSurface {
 
     // What the device shows now (undefined: unknown, sent with the next render)
     private readonly sentFaders: number[] = [];
+    // Faders moved without a touch: pushed back to their value at increasing intervals until touched again
+    private readonly faderReturns = new Map<number, {attempt: number, nextAt: number}>();
     private readonly sentLEDs = new Map<number, LED>();
     private readonly sentRings: number[] = [];
     private readonly sentLCD: string[] = [];
@@ -306,7 +313,9 @@ export class XTouchSurface {
         } else if (this.mode() === 'program') {
             const program = this.mixer.getProgramFor(channel);
             const names = getUIConfig().syncedConfig.midiPrograms;
-            content.bottom = flash ?? (program !== undefined ? names[program] ?? `#${program}` : '');
+            // Live mode without a program: the input chooses ("externally selected")
+            content.bottom = flash ?? (program !== undefined ? names[program] ?? `#${program}` :
+                media_state.live ? 'Extern' : '');
             content.ring = program !== undefined ? [RingMode.dot, 1 + (program % 11), false] : [RingMode.dot, 0, false];
         }
         return content;
@@ -383,7 +392,14 @@ export class XTouchSurface {
         };
         const fader = (index: number, percent: number) => {
             const value = percentToFader(percent);
-            if (!this.touched[index] && this.sentFaders[index] !== value) {
+            const bumped = this.faderReturns.get(index);
+            if (!this.touched[index] && bumped && now >= bumped.nextAt) {
+                // A bumped fader: pushed back again (the motor gives up by itself while it is still blocked)
+                this.sentFaders[index] = value;
+                out.push(faderMessage(index, value));
+                bumped.nextAt = now + FADER_RETURN_RETRY_MS[Math.min(bumped.attempt, FADER_RETURN_RETRY_MS.length - 1)];
+                ++bumped.attempt;
+            } else if (!this.touched[index] && this.sentFaders[index] !== value) {
                 this.sentFaders[index] = value;
                 out.push(faderMessage(index, value));
             }
@@ -556,9 +572,10 @@ export class XTouchSurface {
 
     private onFader(index: number, value: number) {
         if (!this.touched[index]) {
-            // Moved without a touch (bumped, or something lying on it): changes nothing, and the next render moves
-            // the fader back to the current value
-            this.sentFaders[index] = undefined;
+            // Moved without a touch (bumped, or something lying on it): changes nothing. Once it is left alone the
+            // motor pushes it back, briefly and again later (render, faderReturns): the motor stops itself when it is
+            // blocked (current limit), and the X-Touch doesn't report where the motor got to
+            this.faderReturns.set(index, {attempt: 0, nextAt: Date.now() + FADER_RETURN_SETTLE_MS});
             return;
         }
         // The device moved the fader itself: it is where it reports
@@ -590,6 +607,8 @@ export class XTouchSurface {
                 return;
             }
             this.touched[index] = pressed;
+            // A touch ends pushing a bumped fader back: the hand decides now
+            this.faderReturns.delete(index);
             if (!pressed) {
                 // Let go: back to the value Teslaterm has (it may have changed meanwhile)
                 this.sentFaders[index] = undefined;
@@ -795,6 +814,13 @@ export class XTouchSurface {
 
     private resetEncoder(strip: number) {
         const fader = this.stripFader(strip);
+        // Live mode, programs on the knobs: pushing the knob goes back to "externally selected"
+        if (fader && this.currentBank().kind !== 'coils' && this.mode() === 'program' && media_state.live &&
+            typeof fader.key.channel === 'number') {
+            this.mixer.setProgramForChannel(fader.key.channel, -1);
+            this.flash(strip, 'Extern');
+            return;
+        }
         if (fader && this.currentBank().kind !== 'coils' && this.mode() === 'pan' &&
             typeof fader.key.channel === 'number') {
             this.mixer.setPanForChannel(fader.key.channel, PAN_CENTRE);
@@ -827,9 +853,11 @@ export class XTouchSurface {
             this.flash(strip, panText(pan));
         } else if (this.mode() === 'program') {
             // One click of the knob = one program further
+            // Live mode: left of the first program is "externally selected" (-1, the input's program changes apply)
             const count = getUIConfig().syncedConfig.midiPrograms.length;
-            const current = this.mixer.getProgramFor(key.channel) ?? 0;
-            const next = Math.max(0, Math.min(count - 1, current + ticks));
+            const lowest = media_state.live ? -1 : 0;
+            const current = this.mixer.getProgramFor(key.channel) ?? lowest;
+            const next = Math.max(lowest, Math.min(count - 1, current + ticks));
             if (next !== current) {
                 this.mixer.setProgramForChannel(key.channel, next);
             }
