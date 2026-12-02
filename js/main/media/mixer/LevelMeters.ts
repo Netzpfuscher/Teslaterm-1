@@ -12,7 +12,7 @@ import {channelLevel} from "./ChannelLevels";
 
 /*
  * The level meters of the X-Touch and of the mixer on the screen (0..1):
- * - coils: the primary current (telemetry gauge "Primary", relative to its range) averaged over the last 0.5 s. A coil
+ * - coils: the primary current (telemetry gauge "Primary", relative to its range) averaged over the last 0.34 s. A coil
  *   in preview (or simulated) doesn't fire: its level is emulated from its twin instead, as the longest pulse relative
  *   to the set ontime (a real coil's peak current grows with the ontime).
  * - tracks: how loud the track plays now (ChannelLevels.ts), only while playing.
@@ -20,7 +20,7 @@ import {channelLevel} from "./ChannelLevels";
  */
 
 const SAMPLE_MS = 50;
-const CURRENT_AVERAGE_MS = 500;
+const CURRENT_AVERAGE_MS = 340;
 // A twin level older than this is stale (the twin stopped reporting)
 const TWIN_LEVEL_MAX_AGE_MS = 300;
 // Levels for the screen are rounded to this many steps (more than the meters have segments)
@@ -54,7 +54,7 @@ function sample() {
     sendToScreen();
 }
 
-/** A coil's level: its primary current (or emulated level) averaged over the last 0.5 s */
+/** A coil's level: its primary current (or emulated level) averaged over the last 0.34 s */
 export function coilLevel(coil: CoilID) {
     const samples = coilSamples.get(coil);
     return samples && samples.length > 0 ? samples.reduce((sum, s) => sum + s.level, 0) / samples.length : 0;

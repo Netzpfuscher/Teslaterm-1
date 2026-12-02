@@ -39,7 +39,9 @@ import {VMSUploadBanner} from "./VMSUploadBanner";
 import {FaderBank} from "./FaderBank";
 import {MusicPanel, TrackUIState} from "./playback/MusicPanel";
 import {TRPanel} from "./playback/TRPanel";
-import {AlarmEntry, AlarmLevel, isPaused, isPlaying, PlayMode, ScreenModel, TabKey, useOptimistic} from "./ScreenModel";
+import {
+    AlarmEntry, AlarmLevel, isPaused, isPlaying, PlayMode, positionNow, ScreenModel, TabKey, useOptimistic,
+} from "./ScreenModel";
 import {ShowSettingsDialog} from "./showmode/ShowSettingsDialog";
 import {AlarmBell, AlarmSidebar, GaugeSidebar} from "./Sidebars";
 import {StandardView} from "./StandardView";
@@ -314,11 +316,60 @@ export function MainScreen(props: MainScreenProps) {
             .forEach((c) => actions.setTR(c.id, false));
     };
 
+    // Keyboard shortcuts, close to what DAWs use (docs/teslaterm-ui-docs/05-xtouch-mapping.md). No key ever starts
+    // output:
     // Esc = E-stop, Space = stop playback/TR, Arrow up / down = choose the next song, Enter = load it (only while
-    // stopped). No key ever starts output.
+    // stopped), Arrow left / right (also , and .) = 5 s back / forward, Home = back to the start, I / O = cue point /
+    // stop point at the current position (at it: remove it), L = loop.
     const keyHandler = useRef<(ev: KeyboardEvent) => any>(undefined);
     keyHandler.current = (ev: KeyboardEvent) => {
         if (isTyping(ev.target)) {
+            return;
+        }
+        const noModifiers = !ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey;
+        // Faders, knobs, menus, lists and dialogs use these keys themselves
+        const target = ev.target as HTMLElement | null;
+        const keysTaken = () => !!document.querySelector('.modal.show') ||
+            !!target?.closest?.('[role="slider"], [role="listbox"], [role="menu"], .dropdown-menu, select');
+        const transportKey = noModifiers && media.type !== MediaFileType.none && !keysTaken() ?
+            ev.key.toLowerCase() : undefined;
+        const position = positionNow(media);
+        if (transportKey === 'arrowleft' || transportKey === 'arrowright' || transportKey === ',' ||
+            transportKey === '.' || transportKey === 'home') {
+            ev.preventDefault();
+            if (!media.canSeek || position === undefined) {
+                flash('This song can\'t jump around (only MIDI files can)');
+            } else if (transportKey === 'home') {
+                actions.seekMedia(0);
+            } else {
+                const back = transportKey === 'arrowleft' || transportKey === ',';
+                actions.seekMedia(Math.max(0, position + (back ? -5000 : 5000)));
+            }
+            return;
+        } else if (transportKey === 'i') {
+            ev.preventDefault();
+            if (media.canSeek && position !== undefined) {
+                const atCue = media.cueMs !== undefined && Math.abs(position - media.cueMs) < 250;
+                actions.setCue(atCue ? undefined : position);
+            } else {
+                flash('Cue points need a song that can jump around in (MIDI files)');
+            }
+            return;
+        } else if (transportKey === 'o') {
+            ev.preventDefault();
+            const atStop = media.stopMs !== undefined && position !== undefined &&
+                Math.abs(position - media.stopMs) < 250;
+            if (atStop) {
+                actions.setStopPoint(undefined);
+            } else if (position !== undefined && position > 0) {
+                actions.setStopPoint(position);
+            } else {
+                flash('Play to (or jump to) where the song should end, then press O');
+            }
+            return;
+        } else if (transportKey === 'l') {
+            ev.preventDefault();
+            actions.setLoop(!songs.loop);
             return;
         }
         if (ev.key === 'Escape') {
@@ -330,10 +381,7 @@ export function MainScreen(props: MainScreenProps) {
             ev.preventDefault();
             stopOutput();
         } else if ((ev.key === 'ArrowUp' || ev.key === 'ArrowDown') && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
-            // Faders, knobs, menus and lists use the arrows themselves
-            const target = ev.target as HTMLElement | null;
-            if (document.querySelector('.modal.show') ||
-                target?.closest?.('[role="slider"], [role="listbox"], [role="menu"], .dropdown-menu')) {
+            if (keysTaken()) {
                 return;
             }
             ev.preventDefault();
@@ -342,7 +390,6 @@ export function MainScreen(props: MainScreenProps) {
             }
         } else if (ev.key === 'Enter' && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
             // Only when nothing else takes Enter (a focused button, link, menu ...)
-            const target = ev.target as HTMLElement | null;
             if (document.querySelector('.modal.show') ||
                 target?.closest?.('button, a, [role="button"], [role="menu"], [role="listbox"], .dropdown-menu')) {
                 return;

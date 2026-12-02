@@ -356,18 +356,18 @@ export function PlayPauseButton(props: {media: MediaState, className?: string}) 
 
 /**
  * Cue point: the song goes back there when it is loaded or stopped (Stop twice: the real start). Sets the cue at the
- * current position; at the cue point itself it removes it. Also the Record key of the X-Touch.
+ * current position; at the cue point itself it removes it. Also key I, and Marker + Play on the X-Touch.
  */
 function CueButton(props: {media: MediaState, position: number | undefined}) {
     const {media, position} = props;
     const cue = media.cueMs;
     const atCue = cue !== undefined && position !== undefined && Math.abs(position - cue) < 250;
-    const hint = !media.canSeek ? 'Cue points need a song that can jump around in (MIDI files)' :
+    const hint = (!media.canSeek ? 'Cue points need a song that can jump around in (MIDI files)' :
         atCue ? `Remove the cue point at ${formatTime(cue)}` :
             cue !== undefined ? `Move the cue point (now at ${formatTime(cue)}) to the current position. Loading and ` +
                 'stopping the song go to the cue point, Stop twice to the real start.' :
                 'Set a cue point at the current position: loading and stopping the song go there, Stop twice to the ' +
-                'real start.';
+                'real start.') + ' (key I)';
     return <Hint hint={hint}>
         <button
             type={'button'}
@@ -382,18 +382,18 @@ function CueButton(props: {media: MediaState, position: number | undefined}) {
 
 /**
  * Stop point: playback ends there as if the song were over (MIDI and SID). Sets it at the current position; at the stop
- * point itself it removes it. Also the Drop key of the X-Touch.
+ * point itself it removes it. Also key O, and Marker + Stop on the X-Touch.
  */
 function StopPointButton(props: {media: MediaState, position: number | undefined}) {
     const {media, position} = props;
     const stop = media.stopMs;
     const atStop = stop !== undefined && position !== undefined && Math.abs(position - stop) < 250;
     const usable = media.type !== MediaFileType.none && position !== undefined && position > 0;
-    const hint = atStop ? `Remove the stop point at ${formatTime(stop)}` :
+    const hint = (atStop ? `Remove the stop point at ${formatTime(stop)}` :
         !usable ? (stop !== undefined ? `Stop point at ${formatTime(stop)}. Go to a position (or play to it) to ` +
             'move it there.' : 'Stop point: play to (or jump to) where the song should end, then click here') :
             stop !== undefined ? `Move the stop point (now at ${formatTime(stop)}) to the current position` :
-                'Set a stop point at the current position: playback ends there as if the song were over';
+                'Set a stop point at the current position: playback ends there as if the song were over') + ' (key O)';
     return <Hint hint={hint}>
         <button
             type={'button'}
@@ -416,7 +416,7 @@ function Transport(props: {model: ScreenModel}) {
     const bar = timeline && !timeline.timeBased && position !== undefined ? barAt(timeline, position) : undefined;
     const bpm = timeline && position !== undefined ? bpmAt(timeline, position) : undefined;
     return <div className={'tt-transport'}>
-        <Hint hint={media.canSeek ? 'Back to the start of the song' :
+        <Hint hint={media.canSeek ? 'Back to the start of the song (Home). Arrow left / right: 5 s back / forward.' :
             (playing ? 'Restart the song from the beginning' : 'Songs always start from the beginning')}>
             <button
                 type={'button'}
@@ -448,7 +448,8 @@ function Transport(props: {model: ScreenModel}) {
         </Hint>
         <CueButton media={media} position={position}/>
         <StopPointButton media={media} position={position}/>
-        <Hint hint={songs.loop ? 'Loop is on: the song starts again when it ends' : 'Loop: play the song again when it ends'}>
+        <Hint hint={(songs.loop ? 'Loop is on: the song starts again when it ends' :
+            'Loop: play the song again when it ends') + ' (key L)'}>
             <button
                 type={'button'}
                 className={'tt-transport-btn' + (songs.loop ? ' tt-transport-on' : '')}

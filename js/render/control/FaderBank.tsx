@@ -2,9 +2,11 @@ import React from "react";
 import {DEFAULT_VOLUME} from "../../common/MixerTypes";
 import {Hint, Icon} from "../TTWidgets";
 import {actions} from "./Actions";
-import {busVoltage, CoilInfo, coilColor, coilName, isArmed, isConnected, isHot, temperature} from "./CoilModel";
+import {
+    busVoltage, CoilInfo, coilColor, coilName, findMeter, isArmed, isConnected, isHot, temperature,
+} from "./CoilModel";
 import {HoldButton, StatusPill, VFader} from "./Controls";
-import {CoilLevelMeter} from "./LevelMeter";
+import {CoilLevelMeter, LedMeter} from "./LevelMeter";
 import {coilDuty, formatDuty, ScreenModel, useOptimistic} from "./ScreenModel";
 
 const SINGLE_ARM_MS = 600;
@@ -186,6 +188,9 @@ function CoilStrip(props: {model: ScreenModel, coil: CoilInfo}) {
     const realOntime = Math.min(ontime, model.masterOntime);
     const dutyInfo = coilDuty(model, coil);
     const [duty, setDuty] = useOptimistic(dutyInfo.value);
+    // The duty the UD3 measures (telemetry gauge "Dutycycle", in %), on the duty fader's scale
+    const measuredDuty = findMeter(coil, 'Dutycycle', 'Duty');
+    const dutyScale = dutyInfo.known ? dutyInfo.max : measuredDuty?.config.max || 100;
     const simulated = model.preview.sync.simulated.includes(coil.id);
     // A simulated coil can be adjusted while offline (it plays on the PC)
     const disabled = !isConnected(coil) && !simulated;
@@ -261,7 +266,7 @@ function CoilStrip(props: {model: ScreenModel, coil: CoilInfo}) {
                 real={`real ${realVolume.toFixed(0)} %`}
                 realLimited={masterVolume < 100 || !audible}
                 hint={'Volume of this coil. Double-click resets to 100 %. The LEDs show the primary current over the ' +
-                    'last half second (emulated from the PC preview while the coil plays there).'}
+                    'last third of a second (emulated from the PC preview while the coil plays there).'}
                 onChange={(v) => {
                     setVolume(v);
                     actions.setVolume({coil: coil.id}, {volumePercent: v});
@@ -278,13 +283,15 @@ function CoilStrip(props: {model: ScreenModel, coil: CoilInfo}) {
                 color={color}
                 disabled={disabled}
                 format={(v) => formatDuty(v, dutyInfo.known)}
-                meter={firing ? dutyInfo.real / dutyInfo.max : 0}
+                meterElement={<LedMeter level={dutyScale > 0 ? (measuredDuty?.value ?? 0) / dutyScale : 0}
+                    label={'Measured duty cycle'}/>}
                 real={`real ${formatDuty(dutyInfo.real, dutyInfo.known)}`}
                 realLimited={model.masterDuty < 1}
                 hint={(dutyInfo.known ?
                     `Duty cycle of this coil in Music mode, up to its limit of ${dutyInfo.max} % (max_tr_duty). ` :
                     'Duty cycle of this coil in Music mode, in % of its limit (max_tr_duty, not read yet). ') +
-                    'The master duty scales it. Double-click resets to 0.'}
+                    'The master duty scales it. Double-click resets to 0. The LEDs show the duty cycle the UD3 ' +
+                    'measures (Dutycycle gauge), on the same scale as the fader.'}
                 onChange={(v) => {
                     setDuty(v);
                     actions.setCoilDuty(coil.id, dutyInfo.max > 0 ? v / dutyInfo.max : 0);

@@ -111,6 +111,8 @@ export class XTouchSurface {
     // Coil strips: the knobs set the duty cycle only after EQ was pressed (EQ again: knobs off)
     private coilDutyKnobs = false;
     private scrub = false;
+    // Marker held: Play sets / removes the cue point, Stop the stop point
+    private markerHeld = false;
     private readonly touched: boolean[] = [];
     private readonly flashes: Array<{text: string, until: number} | undefined> = [];
     private scrollTicks = 0;
@@ -139,8 +141,9 @@ export class XTouchSurface {
     // write the device dropped doesn't stay wrong until the text changes
     private refreshIndex = 0;
     private sentAssignment: string = '';
-    // Level meters: shown level per strip (0..METER_MAX, falls smoothly), what was sent and when
-    private readonly meterLevels: number[] = [];
+    // Level meters: shown level (0..METER_MAX, falls smoothly) per coil / track, so a strip that shows another one
+    // after a bank change starts at that one's level; what was sent per strip and when
+    private readonly meterLevels = new Map<string, {level: number, at: number}>();
     private readonly sentMeters: Array<{level: number, at: number} | undefined> = [];
 
     constructor(config: PhysicalMixerConfig, mixer: MixerState) {
@@ -289,20 +292,29 @@ export class XTouchSurface {
     }
 
     /** What a strip's meter shows, 0..1: coils their primary current (emulated in preview), tracks their note level */
-    private meterTarget(content: StripContent) {
+    private meterSource(content: StripContent): {id: string, target: number} | undefined {
         const key = content.fader?.key;
         if (!key) {
-            return 0;
+            return undefined;
         }
         // Track banks of single coils show the same as the track bank
-        return this.currentBank().kind === 'coils' ? coilLevel(key.coil) : trackLevel(key.channel);
+        return this.currentBank().kind === 'coils' ? {id: 'coil ' + key.coil, target: coilLevel(key.coil)} :
+            {id: 'track ' + key.channel, target: trackLevel(key.channel)};
     }
 
-    private renderMeter(strip: number, target: number, now: number, out: MidiMessage[]) {
+    private renderMeter(strip: number, content: StripContent, now: number, out: MidiMessage[]) {
+        const source = this.meterSource(content);
+        const target = source?.target ?? 0;
         // Anything above zero lights at least one segment
         const wanted = target > 0.002 ? Math.max(1, Math.round(Math.min(1, target) * METER_MAX)) : 0;
-        const level = Math.max(wanted, (this.meterLevels[strip] ?? 0) - 1);
-        this.meterLevels[strip] = level;
+        let level = wanted;
+        if (source) {
+            // Falls by one segment per render interval since it was last shown
+            const last = this.meterLevels.get(source.id);
+            const fallen = last ? last.level - Math.max(1, Math.round((now - last.at) / RENDER_INTERVAL_MS)) : 0;
+            level = Math.max(wanted, fallen);
+            this.meterLevels.set(source.id, {at: now, level});
+        }
         const sent = this.sentMeters[strip];
         if (!sent || sent.level !== level || (level > 0 && now - sent.at >= METER_RESEND_MS)) {
             this.sentMeters[strip] = {at: now, level};
@@ -338,7 +350,7 @@ export class XTouchSurface {
         for (let strip = 0; strip < STRIPS; ++strip) {
             const content = this.stripContent(strip);
             fader(strip, content.fader?.volume.volumePercent ?? 0);
-            this.renderMeter(strip, this.meterTarget(content), now, out);
+            this.renderMeter(strip, content, now, out);
             led(Note.REC + strip, content.rec);
             led(Note.SOLO + strip, content.solo);
             led(Note.MUTE + strip, content.mute);
@@ -379,10 +391,18 @@ export class XTouchSurface {
         led(Note.FLIP, this.flipHeld || Date.now() < this.flipUntil);
         led(Note.SCRUB, this.scrub);
         const state = media_state.state;
-        led(Note.PLAY, state === PlayerActivity.playing ? LED.on : state === PlayerActivity.paused ? LED.flash : LED.off);
-        led(Note.STOP, state === PlayerActivity.idle && media_state.type !== MediaFileType.none);
-        led(Note.RECORD, media_state.cueMs !== undefined);
-        led(Note.DROP, media_state.stopMs !== undefined);
+        led(Note.MARKER, this.markerHeld);
+        if (this.markerHeld) {
+            // Marker held: Play and Stop show whether there is a cue point / stop point
+            led(Note.PLAY, media_state.cueMs !== undefined);
+            led(Note.STOP, media_state.stopMs !== undefined);
+        } else {
+            led(Note.PLAY, state === PlayerActivity.playing ? LED.on : state === PlayerActivity.paused ? LED.flash :
+                LED.off);
+            led(Note.STOP, state === PlayerActivity.idle && media_state.type !== MediaFileType.none);
+        }
+        led(Note.RECORD, false);
+        led(Note.DROP, false);
         // Arrow keys: lit when they would do something
         led(Note.UP, this.mixer.canStepNextSong(-1));
         led(Note.DOWN, this.mixer.canStepNextSong(1));
@@ -516,6 +536,10 @@ export class XTouchSurface {
             this.onFlip(pressed);
             return;
         }
+        if (note === Note.MARKER) {
+            this.markerHeld = pressed;
+            return;
+        }
         if (!pressed) {
             return;
         }
@@ -575,24 +599,21 @@ export class XTouchSurface {
                 this.scrub = !this.scrub;
                 break;
             case Note.PLAY:
-                if (media_state.state === PlayerActivity.playing) {
+                if (this.markerHeld) {
+                    this.toggleCue();
+                } else if (media_state.state === PlayerActivity.playing) {
                     media_state.pausePlaying();
                 } else if (media_state.type !== MediaFileType.none) {
                     await media_state.startPlaying();
                 }
                 break;
             case Note.STOP:
-                media_state.stopButton();
-                break;
-            case Note.RECORD: {
-                const position = media_state.positionMs;
-                const cue = media_state.cueMs;
-                if (position !== undefined && media_state.canSeek) {
-                    const atCue = cue !== undefined && Math.abs(position - cue) < 250;
-                    media_state.setCue(atCue ? undefined : position);
+                if (this.markerHeld) {
+                    this.toggleStopPoint();
+                } else {
+                    media_state.stopButton();
                 }
                 break;
-            }
             case Note.REWIND:
             case Note.FAST_FORWARD: {
                 const position = media_state.positionMs;
@@ -617,17 +638,27 @@ export class XTouchSurface {
             case Note.RIGHT:
                 await this.mixer.skipSong(true);
                 break;
-            case Note.DROP: {
-                // Stop point at the current position; at the stop point: remove it
-                const position = media_state.positionMs;
-                const stop = media_state.stopMs;
-                if (stop !== undefined && position !== undefined && Math.abs(position - stop) < 250) {
-                    media_state.setStopPoint(undefined);
-                } else if (position !== undefined && position > 0) {
-                    media_state.setStopPoint(position);
-                }
-                break;
-            }
+        }
+    }
+
+    /** Cue point at the current position; at the cue point: remove it */
+    private toggleCue() {
+        const position = media_state.positionMs;
+        const cue = media_state.cueMs;
+        if (position !== undefined && media_state.canSeek) {
+            const atCue = cue !== undefined && Math.abs(position - cue) < 250;
+            media_state.setCue(atCue ? undefined : position);
+        }
+    }
+
+    /** Stop point at the current position; at the stop point: remove it */
+    private toggleStopPoint() {
+        const position = media_state.positionMs;
+        const stop = media_state.stopMs;
+        if (stop !== undefined && position !== undefined && Math.abs(position - stop) < 250) {
+            media_state.setStopPoint(undefined);
+        } else if (position !== undefined && position > 0) {
+            media_state.setStopPoint(position);
         }
     }
 
