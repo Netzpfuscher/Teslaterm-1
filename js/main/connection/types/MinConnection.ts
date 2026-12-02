@@ -403,6 +403,12 @@ export abstract class MinConnection extends BootloadableConnection {
         }
     }
 
+    public getPendingSIDFrames(): number {
+        // Waiting for a free spot in the MIN window; with a full window they wait anyway
+        const windowFull = this.min_wrapper && this.min_wrapper.get_relative_fifo_size() >= 0.75;
+        return this.mediaFramesForBatchingSID.length + (windowFull ? 1 : 0);
+    }
+
     private async sendMedia(data: Buffer) {
         if (this.min_wrapper) {
             this.mediaFramesForBatching.push(data);

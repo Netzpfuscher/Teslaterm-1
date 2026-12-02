@@ -104,6 +104,11 @@ export abstract class UD3Connection {
         return Number.parseFloat(this.getFeatureValue(FEATURE_PROTOCOL_VERSION));
     }
 
+    /** SID frames handed over for sending that still wait for the link (backpressure for the SID player) */
+    public getPendingSIDFrames(): number {
+        return 0;
+    }
+
     public toUD3Time(now: number) {
         const timebase = Number(this.getFeatureValue(FEATURE_TIMEBASE));
         const direction = this.getFeatureValue(FEATURE_TIMECOUNT);

@@ -13,6 +13,9 @@ export enum FormatVersion {
 
 export type SIDDataCallback = (data: Buffer, direct: boolean) => Promise<any>;
 
+// SID frames that may wait for the link at most (about 0.16 s): more and the sound would fall behind more and more
+const MAX_PENDING_FRAMES = 8;
+
 export class UD3FormattedConnection implements ISidConnection {
     private readonly sendToUD: SIDDataCallback;
     private readonly flushCallback: () => Promise<void>;
@@ -22,6 +25,10 @@ export class UD3FormattedConnection implements ISidConnection {
     private ffPrefixBytes: number = 4;
     private needsZeroSuffix: boolean = true;
     private readonly coil: CoilID;
+    // Ticks in which the link was too slow (frames that became due meanwhile are dropped on the PC instead of piling
+    // up and playing late); logged at most every 10 s
+    private slowLinkTicks = 0;
+    private lastSlowLinkLog = 0;
 
     constructor(flushCallback: () => Promise<void>, sendToUD: SIDDataCallback, coil: CoilID) {
         this.flushCallback = flushCallback;
@@ -55,6 +62,16 @@ export class UD3FormattedConnection implements ISidConnection {
                 routeSidFrameForPreview(this.coil, frame.data, frame.time);
                 this.lastSentFrameTime = frame.time;
                 frame = getFirstQueuedFrameAfter(this.lastSentFrameTime);
+            }
+            return;
+        }
+        const pending = getOptionalUD3Connection(this.coil)?.getPendingSIDFrames() ?? 0;
+        if (pending > MAX_PENDING_FRAMES) {
+            ++this.slowLinkTicks;
+            if (Date.now() - this.lastSlowLinkLog > 10_000) {
+                this.lastSlowLinkLog = Date.now();
+                console.warn(`Coil ${this.coil}: SID frames waiting for the link (${pending}); skipping instead of ` +
+                    `falling behind (${this.slowLinkTicks} slow ticks so far)`);
             }
             return;
         }
