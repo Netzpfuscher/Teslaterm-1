@@ -66,6 +66,8 @@ export class MixerState {
         }
         this.programByVoice.set(channel, program);
         updateDefaultProgram(media_state.settingsKey, channel, program);
+        // Whether the song's presets fit (media info, Standard view) may have changed
+        ipcs.misc.updateMediaInfo();
         sendProgramChange(channel, getForcedProgram() ?? program)
             .catch((x) => console.error('Sending program change', x));
         this.syncFaderStatesToRenderer();

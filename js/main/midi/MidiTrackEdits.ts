@@ -220,6 +220,26 @@ export function setProgramChangeAt(data: MidiData, channel: number, tick: number
     rebuild(data, tracks);
 }
 
+/**
+ * Removes a channel: all its events in every track. A track that only held this channel (and no tempo or time
+ * signature) is removed with it; the first track always stays.
+ */
+export function deleteChannel(data: MidiData, channel: number) {
+    const keep: MidiEvent[][] = [];
+    data.tracks.forEach((track, index) => {
+        const hadChannel = track.some((e) => 'channel' in e && e.channel === channel);
+        const placed = toAbsolute(track).filter((p) => !('channel' in p.event && p.event.channel === channel));
+        const rest = placed.filter((p) => 'channel' in p.event || ['setTempo', 'timeSignature', 'keySignature',
+            'smpteOffset', 'marker', 'lyrics', 'text', 'cuePoint'].includes(p.event.type));
+        if (index > 0 && hadChannel && rest.length === 0) {
+            return;
+        }
+        keep.push(fromAbsolute(placed));
+    });
+    data.tracks = keep;
+    data.header.numTracks = keep.length;
+}
+
 /** Removes program changes after the start: the one at `tick`, or all of them */
 export function removeProgramChanges(data: MidiData, channel: number, tick?: number) {
     let removed = 0;

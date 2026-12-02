@@ -8,7 +8,8 @@ import {ipcs, MainIPC} from "../ipc/IPCProvider";
 import {mainWindow} from "../main_electron";
 import {refusedInShowMode} from "../ShowMode";
 import {media_state} from "../media/media_player";
-import {getDefaultVolumes, setSongSustainOff} from "../UIConfigHandler";
+import {getDefaultVolumes, getUIConfig, setSongSustainOff} from "../UIConfigHandler";
+import {getMixer} from "../connection/connection";
 import {buildControllerMessage} from "./MidiMessages";
 import {playMidiMessage} from "./MidiComms";
 import {
@@ -25,6 +26,7 @@ import {
     writeMidiSettings,
 } from "./midi_file";
 import {
+    deleteChannel,
     laterProgramChanges,
     limitVoices,
     removeProgramChanges,
@@ -161,6 +163,34 @@ async function handle(request: MidiEditRequest) {
                 return undefined;
             });
             break;
+        case 'deleteTrack':
+            editData((data) => {
+                deleteChannel(data, request.channel);
+                return `Channel ${request.channel + 1} deleted (undo with Ctrl+Z)`;
+            });
+            break;
+        case 'removeAllPrograms':
+            editData((data) => {
+                let removed = 0;
+                for (let channel = 0; channel < 16; ++channel) {
+                    removed += removeProgramChanges(data, channel);
+                }
+                return removed > 0 ? `${removed} program change${removed === 1 ? '' : 's'} removed` :
+                    'No program changes after the start';
+            });
+            break;
+        case 'resetPresets': {
+            const mixer = getMixer();
+            const names = getUIConfig().syncedConfig.midiPrograms;
+            const drums = names.findIndex((name) => /drum/i.test(name));
+            for (const channel of mixer?.getChannels() ?? []) {
+                if (typeof channel === 'number') {
+                    mixer.setProgramForChannel(channel, channel === 9 && drums >= 0 ? drums : 0);
+                }
+            }
+            toast(`All tracks use "${names[0]}"` + (drums >= 0 ? `, channel 10 "${names[drums]}"` : ''));
+            break;
+        }
         case 'sustainOff':
             setSongSustainOff(media_state.settingsKey, request.channel, request.off);
             if (request.off) {

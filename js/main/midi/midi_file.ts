@@ -185,7 +185,9 @@ export function midiPresetProblem(): string | undefined {
         return undefined;
     }
     const names = getUIConfig().syncedConfig.midiPrograms;
-    const key = names.join('\n');
+    const mixer = getMixer();
+    // The presets chosen in Teslaterm count as prepared too
+    const key = names.join('\n') + '|' + [...Array(16).keys()].map((c) => mixer?.getProgramFor(c)).join(',');
     if (presetCheck?.data === currentMidiFile && presetCheck.names === key) {
         return presetCheck.problem;
     }
@@ -203,7 +205,8 @@ export function midiPresetProblem(): string | undefined {
             let tick = 0;
             for (const event of track) {
                 tick += event.deltaTime;
-                if (event.type !== 'programChange' || (tick === 0 && storedChannels.has(event.channel))) {
+                if (event.type !== 'programChange' || (tick === 0 && (storedChannels.has(event.channel) ||
+                    mixer?.getProgramFor(event.channel) !== undefined))) {
                     continue;
                 }
                 if (event.programNumber >= names.length) {
@@ -317,6 +320,20 @@ export function getCurrentMidiSource() {
     return currentMidiSource;
 }
 
+/** The MIDI channels of a file with the name of the first track that uses each (the tracks of the mixer) */
+export function channelsOf(data: MidiData): Array<{id: number, name?: string}> {
+    const result = new Map<number, string | undefined>();
+    for (const track of data.tracks) {
+        const name = track.find((e) => e.type === 'trackName');
+        for (const event of track) {
+            if ('channel' in event && !result.has(event.channel)) {
+                result.set(event.channel, name && name.type === 'trackName' ? name.text : undefined);
+            }
+        }
+    }
+    return [...result.entries()].sort((a, b) => a[0] - b[0]).map(([id, name]) => ({id, name}));
+}
+
 /** Edits of the notes / program changes: the new data replaces the loaded one (tempo map, note view, length) */
 export function replaceCurrentMidiData(data: MidiData, undoable = true) {
     if (undoable) {
@@ -327,6 +344,13 @@ export function replaceCurrentMidiData(data: MidiData, undoable = true) {
         redoStack.length = 0;
     }
     currentMidiFile = data;
+    // Tracks may have been removed (or come back with undo)
+    const mixer = getMixer();
+    if (mixer) {
+        const channels = channelsOf(data);
+        mixer.setChannels(channels.map((c) => c.id));
+        mixer.setChannelNames(new Map(channels.map((c) => [c.id, c.name || `Channel ${c.id + 1}`])));
+    }
     currentTempoMap = new TempoMap(currentMidiFile);
     currentTimeline = currentTempoMap.buildTimeline(currentMidiFile);
     media_state.durationMs = currentTempoMap.durationMs;
@@ -518,10 +542,13 @@ function updateMixerState(mixer: SavedMixerState): LoadedMixerState {
         })),
         faders: mixer,
     };
-    const fallbackProgram = getUIConfig().syncedConfig.midiPrograms[0];
+    // A program number beyond the loaded presets gets no preset: it plays the first one (MidiRedirector.ts), and the
+    // file counts as not prepared until a preset is chosen (midiPresetProblem)
     for (const [channel, program] of programByChannel.entries()) {
         const name = getUIConfig().syncedConfig.midiPrograms[program];
-        result.faders.channelPrograms[channel] ||= name || fallbackProgram;
+        if (!result.faders.channelPrograms[channel] && name) {
+            result.faders.channelPrograms[channel] = name;
+        }
     }
     for (const [channel, volume] of volumeByChannel.entries()) {
         const oldSettings = result.faders.masterSettings.channelSettings[channel] || {};

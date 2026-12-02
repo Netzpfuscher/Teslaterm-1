@@ -14,6 +14,7 @@ import {MediaState} from "../../../common/IPCConstantsToRenderer";
 import {barAt, bpmAt, programChangeAt} from "../../../common/SongTimeline";
 import {
     MidiFileBar,
+    PresetOffer,
     sendMidiEdit,
     TrackMenuPosition,
     TrackToolsMenu,
@@ -1137,6 +1138,8 @@ export function MusicPanel(props: MusicPanelProps) {
             </> : hasSong ? <>
                 <Transport model={model}/>
                 {model.media.type === MediaFileType.midi && !model.showMode && <MidiFileBar/>}
+                {model.media.type === MediaFileType.midi &&
+                    <PresetOffer model={model} programs={config?.midiPrograms || []}/>}
                 <TrackList {...props}/>
             </> : <div className={'tt-load-card'}>
                 <Icon name={'music-note-beamed'} className={'tt-load-icon'}/>

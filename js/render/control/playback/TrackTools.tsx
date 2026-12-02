@@ -132,6 +132,7 @@ export function TrackToolsMenu(props: {model: ScreenModel, at: TrackMenuPosition
     const stopped = !isPlaying(model.media) && !isPaused(model.media);
     const position = positionNow(model.media) ?? 0;
     const programs = model.timeline?.programs?.[at.channel] || [];
+    const allPrograms = Object.values(model.timeline?.programs || {}).reduce((n, list) => n + list.length, 0);
     // The program change to remove: the one right-clicked on the lane, else the one at the play position
     const picked = at.atMs !== undefined && props.pxPerMs ? programs.find((pc) =>
         Math.abs(pc.ms - at.atMs) * props.pxPerMs <= PROGRAM_PICK_PX) : undefined;
@@ -196,6 +197,37 @@ export function TrackToolsMenu(props: {model: ScreenModel, at: TrackMenuPosition
         {item(`Remove all program changes (${programs.length})`, {channel: at.channel, kind: 'removeProgram'},
             stopped && programs.length > 0, editHint ?? 'The preset dropdown applies to the whole song then')}
         <div className={'dropdown-divider'}/>
+        {header('Track')}
+        {item('Delete this track', {channel: at.channel, kind: 'deleteTrack'}, stopped, editHint ?? 'Removes the ' +
+            'channel with all its notes and settings from the file (undo with Ctrl+Z)')}
+        {header('Whole file')}
+        {item(`Remove all program changes in this file (${allPrograms})`, {kind: 'removeAllPrograms'},
+            stopped && allPrograms > 0, editHint ?? 'Removes the program changes after the start in every track: the ' +
+                'preset dropdowns apply to the whole song then')}
+        <div className={'dropdown-divider'}/>
         {item('Undo', {kind: 'undo'}, state.canUndo && stopped)}
+    </div>;
+}
+
+/**
+ * A MIDI file whose program numbers don't fit the loaded VMS presets: offers to give every track the first preset
+ * (channel 10 a drum preset, if there is one).
+ */
+export function PresetOffer(props: {model: ScreenModel, programs: string[]}) {
+    const problem = props.model.media.presetProblem;
+    if (!problem || props.model.showMode) {
+        return null;
+    }
+    const drums = props.programs.find((name) => /drum/i.test(name));
+    return <div className={'tt-log-prompt'}>
+        This file isn't prepared for the loaded VMS presets ({problem}).
+        <span className={'tt-spacer'}/>
+        <Hint hint={`Every track gets "${props.programs[0]}"` + (drums ? `, channel 10 "${drums}"` : '') +
+            '. Saved with the song like other preset choices.'}>
+            <button type={'button'} className={'btn btn-outline-primary btn-sm'}
+                onClick={() => sendMidiEdit({kind: 'resetPresets'})}>
+                Set all to preset 1{drums ? ` (channel 10: ${drums})` : ''}
+            </button>
+        </Hint>
     </div>;
 }

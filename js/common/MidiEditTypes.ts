@@ -9,6 +9,12 @@ export type MidiEditRequest =
     {kind: 'programAt', channel: number, ms: number, program: number} |
     // Removes the program change at a position (from the list in the state), or all after the start
     {kind: 'removeProgram', channel: number, ms?: number} |
+    // Removes a channel with all its events (a track of the file that only held it goes too)
+    {kind: 'deleteTrack', channel: number} |
+    // Removes the program changes after the start in all channels
+    {kind: 'removeAllPrograms'} |
+    // Sets every track's preset to the first one (channel 10 to a drum preset if there is one); a song setting
+    {kind: 'resetPresets'} |
     {kind: 'undo'} |
     {kind: 'redo'} |
     {kind: 'save'} |

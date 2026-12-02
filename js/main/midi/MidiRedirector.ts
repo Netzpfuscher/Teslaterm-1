@@ -5,6 +5,7 @@ import {media_state} from "../media/media_player";
 import {sendPan, sendProgramChange, sendVolume, setExternalVolume} from "./MidiComms";
 import {PAN_CC_KEY, VOLUME_CC_KEY} from "./MidiMessages";
 import {isStartProgramChange} from "./MidiPlayer";
+import {getUIConfig} from "../UIConfigHandler";
 
 /**
  * The program change at the start of a song is replaced by the track's preset dropdown; later ones in the file play as
@@ -17,6 +18,11 @@ async function maybeRedirectProgramChange(event: MidiEvent & {type: 'programChan
     }
     const channel = event.channel;
     const programOverride = getMixer()?.getProgramFor(channel);
+    if (programOverride === undefined && event.programNumber >= getUIConfig().syncedConfig.midiPrograms.length) {
+        // A program beyond the loaded presets (file not prepared): the first preset plays
+        await sendProgramChange(channel, 0);
+        return true;
+    }
     if (programOverride !== undefined) {
         await sendProgramChange(channel, programOverride);
         return true;
