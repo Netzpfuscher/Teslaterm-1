@@ -211,6 +211,8 @@ export interface MediaState {
     readonly sidInfo?: SidInfo;
     // The song may go on after durationMs (a SID tune still playing at the end of the preview scan, e.g. a loop)
     readonly durationOpenEnded?: boolean;
+    // MIDI: why the file's VMS preset choices don't fit the loaded presets (undefined: they do)
+    readonly presetProblem?: string;
 }
 
 export interface SidInfo {

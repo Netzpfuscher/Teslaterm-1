@@ -173,6 +173,51 @@ function setSaved(json: string | undefined) {
     savedAtEdit = getSongSettingsEdits();
 }
 
+let presetCheck: {data: MidiData, names: string, problem: string | undefined} | undefined;
+
+/**
+ * Whether the loaded MIDI file's VMS preset choices fit the loaded presets (for the Standard view): undefined if they
+ * do, else why not. Presets Teslaterm saved into the file must exist; program change numbers (except at the start of
+ * channels whose preset Teslaterm saved) must be within the preset list.
+ */
+export function midiPresetProblem(): string | undefined {
+    if (!currentMidiFile) {
+        return undefined;
+    }
+    const names = getUIConfig().syncedConfig.midiPrograms;
+    const key = names.join('\n');
+    if (presetCheck?.data === currentMidiFile && presetCheck.names === key) {
+        return presetCheck.problem;
+    }
+    const check = (): string | undefined => {
+        const storedChannels = new Set<number>();
+        for (const [channel, name] of (getStoredMixerData(currentMidiFile)?.channelPrograms || []).entries()) {
+            if (name) {
+                if (!names.includes(name)) {
+                    return `the preset "${name}" of channel ${channel + 1} isn't among the loaded VMS presets`;
+                }
+                storedChannels.add(channel);
+            }
+        }
+        for (const track of currentMidiFile.tracks) {
+            let tick = 0;
+            for (const event of track) {
+                tick += event.deltaTime;
+                if (event.type !== 'programChange' || (tick === 0 && storedChannels.has(event.channel))) {
+                    continue;
+                }
+                if (event.programNumber >= names.length) {
+                    return `channel ${event.channel + 1} asks for program ${event.programNumber + 1}, but only ` +
+                        (names.length === 1 ? '1 VMS preset is loaded' : `${names.length} VMS presets are loaded`);
+                }
+            }
+        }
+        return undefined;
+    };
+    presetCheck = {data: currentMidiFile, names: key, problem: check()};
+    return presetCheck.problem;
+}
+
 /** The settings of the loaded MIDI song as they would be stored in its file */
 function currentStoredState(): MIDIStoredMixerState | undefined {
     if (!currentMidiSource || !currentMidiFile) {

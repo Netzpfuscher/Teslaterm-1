@@ -528,8 +528,11 @@ export function MainScreen(props: MainScreenProps) {
     };
     const view = props.config.mainView;
     const standard = view === 'standard';
-    // Standard view: all tracks play the first VMS preset ("plain square wave"), program changes are ignored
-    useEffect(() => actions.setForcedProgram(standard ? 0 : undefined), [standard]);
+    // Standard view: a MIDI file's VMS presets are kept when they fit the loaded presets; otherwise (and for anything
+    // that isn't a MIDI file) all tracks play the first preset ("plain square wave"). Live mode has its own presets.
+    const forceDefault = standard && mode !== 'live' &&
+        (media.type !== MediaFileType.midi || media.presetProblem !== undefined);
+    useEffect(() => actions.setForcedProgram(forceDefault ? 0 : undefined), [forceDefault]);
     const clearInfo = () => setAlarms((old) => old.filter((a) => a.level !== 'info'));
     const clearAll = () => setAlarms([]);
 

@@ -15,7 +15,8 @@ import {getFlightRecorder} from "../connection/flightrecorder/FlightRecorder";
 import {config} from "../init";
 import {media_state} from "../media/media_player";
 import {playLiveMidi} from "../midi/MidiComms";
-import {sendSongTimeline} from "../midi/midi_file";
+import {midiPresetProblem, sendSongTimeline} from "../midi/midi_file";
+import {MediaFileType} from "../../common/MediaTypes";
 import {getUIConfig, setUIConfig} from "../UIConfigHandler";
 import {sendSessionState} from "../vms/SessionVMS";
 import {ipcs, MainIPC} from "./IPCProvider";
@@ -144,6 +145,7 @@ export class CommonMiscIPC {
                 positionMs: media_state.positionMs,
                 sidInfo: media_state.sidInfo,
                 durationOpenEnded: media_state.durationOpenEnded,
+                presetProblem: media_state.type === MediaFileType.midi ? midiPresetProblem() : undefined,
             });
     }
 
