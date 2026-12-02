@@ -3,21 +3,10 @@ import {getToMainIPCPerCoil} from "../../common/IPCConstantsToMain";
 import {getToRenderIPCPerCoil, QuickSettings} from "../../common/IPCConstantsToRenderer";
 import {processIPC} from "../ipc/IPCProvider";
 import {useIPCListener} from "../TTComponent";
-import {Hint, Icon} from "../TTWidgets";
+import {Hint} from "../TTWidgets";
 import {CoilInfo, coilName, isConnected} from "./CoilModel";
 import {DEFAULT_STEREO, StereoSettings, stereoGain} from "../../common/Stereo";
-import {COMPRESSOR_OPTIONS, DutyCompressorCard} from "./DutyCompressorCard";
-
-// Plain-language names for the UD3 options on this tab (the UD3 name is shown too)
-const LABELS: {[name: string]: string} = {
-    max_fb_errors: 'Feedback errors before a fault',
-    max_tr_current: 'Max current (TR)',
-    max_tr_duty: 'Max duty cycle',
-    max_tr_prf: 'Max interrupter frequency',
-    max_tr_pw: 'Max ontime',
-    min_tr_current: 'Min current (TR)',
-    temp1_max: 'Max temperature',
-};
+import {DutyCompressorCard} from "./DutyCompressorCard";
 
 function stereoLabel(position: number) {
     const offset = position - 64;
@@ -132,47 +121,7 @@ export function QuickSettingsPanel(props: {coil: CoilInfo, visible: boolean, onS
                 Tracks are panned with MIDI CC 10.
             </div>
         </section>
-        <section className={'tt-quick-card'}>
-            <div className={'tt-section-label'}>UD3 limits</div>
-            {!settings && <div className={'tt-empty-note'}>Reading the settings of the UD3…</div>}
-            {settings?.options.filter((o) => !COMPRESSOR_OPTIONS.includes(o.name)).map((option) => {
-                const value = edits[option.name] ?? option.current;
-                const dirty = value !== option.current;
-                return <label key={option.name} className={'tt-quick-row'}>
-                    <Hint hint={`${option.help} (UD3 option "${option.name}"` +
-                        (option.min !== undefined ? `, ${option.min} to ${option.max}` : '') + ')'}>
-                        <span className={'tt-quick-name'}>
-                            {LABELS[option.name] || option.name}
-                            <span className={'tt-quick-id'}>{option.name}</span>
-                        </span>
-                    </Hint>
-                    <input
-                        type={'text'}
-                        inputMode={'decimal'}
-                        className={'form-control form-control-sm tt-quick-input' + (dirty ? ' tt-quick-dirty' : '')}
-                        value={value}
-                        onChange={(ev) => setEdits({...edits, [option.name]: ev.target.value})}
-                        onKeyDown={(ev) => ev.key === 'Enter' && changed.length > 0 && send()}
-                    />
-                </label>;
-            })}
-            {settings && <div className={'tt-quick-buttons'}>
-                <Hint hint={'Send the changed values to the UD3. Save them to its EEPROM to keep them after a restart.'}>
-                    <button
-                        type={'button'}
-                        className={'btn btn-primary btn-sm'}
-                        disabled={changed.length === 0}
-                        onClick={send}
-                    ><Icon name={'send'}/> Send{changed.length > 0 ? ` (${changed.length})` : ''}</button>
-                </Hint>
-                <button
-                    type={'button'}
-                    className={'btn btn-link btn-sm'}
-                    disabled={changed.length === 0}
-                    onClick={() => setEdits({})}
-                >Undo changes</button>
-            </div>}
-        </section>
+        {!settings && <div className={'tt-empty-note'}>Reading the settings of the UD3…</div>}
         {settings && <DutyCompressorCard
             options={settings.options}
             value={(name) => edits[name] ?? settings.options.find((o) => o.name === name)?.current ?? ''}
