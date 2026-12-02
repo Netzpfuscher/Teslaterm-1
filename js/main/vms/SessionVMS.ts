@@ -65,6 +65,10 @@ function stateForRenderer(): VMSSessionState {
     return {
         builtIn: session.builtIn,
         canSave: !!session.path && session.path.toLowerCase().endsWith(TCF_SUFFIX),
+        coils: getConnectedCoils().map((coil) => ({
+            coil,
+            name: getOptionalUD3Connection(coil)?.getUDName() || `Coil ${coil + 1}`,
+        })),
         dirty: isSessionVMSDirty(),
         loadId,
         name: session.name,
@@ -224,13 +228,31 @@ async function doUpload(coil: CoilID, programs: FullVMSData): Promise<boolean> {
     if (getUD3State(coil).busActive) {
         // docs 04: presets are only uploaded while the coil is disarmed
         setUploadProblem(coil, {coil, coilName, reason: 'armed'});
+        ipcs.misc.sendVMSProgress({
+            detail: 'The coil is armed; the presets will be sent when it is disarmed.',
+            current: 0, operation: 'upload', state: 'error', target: coilName, total: 1,
+        });
         return false;
     }
     const hash = wireHash(programs);
+    let lastCurrent = 0;
+    let lastTotal = 1;
+    ipcs.misc.sendVMSProgress({
+        current: 0, operation: 'upload', state: 'running', target: coilName, total: 1,
+    });
     try {
-        await sendBlocks(programs, connection);
+        await sendBlocks(programs, connection, (current, total) => {
+            lastCurrent = current;
+            lastTotal = total;
+            ipcs.misc.sendVMSProgress({
+                current, operation: 'upload', state: 'running', target: coilName, total,
+            });
+        });
     } catch (e) {
         console.error('Sending the VMS presets to', coilName, e);
+        ipcs.misc.sendVMSProgress({
+            detail: String(e), current: 0, operation: 'upload', state: 'error', target: coilName, total: 1,
+        });
         if (getOptionalUD3Connection(coil) === connection) {
             setUploadProblem(coil, {coil, coilName, detail: String(e), reason: 'failed'});
         }
@@ -238,6 +260,9 @@ async function doUpload(coil: CoilID, programs: FullVMSData): Promise<boolean> {
     }
     setVMSSentHash(connection.getUDName(), hash);
     setUploadProblem(coil, undefined);
+    ipcs.misc.sendVMSProgress({
+        current: lastCurrent, operation: 'upload', state: 'done', target: coilName, total: lastTotal,
+    });
     return true;
 }
 
@@ -249,6 +274,22 @@ export function uploadToCoils() {
         if (name && (getVMSSentHash(name) !== hash || uploadProblems.has(coil))) {
             void uploadTo(coil, session.programs);
         }
+    }
+    getMixer()?.setProgramsByVoice(new Map<ChannelID, number>());
+}
+
+/** Uploads the editor's presets to one coil or to every connected coil, sequentially. */
+export async function uploadSessionTo(target: CoilID | 'all', programs: FullVMSData) {
+    editSessionVMS(programs);
+    const coils = target === 'all' ? getConnectedCoils() : [target];
+    if (coils.length === 0) {
+        ipcs.misc.sendVMSProgress({
+            detail: 'No coils are connected.', current: 0, operation: 'upload', state: 'error', target: 'All coils', total: 1,
+        });
+        return;
+    }
+    for (const coil of coils) {
+        await uploadTo(coil, programs);
     }
     getMixer()?.setProgramsByVoice(new Map<ChannelID, number>());
 }
@@ -281,6 +322,8 @@ export function coilDisconnected(coil: CoilID) {
 
 /** A coil connected: ask if it may hold other presets than Teslaterm's */
 export function checkCoilVMS(coil: CoilID) {
+    // Keep the editor's coil dropdowns current when a coil connects
+    sendSessionState();
     const name = getOptionalUD3Connection(coil)?.getUDName();
     if (!name || getVMSSentHash(name) === wireHash(session.programs)) {
         return;
@@ -302,6 +345,9 @@ export async function loadVMSFromCoil(coil: CoilID) {
         return;
     }
     const coilName = connection.getUDName() || `Coil ${coil + 1}`;
+    ipcs.misc.sendVMSProgress({
+        current: 0, operation: 'download', state: 'running', target: coilName, total: 0,
+    });
     try {
         const frames = await connection.readVMSFrames();
         const programs = parseVMSFrames(frames);
@@ -321,9 +367,15 @@ export async function loadVMSFromCoil(coil: CoilID) {
             setVMSSentHash(name, wireHash(programs));
         }
         setUploadProblem(coil, undefined);
+        ipcs.misc.sendVMSProgress({
+            current: 1, operation: 'download', state: 'done', target: coilName, total: 1,
+        });
         ipcs.coilMisc(coil).openToast('VMS', `Loaded ${programs.length} VMS programs from ${coilName}`, ToastSeverity.info);
     } catch (e) {
         console.error('Loading the VMS presets from', coilName, e);
+        ipcs.misc.sendVMSProgress({
+            detail: String(e), current: 0, operation: 'download', state: 'error', target: coilName, total: 1,
+        });
         ipcs.coilMisc(coil).openToast('VMS', `Could not load the VMS presets from ${coilName}: ${e}`, ToastSeverity.error);
     }
 }

@@ -1,8 +1,8 @@
 import React, {useEffect, useRef, useState} from "react";
-import {Dropdown, Overlay, Popover} from "react-bootstrap";
+import {Dropdown, Modal, Overlay, Popover, ProgressBar} from "react-bootstrap";
 import {webUtils} from "electron";
 import {IPC_CONSTANTS_TO_MAIN} from "../../../common/IPCConstantsToMain";
-import {IPC_CONSTANTS_TO_RENDERER, VMSSessionState} from "../../../common/IPCConstantsToRenderer";
+import {IPC_CONSTANTS_TO_RENDERER, VMSProgress, VMSSessionState} from "../../../common/IPCConstantsToRenderer";
 import {Block, BlockId, BlockMap, FullVMSData} from "../../../common/vms/VMS";
 import {applyLayout} from "../../../common/vms/VMSLayout";
 import {findFreeId} from "../../../common/vms/VMSOperations";
@@ -119,6 +119,7 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
     const fromMain = useRef<FullVMSData>(undefined);
     // The presets when the editor was opened: leaving it only sends presets to the coils if they changed
     const openedWith = useRef<string>(undefined);
+    const [progress, setProgress] = useState<VMSProgress>();
     const [programIndex, setProgramIndex] = useState(0);
     const [mapIndex, setMapIndex] = useState(0);
     const [selection, setSelection] = useState<GraphSelection>();
@@ -181,6 +182,7 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
         setPrograms(redoStack[redoStack.length - 1]);
         setRedoStack((r) => r.slice(0, -1));
     };
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.vms.progress, setProgress);
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.vms.state, (state) => {
         setSession(state);
         if (state.loadId !== loadedId.current) {
@@ -408,6 +410,49 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
                 <button type={'button'} className={'btn btn-outline-secondary btn-sm'}
                     onClick={() => save(true)}><Icon name={'download'}/> Save as…</button>
             </Hint>
+            <TTDropdown
+                title={<><Icon name={'upload'}/> Upload</>}
+                variant={'outline-secondary'}
+                className={'tt-vadd'}
+                menuMinWidth={260}
+                disabled={!session?.coils?.length}
+            >
+                <Dropdown.Item as={'button'} onClick={() => {
+                    processIPC.send(IPC_CONSTANTS_TO_MAIN.vms.edit, programs);
+                    processIPC.send(IPC_CONSTANTS_TO_MAIN.vms.uploadTo, ['all', programs]);
+                }}>
+                    <div><Icon name={'hdd-network'}/> All connected coils</div>
+                    <div className={'tt-note'}>{session?.coils?.length || 0} connected</div>
+                </Dropdown.Item>
+                {session?.coils?.map((coil) => <Dropdown.Item
+                    as={'button'}
+                    key={coil.coil}
+                    onClick={() => {
+                        processIPC.send(IPC_CONSTANTS_TO_MAIN.vms.edit, programs);
+                        processIPC.send(IPC_CONSTANTS_TO_MAIN.vms.uploadTo, [coil.coil, programs]);
+                    }}
+                >
+                    <div><Icon name={'hdd'}/> {coil.name}</div>
+                </Dropdown.Item>)}
+            </TTDropdown>
+            <TTDropdown
+                title={<><Icon name={'download'}/> Download</>}
+                variant={'outline-secondary'}
+                className={'tt-vadd'}
+                menuMinWidth={260}
+                disabled={!session?.coils?.length}
+            >
+                {session?.coils?.map((coil) => <Dropdown.Item
+                    as={'button'}
+                    key={coil.coil}
+                    onClick={() => {
+                        processIPC.send(IPC_CONSTANTS_TO_MAIN.vms.loadFromCoil, coil.coil);
+                    }}
+                >
+                    <div><Icon name={'hdd'}/> {coil.name}</div>
+                    <div className={'tt-note'}>Read the presets stored on this coil</div>
+                </Dropdown.Item>)}
+            </TTDropdown>
             <Hint hint={props.canSend ? 'Back to the main screen. Changed presets are sent to the connected coils ' +
                 '(armed coils get them later).' : 'Back to the main screen'} placement={'bottom'}>
                 <button type={'button'} className={'btn btn-primary btn-sm'} onClick={props.exit}>
@@ -615,6 +660,44 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
             </div>
         </div>
         {confirmDialog}
+        <Modal
+            show={!!progress}
+            onHide={() => progress?.state !== 'running' && setProgress(undefined)}
+            centered
+            backdrop={progress?.state === 'running' ? 'static' : true}
+        >
+            <Modal.Header closeButton={progress?.state !== 'running'}>
+                <Modal.Title>
+                    {progress?.operation === 'download' ? 'Download from coil' : 'Upload to coil'}
+                </Modal.Title>
+            </Modal.Header>
+            <Modal.Body>
+                {progress && <>
+                    <p className={'mb-2'}>
+                        {progress.state === 'running' ? 'Working with' : 'Finished with'} <b>{progress.target}</b>
+                    </p>
+                    <ProgressBar
+                        animated={progress.state === 'running' && progress.total === 0}
+                        now={progress.total > 0 ? progress.current / progress.total * 100 : 100}
+                        striped={progress.state === 'running' && progress.total === 0}
+                    />
+                    {progress.operation === 'upload' && progress.total > 0 && <div className={'tt-note mt-2'}>
+                        {progress.current} / {progress.total} frames
+                    </div>}
+                    {progress.detail && <div className={'tt-note mt-2'}>{progress.detail}</div>}
+                </>}
+            </Modal.Body>
+            <Modal.Footer>
+                <button
+                    type={'button'}
+                    className={'btn btn-outline-secondary'}
+                    disabled={progress?.state === 'running'}
+                    onClick={() => setProgress(undefined)}
+                >
+                    Close
+                </button>
+            </Modal.Footer>
+        </Modal>
     </div>;
 }
 

@@ -87,6 +87,8 @@ export const IPC_CONSTANTS_TO_MAIN = {
         syncAnswer: makeKey<[CoilID, boolean]>('vms-sync-answer'),
         // Read the presets stored on the coil instead of sending Teslaterm's
         loadFromCoil: makeKey<CoilID>('vms-load-from-coil'),
+        // Send the editor's presets to one connected coil or to all of them
+        uploadTo: makeKey<[CoilID | 'all', FullVMSData]>('vms-upload-to'),
         // "Retry now" on the upload banner (disarms an armed coil first)
         retryUpload: makeKey<CoilID>('vms-retry-upload'),
     },

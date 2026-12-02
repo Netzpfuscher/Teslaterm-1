@@ -2,6 +2,7 @@ import {CoilID} from "../../common/constants";
 import {getToMainIPCPerCoil, IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {
     VMSSessionState,
+    VMSProgress,
     VMSUploadProblem,
     VMSSyncQuestion,
     ConnectionStatus, getToRenderIPCPerCoil,
@@ -111,6 +112,10 @@ export class CommonMiscIPC {
 
     public sendVMSUploadProblems(problems: VMSUploadProblem[]) {
         this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.vms.uploadProblems, problems);
+    }
+
+    public sendVMSProgress(progress: VMSProgress) {
+        this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.vms.progress, progress);
     }
 
     public askVMSSync(question: VMSSyncQuestion) {
