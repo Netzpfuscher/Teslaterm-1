@@ -113,10 +113,61 @@ function clamp(value: number, min: number, max: number) {
     return Math.min(max, Math.max(min, value));
 }
 
+// Mouse wheel on a fader: one notch moves it by this part of its range (Shift: by its smallest step)
+const WHEEL_NOTCH_FRACTION = 0.02;
+// Pixel scrolling (touchpads): this many pixels count as one notch
+const WHEEL_PIXELS_PER_NOTCH = 100;
+
+/**
+ * The mouse wheel moves the fader while the mouse is over it. A native listener, since React's wheel listener is passive
+ * and couldn't keep the page from scrolling.
+ */
+export function useWheel(props: Pick<FaderProps, 'disabled' | 'max' | 'min' | 'onChange' | 'step' | 'value'>) {
+    const latest = useRef(props);
+    latest.current = props;
+    const element = useRef<HTMLElement | null>(null);
+    const pixels = useRef(0);
+    const listener = useRef((ev: WheelEvent) => {
+        const p = latest.current;
+        if (p.disabled || p.max <= p.min) {
+            return;
+        }
+        ev.preventDefault();
+        let notches: number;
+        if (ev.deltaMode === WheelEvent.DOM_DELTA_PIXEL) {
+            pixels.current += ev.deltaY;
+            notches = Math.trunc(pixels.current / WHEEL_PIXELS_PER_NOTCH);
+            pixels.current -= notches * WHEEL_PIXELS_PER_NOTCH;
+            if (notches === 0 && Math.abs(ev.deltaY) >= WHEEL_PIXELS_PER_NOTCH / 2) {
+                notches = Math.sign(ev.deltaY);
+                pixels.current = 0;
+            }
+        } else {
+            notches = Math.sign(ev.deltaY);
+        }
+        if (notches === 0) {
+            return;
+        }
+        const step = p.step || 1;
+        const perNotch = ev.shiftKey ? step : Math.max(step, Math.round((p.max - p.min) * WHEEL_NOTCH_FRACTION / step) * step);
+        // Wheel up raises the value
+        const target = clamp(Math.round((p.value - notches * perNotch) / step) * step, p.min, p.max);
+        if (target !== p.value) {
+            p.onChange(target);
+        }
+    });
+    return (node: HTMLElement | null) => {
+        element.current?.removeEventListener('wheel', listener.current);
+        element.current = node;
+        node?.addEventListener('wheel', listener.current, {passive: false});
+    };
+}
+
 function useDrag(
     props: FaderProps, fraction: (ev: React.PointerEvent, rect: DOMRect) => number,
 ) {
     const dragging = useRef(false);
+    const wheelRef = useWheel(props);
     const set = (ev: React.PointerEvent) => {
         const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
         const raw = props.min + fraction(ev, rect) * (props.max - props.min);
@@ -124,6 +175,7 @@ function useDrag(
         props.onChange(clamp(Math.round(raw / step) * step, props.min, props.max));
     };
     return {
+        ref: wheelRef,
         onDoubleClick: () => {
             if (!props.disabled && (props.allowReset?.(props.value, props.defaultValue) ?? true)) {
                 props.onChange(props.defaultValue);

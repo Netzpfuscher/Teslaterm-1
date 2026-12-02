@@ -8,7 +8,7 @@ import {TTDropdown} from "../../TTDropdown";
 import {Hint, Icon, ResizeHandle, useConfirm, useStoredState} from "../../TTWidgets";
 import {actions} from "../Actions";
 import {coilColor, coilName, coilShort} from "../CoilModel";
-import {HoldButton, isKeyboardClick} from "../Controls";
+import {HoldButton, isKeyboardClick, useWheel} from "../Controls";
 import {twinHost} from "../../preview/TwinHost";
 import {MediaState} from "../../../common/IPCConstantsToRenderer";
 import {barAt, bpmAt} from "../../../common/SongTimeline";
@@ -495,9 +495,11 @@ function Knob(props: {
     const min = props.min ?? 0;
     const max = props.max ?? 100;
     const clampValue = (v: number) => Math.round(Math.min(max, Math.max(min, v)));
+    const wheelRef = useWheel({max, min, onChange: props.onChange, value: props.value});
     const angle = -135 + (props.value - min) / (max - min) * 270;
     return <Hint hint={props.hint}>
         <div
+            ref={wheelRef}
             className={'tt-knob'}
             role={'slider'}
             tabIndex={0}
