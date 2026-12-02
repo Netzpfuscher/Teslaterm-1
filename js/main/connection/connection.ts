@@ -24,6 +24,7 @@ import {getFlightRecorder} from "./flightrecorder/FlightRecorder";
 import {IConnectionState} from "./state/IConnectionState";
 import {Idle} from "./state/Idle";
 import {resetAllAlarms} from "./telemetry/Alarms";
+import {connectStep} from "./ConnectSteps";
 import {requestConfig} from "./telemetry/TelemetryFrame";
 import {UD3Connection} from "./types/UD3Connection";
 
@@ -111,6 +112,7 @@ export function setConnectionState(coil: CoilID, newState: IConnectionState) {
 export async function startConf(coil: CoilID) {
     const commands = getCoilCommands(coil);
     const sliderIPC = ipcs.sliders(coil);
+    connectStep(coil, 'settings');
     await commands.sendCommand('\r');
     await sliderIPC.resetOntimeOnConnect();
     await commands.setBPS(sliderIPC.bps);
@@ -120,9 +122,11 @@ export async function startConf(coil: CoilID) {
     await getUD3Connection(coil).setSynthByFiletype(media_state.type, false);
     // A coil may be armed when Teslaterm connects (left armed, or arming itself at power-up). Teslaterm starts
     // disarmed, and VMS presets can only be uploaded to a disarmed coil
+    connectStep(coil, 'disarm');
     await commands.busOff();
     setUD3State(coil, {...getUD3State(coil), busActive: false});
     await commands.resetKill();
+    connectStep(coil, 'telemetry');
     await commands.startTelemetry();
     getMixer()?.sendVolumesTo(coil);
     // Does the coil hold the session's VMS presets?

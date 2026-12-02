@@ -43,6 +43,8 @@ export const IPC_CONSTANTS_TO_RENDERER = {
         setScriptName: makeKey<string>('menu-script-name'),
     },
     openToastOn: makeKey<[ToastData, CoilID?]>('open-toast-coil'),
+    // What a connecting coil is waiting for (main/connection/ConnectSteps.ts); undefined once done
+    connectStep: makeKey<{coil: CoilID, text: string | undefined}>('connect-step'),
     preview: {
         state: makeKey<PreviewSyncState>('preview-state'),
         twin: makeKey<TwinMessage>('preview-twin'),

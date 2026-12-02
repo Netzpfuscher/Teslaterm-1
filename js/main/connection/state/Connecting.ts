@@ -1,5 +1,6 @@
 import {ConnectionStatus, ToastSeverity} from "../../../common/IPCConstantsToRenderer";
 import {ipcs} from "../../ipc/IPCProvider";
+import {checkConnectStep, connectDone, connectStep} from "../ConnectSteps";
 import {isMulticoil, startConf} from "../connection";
 import * as telemetry from "../telemetry";
 import {TerminalHandle, UD3Connection} from "../types/UD3Connection";
@@ -29,6 +30,7 @@ export class Connecting implements IConnectionState {
         this.connection = connection;
         this.idleState = idleState;
         this.connect().catch((error) => {
+            connectDone(connection.getCoil());
             ipcs.connectionUI.sendConnectionError(connection.getCoil(), this.removeErrorPrefixes(error + ''));
             console.log("While connecting: ", error);
             connection.releaseResources();
@@ -49,6 +51,7 @@ export class Connecting implements IConnectionState {
     }
 
     public async disconnectFromCoil(): Promise<Idle> {
+        connectDone(this.connection.getCoil());
         this.connection.releaseResources();
         return this.idleState;
     }
@@ -71,10 +74,12 @@ export class Connecting implements IConnectionState {
     }
 
     public tickSlow() {
+        checkConnectStep(this.connection.getCoil());
     }
 
     private async connect() {
         this.state = State.connecting;
+        connectStep(this.connection.getCoil(), 'open');
         ipcs.sliders(this.connection.getCoil()).reinitState(isMulticoil());
         await this.connection.startTerminal(
             TerminalHandle.automatic,
@@ -91,7 +96,9 @@ export class Connecting implements IConnectionState {
         await this.connection.connect();
         this.state = State.initializing;
         await startConf(this.connection.getCoil());
+        connectStep(this.connection.getCoil(), 'manualTerminal');
         await ipcs.terminal(this.connection.getCoil()).setupManualTerminal();
+        connectDone(this.connection.getCoil());
         this.doneInitializingAt = Date.now();
         this.state = State.connected;
     }

@@ -13,6 +13,7 @@ import {ISidConnection} from "../../sid/ISidConnection";
 import {FormatVersion, UD3FormattedConnection} from "../../sid/UD3FormattedConnection";
 import {BootloadableConnection} from "../bootloader/bootloadable_connection";
 import {getFlightRecorder} from "../flightrecorder/FlightRecorder";
+import {connectStep} from "../ConnectSteps";
 import {TerminalHandle} from "./UD3Connection";
 import {
     CMD_HELLO_ACK,
@@ -91,10 +92,13 @@ export abstract class MinConnection extends BootloadableConnection {
             }
         });
         await this.init_min_wrapper();
+        connectStep(this.getCoil(), 'handshake');
         await this.tryHandshake();
+        connectStep(this.getCoil(), 'terminal');
         for (const handle of this.terminalCallbacks.keys()) {
             await this.sendTerminal(handle);
         }
+        connectStep(this.getCoil(), 'info');
         await this.repeatedlySendFrame(UD3MinIDs.EVENT, [EVENT_GET_INFO]);
     }
 

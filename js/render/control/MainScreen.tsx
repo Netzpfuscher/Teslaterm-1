@@ -140,6 +140,17 @@ export function MainScreen(props: MainScreenProps) {
     // Fault bits of killed coils: status hovers and the alarm list
     useKillReasonWatch(coils.filter((c) => isConnected(c) && c.ud.killBitSet).map((c) => c.id), log);
     const [toasts, setToasts] = useState<ToastManager>({allToasts: [], nextIndex: 0});
+    // What connecting coils wait for (status hover)
+    const [connectSteps, setConnectSteps] = useState(new Map<CoilID, string>());
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.connectStep, ({coil, text}) => setConnectSteps((old) => {
+        const result = new Map(old);
+        if (text) {
+            result.set(coil, text);
+        } else {
+            result.delete(coil);
+        }
+        return result;
+    }));
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.openToastOn, ([toast, coil]) => {
         // Info only goes to the alarm log; warnings and errors also pop up for a few seconds
         if (toast.level !== ToastSeverity.info) {
@@ -298,7 +309,7 @@ export function MainScreen(props: MainScreenProps) {
         inPreview,
         preview,
         status: (coil) => getCoilStatus(coil, ui(coil.id), firing(coil), coilPreview(coil.id),
-            coil.ud.killBitSet ? killReasons(coil.id) : []),
+            coil.ud.killBitSet ? killReasons(coil.id) : [], connectSteps.get(coil.id)),
         timeline,
         ui,
     };

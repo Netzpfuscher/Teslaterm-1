@@ -135,6 +135,8 @@ export function getCoilStatus(
     coil: CoilInfo, ui: CoilUIState, firing: boolean, preview: CoilPreview = NO_PREVIEW,
     // Fault bits set while the kill bit is set (KillReasons.ts; newer firmware)
     killReasons: string[] = [],
+    // While connecting: what it waits for (main/connection/ConnectSteps.ts)
+    connectStep?: string,
 ): CoilStatus {
     const make = (label: string, reason: string, shape: StatusShape, color: string, ready = false) =>
         ({label, reason, shape, color, ready});
@@ -145,7 +147,8 @@ export function getCoilStatus(
     }
     switch (coil.connection) {
         case ConnectionStatus.CONNECTING:
-            return make('Connecting', 'Connecting to the UD3…', 'sync', 'var(--tt-off)');
+            return make('Connecting', connectStep ? `Connecting: ${connectStep}…` : 'Connecting to the UD3…', 'sync',
+                'var(--tt-off)');
         case ConnectionStatus.RECONNECTING:
             return make('Reconnecting', 'The connection was interrupted, trying to reconnect…', 'sync', 'var(--tt-live)');
         case ConnectionStatus.BOOTLOADING:

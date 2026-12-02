@@ -1,6 +1,6 @@
 import {CoilID} from "../../../../common/constants";
 import {IPC_CONSTANTS_TO_MAIN} from "../../../../common/IPCConstantsToMain";
-import {IPC_CONSTANTS_TO_RENDERER} from "../../../../common/IPCConstantsToRenderer";
+import {IPC_CONSTANTS_TO_RENDERER, ToastSeverity} from "../../../../common/IPCConstantsToRenderer";
 import {MediaFileType, PlayerActivity} from "../../../../common/MediaTypes";
 import {FaderData, MixerLayer, VolumeKey} from "../../../../common/MixerTypes";
 import {PhysicalMixerConfig} from "../../../../common/Options";
@@ -53,6 +53,9 @@ const SCROLL_TRAILING_SPACES = 2;
 // Level meters (LevelMeters.ts): they fall by one segment per render at most (full scale in 0.6 s), and a lit meter is
 // sent again this often (the device lets it fall otherwise)
 const METER_RESEND_MS = 200;
+
+// Not connected this long after starting (or losing the device): a warning in the alarm list says what to check
+const NOT_CONNECTED_WARN_MS = 8000;
 
 // Mute / solo / preview from the screen. Kept across surfaces (the screen only sends it when it changes).
 let status: SurfaceStatus = {coils: {}, tracks: {}};
@@ -109,6 +112,11 @@ export class XTouchSurface {
     private readonly session: AppleMidiSession;
     private readonly renderTimer: NodeJS.Timeout;
     private connected = false;
+    // For the alarm list: since when it waits for the device, and whether that was reported
+    private readonly address: string;
+    private waitingSince = Date.now();
+    private warnedWaiting = false;
+    private everConnected = false;
 
     private bankIndex = 0;
     private page = 0;
@@ -158,16 +166,31 @@ export class XTouchSurface {
 
     constructor(config: PhysicalMixerConfig, mixer: MixerState) {
         this.mixer = mixer;
+        this.address = `${config.ip}:${config.port}`;
         this.session = new AppleMidiSession({
             address: config.ip,
-            log: (text) => console.log('X-Touch: ' + text),
+            log: (text) => {
+                console.log('X-Touch: ' + text);
+                if (/rejected|ended|No answer/.test(text)) {
+                    ipcs.misc.openGenericToast('X-Touch', text, ToastSeverity.info);
+                }
+            },
             name: 'Teslaterm',
             onConnected: () => {
                 this.connected = true;
+                this.everConnected = true;
+                this.warnedWaiting = false;
+                ipcs.misc.openGenericToast('X-Touch', `Connected (${this.address})`, ToastSeverity.info);
                 this.forgetSentState();
                 this.render();
             },
-            onDisconnected: () => this.connected = false,
+            onDisconnected: () => {
+                if (this.connected) {
+                    ipcs.misc.openGenericToast('X-Touch', 'Connection lost, reconnecting', ToastSeverity.warning);
+                }
+                this.connected = false;
+                this.waitingSince = Date.now();
+            },
             onMessage: (message) => this.onMessage(message),
             port: config.port,
         });
@@ -293,6 +316,18 @@ export class XTouchSurface {
         return content;
     }
 
+    /** Tells the user (once) when the device doesn't answer, and what to check */
+    private warnIfStillWaiting() {
+        if (this.warnedWaiting || Date.now() - this.waitingSince < NOT_CONNECTED_WARN_MS) {
+            return;
+        }
+        this.warnedWaiting = true;
+        ipcs.misc.openGenericToast('X-Touch', (this.everConnected ? 'Still reconnecting' : 'Still waiting') +
+            ` for the X-Touch at ${this.address} to answer. Check that it is switched on in MC mode with the network ` +
+            'interface, that its IP address and port match the advanced options, and that it is on the same network.',
+            ToastSeverity.warning);
+    }
+
     // ---- Rendering: send what changed ----
 
     private forgetSentState() {
@@ -339,6 +374,7 @@ export class XTouchSurface {
 
     private render() {
         if (!this.connected || !this.session.isConnected()) {
+            this.warnIfStillWaiting();
             return;
         }
         const out: MidiMessage[] = [];
