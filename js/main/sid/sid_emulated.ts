@@ -58,8 +58,19 @@ const branchflag = [0x80, 0x40, 0x01, 0x02];
 const flagsw = [0x01, 0x21, 0x04, 0x24, 0x00, 0x40, 0x08, 0x28];
 const SID_BASE_ADDR = 0xD400;
 
+/** The memory bank ($01) a PSID routine is called with (PSID standard): BASIC, KERNAL and I/O below $A000, KERNAL and
+ * I/O below $D000, else only I/O */
+function bankFor(address: number) {
+    return address < 0xA000 ? 0x37 : address < 0xD000 ? 0x36 : 0x35;
+}
+
 export class EmulationSidSource implements ISidSource {
     private memory: Uint8Array = new Uint8Array(1 << 16);
+    // The SID chip's registers: written at $D400-$D7FF only while the I/O area is switched in ($01), otherwise those
+    // writes go to the RAM below (tunes that use that RAM, e.g. "Game of Thrones", would mix their data into the SID)
+    private readonly sid: Uint8Array = new Uint8Array(32);
+    // The play routine; tunes with play address 0 set up their own interrupt routine in init: its vector is used
+    private playAddress = 0;
     private cpu_time: number;
     public readonly sid_info: SidFileInfo;
     private subtune: number;
@@ -99,8 +110,13 @@ export class EmulationSidSource implements ISidSource {
 
     public next_frame(): SidFrame {
         let finished: boolean = false;
-        this.PC = this.sid_info.playAddr;
+        this.PC = this.playAddress;
         this.SP = 0xFF;
+        // PSID: the play routine is called with the memory bank that fits its address (a tune may leave another one,
+        // e.g. no I/O after init); an interrupt routine (play address 0) keeps the bank its tune set up
+        if (this.sid_info.playAddr !== 0) {
+            this.memory[1] = bankFor(this.playAddress);
+        }
         while (this.cpu_time <= this.sid_info.timing.cycles_per_frame) {
             const prev_pc = this.PC;
             const instr_result = this.run_single_instruction();
@@ -118,7 +134,7 @@ export class EmulationSidSource implements ISidSource {
         this.cpu_time -= this.sid_info.timing.cycles_per_frame;
         const data: number[] = [];
         for (let i = 0; i < FRAME_LENGTH; ++i) {
-            data.push(this.memory[SID_BASE_ADDR + i]);
+            data.push(this.sid[i]);
         }
         ++this.current_frame;
         return new SidFrame(data, 1e6 / this.sid_info.timing.framerate);
@@ -199,9 +215,10 @@ export class EmulationSidSource implements ISidSource {
     private init(info: SidFileInfo) {
         this.initCPU(info.initAddr);
         this.A = this.subtune;
-        this.memory[1] = 0x37;
+        this.memory[1] = bankFor(info.initAddr);
         this.memory[0xDC05] = 0;
-        for (let timeout = 100000; timeout >= 0; timeout--) {
+        // Long enough for tunes that unpack or build tables in init (jsSID used 100000)
+        for (let timeout = 2_000_000; timeout >= 0; timeout--) {
             if (this.run_single_instruction().status !== CPUStatus.running) {
                 break;
             }
@@ -214,11 +231,50 @@ export class EmulationSidSource implements ISidSource {
         if (info.playAddr >= 0xE000 && this.memory[1] === 0x37) {
             this.memory[1] = 0x35;
         }
+        // Play address 0: the tune installed its own interrupt routine; the vector the C64 would use for it
+        this.playAddress = info.playAddr;
+        if (this.playAddress === 0) {
+            const kernalVisible = (this.memory[1] & 3) > 1;
+            const vector = kernalVisible ? 0x0314 : 0xFFFE;
+            this.playAddress = this.memory[vector] + this.memory[vector + 1] * 256;
+        }
         // player under KERNAL (Crystal Kingdom Dizzy)
-        this.initCPU(info.playAddr);
+        this.initCPU(this.playAddress);
         this.cpu_time = 0;
-        this.PC = info.playAddr;
+        this.PC = this.playAddress;
         this.SP = 0xFF;
+    }
+
+    /** ADC in decimal mode (NMOS 6510): BCD result and carry; N and V from the intermediate, Z from the binary sum */
+    private addDecimal(value: number) {
+        const carry = this.ST & 1;
+        let low = (this.A & 0x0F) + (value & 0x0F) + carry;
+        let high = (this.A & 0xF0) + (value & 0xF0);
+        if (low > 9) {
+            low += 6;
+        }
+        if (low > 0x0F) {
+            high += 0x10;
+        }
+        const zero = ((this.A + value + carry) & 0xFF) === 0;
+        const negative = high & 0x80;
+        const overflow = !((this.A ^ value) & 0x80) && ((this.A ^ high) & 0x80);
+        if (high > 0x90) {
+            high += 0x60;
+        }
+        this.ST &= 28;
+        this.ST |= (negative ? 128 : 0) | (overflow ? 64 : 0) | (zero ? 2 : 0) | (high > 0xFF ? 1 : 0);
+        this.A = (high | (low & 0x0F)) & 0xFF;
+    }
+
+    /** A data write of the CPU: to the SID while the I/O area is switched in, else to RAM */
+    private store(addr: number, value: number) {
+        const bank = this.memory[1] & 7;
+        if (addr >= SID_BASE_ADDR && addr < 0xD800 && (bank & 3) !== 0 && (bank & 4) !== 0) {
+            this.sid[(addr - SID_BASE_ADDR) & 0x1F] = value & 0xFF;
+        } else {
+            this.memory[addr] = value;
+        }
     }
 
     private initCPU(mempos: number): void {
@@ -302,22 +358,43 @@ export class EmulationSidSource implements ISidSource {
             addr &= 0xFFFF;
             switch (IR & 0xE0) {
                 case 0x60:
+                    if (this.ST & 8) {
+                        this.addDecimal(this.memory[addr]);
+                        break;
+                    }
                     this.T = this.A;
                     this.A += this.memory[addr] + (this.ST & 1);
-                    this.ST &= 20;
+                    // Keeps I, D and B (jsSID cleared D here, so decimal mode never lasted)
+                    this.ST &= 28;
                     this.ST |= (this.A & 128) | Number(this.A > 255);
                     this.A &= 0xFF;
                     this.ST |= Number(!this.A) << 1 | (!((this.T ^ this.memory[addr]) & 0x80) && ((this.T ^ this.A) & 0x80)) >> 1;
                     break;
                 // ADC
-                case 0xE0:
+                case 0xE0: {
+                    const value = this.memory[addr];
+                    const borrow = Number(!(this.ST & 1));
                     this.T = this.A;
-                    this.A -= this.memory[addr] + Number(!(this.ST & 1));
-                    this.ST &= 20;
+                    this.A -= value + borrow;
+                    this.ST &= 28;
                     this.ST |= (this.A & 128) | Number(this.A >= 0);
                     this.A &= 0xFF;
-                    this.ST |= Number(!this.A) << 1 | (((this.T ^ this.memory[addr]) & 0x80) && ((this.T ^ this.A) & 0x80)) >> 1;
+                    this.ST |= Number(!this.A) << 1 | (((this.T ^ value) & 0x80) && ((this.T ^ this.A) & 0x80)) >> 1;
+                    if (this.ST & 8) {
+                        // Decimal mode: the flags are the binary ones (NMOS 6510), the result is BCD
+                        let low = (this.T & 0x0F) - (value & 0x0F) - borrow;
+                        let high = (this.T & 0xF0) - (value & 0xF0);
+                        if (low < 0) {
+                            low -= 6;
+                            high -= 0x10;
+                        }
+                        if (high < 0) {
+                            high -= 0x60;
+                        }
+                        this.A = (high | (low & 0x0F)) & 0xFF;
+                    }
                     break;
+                }
                 // SBC
                 case 0xC0:
                     this.T = this.A - this.memory[addr];
@@ -344,7 +421,7 @@ export class EmulationSidSource implements ISidSource {
                         // ALR
                     } else if (IR === 0x4f) {
                         console.log("SRE at " + originalPC.toString(16));
-                        this.memory[addr] = this.memory[addr] >> 1;
+                        this.store(addr, this.memory[addr] >> 1);
                         this.A ^= this.memory[addr];
                         this.ST &= 125;
                         this.ST |= Number(!this.A) << 1 | (this.A & 128);
@@ -365,7 +442,7 @@ export class EmulationSidSource implements ISidSource {
                     break;
                 // LDA / LAX (illegal, used by my 1 rasterline player)
                 case 0x80:
-                    this.memory[addr] = this.A & (((IR & 3) === 3) ? this.X : 0xFF);
+                    this.store(addr, this.A & (((IR & 3) === 3) ? this.X : 0xFF));
                     storadd = addr;
                 // this.STA / SAX (illegal)
             }
@@ -420,7 +497,7 @@ export class EmulationSidSource implements ISidSource {
                         this.ST |= (this.T & 128) | Number(this.T > 255);
                         this.T &= 0xFF;
                         this.ST |= Number(!this.T) << 1;
-                        this.memory[addr] = this.T;
+                        this.store(addr, this.T);
                         cycles += 2;
                     }
                     break;
@@ -441,7 +518,7 @@ export class EmulationSidSource implements ISidSource {
                         this.ST |= (this.T & 128) | (this.memory[addr] & 1);
                         this.T &= 0xFF;
                         this.ST |= Number(!this.T) << 1;
-                        this.memory[addr] = this.T;
+                        this.store(addr, this.T);
                         cycles += 2;
                     }
                     break;
@@ -476,7 +553,7 @@ export class EmulationSidSource implements ISidSource {
                 // LDX/TSX/TAX
                 case 0x80:
                     if (IR & 4) {
-                        this.memory[addr] = this.X;
+                        this.store(addr, this.X);
                         storadd = addr;
                     } else if (IR & 0x10) {
                         this.SP = this.X;
@@ -712,7 +789,7 @@ export class EmulationSidSource implements ISidSource {
                         break;
                     // LDY
                     case 0x80:
-                        this.memory[addr] = this.Y;
+                        this.store(addr, this.Y);
                         storadd = addr;
                     // this.STY
                 }

@@ -17,8 +17,9 @@ import {EmulationSidSource} from "./sid_emulated";
 const MAX_PREVIEW_S = 240;
 const FRAMES_PER_CHUNK = 500;
 const VOICES = 3;
-// Bump when the note extraction changes, so old cache files are ignored
-const CACHE_VERSION = 2;
+// Bump when the note extraction (or the emulation) changes, so old cache files are ignored. 3: banking and IRQ-vector
+// tunes in the emulator (some tunes were silent before)
+const CACHE_VERSION = 3;
 
 const memoryCache = new Map<string, SongTimeline>();
 
