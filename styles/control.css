@@ -2397,6 +2397,9 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
 .tt-sig-card.tt-sig-bad .tt-sig-value { color: var(--tt-fault-text); }
 .tt-sig-card.tt-sig-warn { border-color: color-mix(in srgb, var(--tt-warn-strong) 60%, var(--tt-border)); border-left-color: var(--tt-warn-strong); }
 .tt-sig-card.tt-sig-neutral, .tt-sig-card.tt-sig-unknown { border-left-color: var(--tt-border-strong); }
+.tt-sig-card.tt-sig-on { border-color: color-mix(in srgb, var(--tt-accent) 55%, var(--tt-border)); border-left-color: var(--tt-accent); }
+.tt-sig-card.tt-sig-on .tt-sig-value { color: var(--tt-accent-text); }
+.tt-sig-card.tt-sig-on .tt-sig-name { color: var(--tt-accent-text); }
 .tt-sig-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .tt-sig-chips-label { margin-right: 2px; color: var(--tt-muted); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; }
 .tt-sig-chip {
@@ -2411,10 +2414,7 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
 }
 .tt-sig-chip.tt-sig-ok { border-color: color-mix(in srgb, var(--tt-ok) 60%, var(--tt-border)); color: var(--tt-ok-text); }
 .tt-sig-chip.tt-sig-unknown { color: var(--tt-muted); border-style: dashed; }
-.tt-sig-chip.tt-sig-on { border-color: var(--tt-accent); color: var(--tt-accent-text); }
 .tt-sig-chip.tt-sig-neutral { color: var(--tt-muted); }
-.tt-sig-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tt-border-strong); }
-.tt-sig-on .tt-sig-dot { background: var(--tt-accent); }
 
 /* Duty compressor card (quick settings) */
 .tt-comp-head { display: flex; align-items: center; gap: 10px; }

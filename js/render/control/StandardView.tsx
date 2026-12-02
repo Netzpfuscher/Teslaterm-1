@@ -246,7 +246,7 @@ function Transport(props: {model: ScreenModel}) {
     return <div className={'tt-std-panel'}>
         <div className={'tt-std-transport'}>
             <PlayPauseButton media={media} className={'tt-transport-big'}/>
-            <Hint hint={'Stop (Space)'}>
+            <Hint hint={'Stop'}>
                 <button
                     type={'button'}
                     className={'tt-transport-btn tt-transport-big'}

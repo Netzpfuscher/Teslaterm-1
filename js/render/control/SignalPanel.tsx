@@ -9,23 +9,27 @@ import {Hint, Icon} from "../TTWidgets";
 /*
  * Coil tab "Signals": the UD3's hardware signals (MIN id 45, newer firmware; main/ipc/signals.ts streams them while
  * this tab is open). How a value is judged follows the firmware's own "signals" console monitor (cli_common.c):
- * - UVLO pin, clock and combined fault pin: 1 = fine (shown inverted there)
+ * - UVLO pin and combined fault pin: 1 = fine (shown inverted there)
+ * - clock failure: 1 = fault (the monitor's own reading is the other way round, but the user's UD3 shows 0 when fine)
  * - the fault flags (sysfault): 1 = fault
- * - relays and fan: just on / off
+ * - relays and fan: on / off cards
+ * - temperatures: OK colour, red while their overtemperature fault is set
  * - bus state: ready fine, charging in progress, faults bad
  */
 
 const KIND_INPUT = 0;
 const KIND_OUTPUT = 1;
 
-type Health = 'ok' | 'bad' | 'warn' | 'neutral' | 'unknown';
+type Health = 'ok' | 'bad' | 'warn' | 'neutral' | 'unknown' | 'on';
 
 // Signal IDs of the firmware's table (tsk_min.c hw_signals). Newer firmware sends the telemetry names for the analog
 // ones ("Bus_State", "Voltage2", ...), so they are recognised by their ID.
 const ID_BUS_STATE = 20;
 const ID_FEEDBACK_ERRORS = 14;
-// Inputs where 1 means fine (the firmware's monitor shows them inverted): UVLO pin, clock, combined fault pin
-const ONE_IS_OK = new Set([0, 1, 2]);
+// Inputs where 1 means fine: UVLO pin, combined fault pin
+const ONE_IS_OK = new Set([0, 2]);
+// Temperature measurement -> its overtemperature fault flag
+const TEMP_FAULT: {[id: number]: number} = {21: 4, 22: 5};
 
 const BUS_STATES: {[value: number]: [string, Health]} = {
     0: ['Off', 'neutral'],
@@ -129,6 +133,16 @@ function inputHealth(meta: SignalMetadata, value: number | undefined): Health {
 
 function scaled(meta: SignalMetadata, raw: number) {
     return raw / (meta.divider || 1);
+}
+
+/**
+ * The range of a measurement in its unit. Newer firmware takes it from the telemetry gauge (already in the unit, e.g.
+ * Temp1 0..40 °C = temp1_max, with telemetry names like "Temp1"); the first signal monitor version sent raw values
+ * with its own names ("Temp 1").
+ */
+function rangeOf(meta: SignalMetadata) {
+    const fromTelemetry = !!meta.name && !meta.name.includes(' ');
+    return fromTelemetry ? {max: meta.max, min: meta.min} : {max: scaled(meta, meta.max), min: scaled(meta, meta.min)};
 }
 
 function formatNumber(v: number) {
@@ -248,15 +262,21 @@ export function SignalPanel(props: {coil: number, active: boolean}) {
                 {measurements.map((meta) => {
                     const raw = valueOf(meta);
                     const v = raw !== undefined ? scaled(meta, raw) : undefined;
-                    const min = scaled(meta, meta.min);
-                    const max = scaled(meta, meta.max);
+                    const {min, max} = rangeOf(meta);
                     const over = v !== undefined && max > min && v > max;
+                    const faultMeta = TEMP_FAULT[meta.id] !== undefined ?
+                        state.metadata.find((m) => m.id === TEMP_FAULT[meta.id]) : undefined;
+                    const isTemp = TEMP_FAULT[meta.id] !== undefined;
+                    const overTemp = isTemp && faultMeta !== undefined && !!valueOf(faultMeta);
+                    // Temperatures: red only while their overtemperature fault is set
+                    const health: Health = v === undefined ? 'unknown' : isTemp ? (overTemp ? 'bad' : 'ok') :
+                        over ? 'bad' : 'neutral';
                     return <SignalCard
                         key={meta.id}
                         name={signalName(meta)}
                         value={v !== undefined ? formatNumber(v) : '–'}
                         unit={meta.unit === 'C' ? '°C' : meta.unit}
-                        health={v === undefined ? 'unknown' : over ? 'bad' : 'neutral'}
+                        health={health}
                         bar={v !== undefined && max > min ? (v - min) / (max - min) : undefined}
                         hint={(EXPLANATIONS[meta.id] ? EXPLANATIONS[meta.id] + ' ' : '') +
                             `Range ${formatNumber(min)} … ${formatNumber(max)} ${meta.unit}`}
@@ -267,15 +287,17 @@ export function SignalPanel(props: {coil: number, active: boolean}) {
 
         {outputs.length > 0 && <section className={'tt-sig-section'}>
             <div className={'tt-section-label'}>Relays and outputs</div>
-            <div className={'tt-sig-chips'}>
+            <div className={'tt-sig-grid'}>
                 {outputs.map((meta) => {
-                    const on = valueOf(meta) === 1;
-                    return <Hint key={meta.id} hint={hintFor(meta, valueOf(meta) === undefined ? 'no value yet' :
-                        on ? 'on' : 'off')}>
-                        <span className={'tt-sig-chip' + (on ? ' tt-sig-on' : ' tt-sig-neutral')}>
-                            <span className={'tt-sig-dot'}/>{signalName(meta)}
-                        </span>
-                    </Hint>;
+                    const value = valueOf(meta);
+                    const on = value === 1;
+                    return <SignalCard
+                        key={meta.id}
+                        name={signalName(meta)}
+                        value={value === undefined ? '–' : on ? 'On' : 'Off'}
+                        health={value === undefined ? 'unknown' : on ? 'on' : 'neutral'}
+                        hint={hintFor(meta, value === undefined ? 'no value yet' : on ? 'on' : 'off')}
+                    />;
                 })}
             </div>
         </section>}

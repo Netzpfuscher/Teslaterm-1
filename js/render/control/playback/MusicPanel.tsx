@@ -333,7 +333,7 @@ export function PlayPauseButton(props: {media: MediaState, className?: string}) 
     const {media} = props;
     const playing = isPlaying(media);
     if (playing && media.canPause) {
-        return <Hint hint={'Pause: the coils stop, Play continues from here. Space stops.'}>
+        return <Hint hint={'Pause (Space): the coils stop, Play continues from here.'}>
             <button
                 type={'button'}
                 className={'tt-transport-btn tt-transport-play ' + (props.className || '')}
@@ -342,8 +342,7 @@ export function PlayPauseButton(props: {media: MediaState, className?: string}) 
             ><Icon name={'pause-fill'}/></button>
         </Hint>;
     }
-    return <Hint hint={isPaused(media) ? 'Continue from the paused position' :
-        'Play. Keyboard shortcuts never start playback; Space stops it.'}>
+    return <Hint hint={isPaused(media) ? 'Continue from the paused position (Space)' : 'Play (Space)'}>
         <button
             type={'button'}
             className={'tt-transport-btn tt-transport-play ' + (props.className || '')}
@@ -437,7 +436,7 @@ function Transport(props: {model: ScreenModel}) {
         </Hint>
         <PlayPauseButton media={media}/>
         <Hint hint={media.cueMs !== undefined ?
-            'Stop (Space): back to the cue point, from anywhere. At the cue point: to the real start.' : 'Stop (Space)'}>
+            'Stop: back to the cue point, from anywhere. At the cue point: to the real start.' : 'Stop'}>
             <button
                 type={'button'}
                 className={'tt-transport-btn'}

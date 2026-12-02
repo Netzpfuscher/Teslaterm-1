@@ -316,11 +316,24 @@ export function MainScreen(props: MainScreenProps) {
             .forEach((c) => actions.setTR(c.id, false));
     };
 
-    // Keyboard shortcuts, close to what DAWs use (docs/teslaterm-ui-docs/05-xtouch-mapping.md). No key ever starts
-    // output:
-    // Esc = E-stop, Space = stop playback/TR, Arrow up / down = choose the next song, Enter = load it (only while
-    // stopped), Arrow left / right (also , and .) = 5 s back / forward, Home = back to the start, I / O = cue point /
-    // stop point at the current position (at it: remove it), L = loop.
+    // Keyboard shortcuts, close to what DAWs use (docs/teslaterm-ui-docs/05-xtouch-mapping.md):
+    // Esc = E-stop, Space = play / pause (stops TR if it runs), Arrow up / down = choose the next song, Enter = load it
+    // (only while stopped), Arrow left / right (also , and .) = 5 s back / forward, Home = back to the start, I / O =
+    // cue point / stop point at the current position (at it: remove it), L = loop. Space is the only key that starts
+    // output (only the song; armed coils only).
+    const playPause = () => {
+        if (coils.some((c) => c.ud.transientActive || preview.sync.trCoils.includes(c.id))) {
+            stopOutput();
+        } else if (isPlaying(media)) {
+            if (media.canPause) {
+                actions.pauseMedia();
+            } else {
+                actions.stopMedia();
+            }
+        } else if (media.type !== MediaFileType.none) {
+            actions.startMedia();
+        }
+    };
     const keyHandler = useRef<(ev: KeyboardEvent) => any>(undefined);
     keyHandler.current = (ev: KeyboardEvent) => {
         if (isTyping(ev.target)) {
@@ -377,9 +390,11 @@ export function MainScreen(props: MainScreenProps) {
                 emergencyStop();
             }
         } else if (ev.key === ' ') {
-            // Also stops Space from clicking a focused button (which could start something)
+            // Also stops Space from clicking a focused button
             ev.preventDefault();
-            stopOutput();
+            if (!document.querySelector('.modal.show')) {
+                playPause();
+            }
         } else if ((ev.key === 'ArrowUp' || ev.key === 'ArrowDown') && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
             if (keysTaken()) {
                 return;
