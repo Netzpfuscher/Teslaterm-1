@@ -2341,6 +2341,56 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
 .tt-stereo-centre { stroke: var(--tt-border-strong); stroke-width: 1; }
 .tt-stereo-axis { fill: var(--tt-muted); font-size: 10px; }
 
+/* Signals tab: compact go / no-go cards, everything fine grouped into chips */
+.tt-sig { display: flex; flex-direction: column; gap: 14px; }
+.tt-sig-head { display: flex; align-items: baseline; gap: 12px; }
+.tt-sig-summary { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 700; }
+.tt-sig-summary-ok { color: var(--tt-ok-text); }
+.tt-sig-summary-bad { color: var(--tt-fault-text); }
+.tt-sig-section { display: flex; flex-direction: column; gap: 6px; }
+.tt-sig-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
+.tt-sig-grid > .tt-hint-anchor { display: block; min-width: 0; }
+.tt-sig-grid .tt-sig-card { height: 100%; }
+.tt-sig-card {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: 5px 8px;
+    border: 1px solid var(--tt-border);
+    border-left-width: 4px;
+    border-radius: 7px;
+    background: var(--tt-surface-2);
+}
+.tt-sig-name { overflow: hidden; color: var(--tt-muted); font-size: 10px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.tt-sig-value { font-size: 15px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tt-sig-unit { margin-left: 3px; color: var(--tt-muted); font-size: 10px; font-weight: 500; }
+.tt-sig-bar { height: 3px; margin-top: 2px; border-radius: 2px; background: var(--tt-sunken); overflow: hidden; }
+.tt-sig-bar > span { display: block; height: 100%; background: var(--tt-accent); }
+.tt-sig-card.tt-sig-ok { border-color: color-mix(in srgb, var(--tt-ok) 55%, var(--tt-border)); border-left-color: var(--tt-ok); }
+.tt-sig-card.tt-sig-bad { border-color: var(--tt-fault-border); border-left-color: var(--tt-live); background: var(--tt-fault-tint); }
+.tt-sig-card.tt-sig-bad .tt-sig-value { color: var(--tt-fault-text); }
+.tt-sig-card.tt-sig-warn { border-color: color-mix(in srgb, var(--tt-warn-strong) 60%, var(--tt-border)); border-left-color: var(--tt-warn-strong); }
+.tt-sig-card.tt-sig-neutral, .tt-sig-card.tt-sig-unknown { border-left-color: var(--tt-border-strong); }
+.tt-sig-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.tt-sig-chips-label { margin-right: 2px; color: var(--tt-muted); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; }
+.tt-sig-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 8px;
+    border: 1px solid var(--tt-border);
+    border-radius: 999px;
+    font-size: 11px;
+    white-space: nowrap;
+}
+.tt-sig-chip.tt-sig-ok { border-color: color-mix(in srgb, var(--tt-ok) 60%, var(--tt-border)); color: var(--tt-ok-text); }
+.tt-sig-chip.tt-sig-unknown { color: var(--tt-muted); border-style: dashed; }
+.tt-sig-chip.tt-sig-on { border-color: var(--tt-accent); color: var(--tt-accent-text); }
+.tt-sig-chip.tt-sig-neutral { color: var(--tt-muted); }
+.tt-sig-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tt-border-strong); }
+.tt-sig-on .tt-sig-dot { background: var(--tt-accent); }
+
 /* Duty compressor card (quick settings) */
 .tt-comp-head { display: flex; align-items: center; gap: 10px; }
 .tt-comp-switch { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 0 auto; text-transform: none; }

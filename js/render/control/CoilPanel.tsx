@@ -10,13 +10,14 @@ import {actions} from "./Actions";
 import {CoilInfo, coilColor, coilName, isArmed, isConnected} from "./CoilModel";
 import {StatusPill} from "./Controls";
 import {QCWControls} from "./qcw/QCWControls";
+import {SignalPanel} from "./SignalPanel";
 import {QuickSettingsPanel} from "./QuickSettings";
 import {ScreenModel} from "./ScreenModel";
 import {Oscilloscope} from "./scope/Oscilloscope";
 import {Terminal} from "./Terminal";
 import {UD3Config} from "./UD3Config";
 
-type SubTab = 'scope' | 'console' | 'quick' | 'qcw';
+type SubTab = 'scope' | 'console' | 'quick' | 'signals' | 'qcw';
 
 export interface CoilPanelProps {
     model: ScreenModel;
@@ -136,6 +137,7 @@ export function CoilPanel(props: CoilPanelProps) {
             {subTab('scope', 'graph-up', 'Scope')}
             {subTab('console', 'terminal', 'Console')}
             {subTab('quick', 'sliders2', 'Quick settings')}
+            {subTab('signals', 'activity', 'Signals')}
             {coil.ud.isQCW && subTab('qcw', 'sliders', 'QCW')}
             <span className={'tt-spacer'}/>
             {(sub === 'scope' || sub === 'console') && <Hint
@@ -175,6 +177,9 @@ export function CoilPanel(props: CoilPanelProps) {
                 onClose={() => setConsoleOut(false)}
             ><div className={'tt-popout-console'}>{terminal}</div></PopOutWindow>}
             {coil.ud.isQCW && sub === 'qcw' && <QCWControls coil={coil.id}/>}
+            {sub === 'signals' && (isConnected(coil) ?
+                <SignalPanel coil={coil.id} active={props.visible}/> :
+                <div className={'tt-empty-note'}>Connect to {coilName(coil)} to see its signals.</div>)}
             {sub === 'quick' && <QuickSettingsPanel
                 coil={coil}
                 visible={props.visible}
