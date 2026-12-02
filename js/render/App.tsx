@@ -104,9 +104,26 @@ export function App() {
     </div>;
 }
 
+/** Errors of the window go to the main process's error log (main/ErrorLog.ts) */
+function reportError(source: string, error: unknown, componentStack?: string) {
+    const text = (error instanceof Error ? (error.stack || error.message) : String(error)) +
+        (componentStack ? '\nComponents:' + componentStack : '');
+    try {
+        processIPC.send(IPC_CONSTANTS_TO_MAIN.reportError, {message: text, source});
+    } catch (e) {
+        // The error log is a help, never a new problem
+    }
+}
+
 export function init() {
+    window.addEventListener('error', (ev) => reportError('uncaught', ev.error ?? ev.message));
+    window.addEventListener('unhandledrejection', (ev) => reportError('unhandled rejection', ev.reason));
     document.addEventListener('DOMContentLoaded', () => {
-        const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement);
+        const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement, {
+            onCaughtError: (error, info) => reportError('React, caught', error, info.componentStack),
+            onRecoverableError: (error, info) => reportError('React, recoverable', error, info.componentStack),
+            onUncaughtError: (error, info) => reportError('React, uncaught', error, info.componentStack),
+        });
         root.render(<React.StrictMode><App/></React.StrictMode>);
     });
 }
