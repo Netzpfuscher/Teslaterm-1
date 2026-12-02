@@ -29,6 +29,7 @@ import {
 import {isTyping} from "../MainScreen";
 import {setSurfaceScrubStep, useSurfaceScroll, useSurfaceZoom} from "../SurfaceBridge";
 import {LiveInputBar} from "./LivePanel";
+import {isShortcut, shortcutText} from "../Shortcuts";
 
 /** Track mute/solo, kept in the UI; the effective mute is sent to the mixer */
 export interface TrackUIState {
@@ -349,7 +350,7 @@ export function PlayPauseButton(props: {media: MediaState, className?: string}) 
     const {media} = props;
     const playing = isPlaying(media);
     if (playing && media.canPause) {
-        return <Hint hint={'Pause (Space): the coils stop, Play continues from here.'}>
+        return <Hint hint={`Pause (${shortcutText('playPause')}): the coils stop, Play continues from here.`}>
             <button
                 type={'button'}
                 className={'tt-transport-btn tt-transport-play ' + (props.className || '')}
@@ -358,7 +359,8 @@ export function PlayPauseButton(props: {media: MediaState, className?: string}) 
             ><Icon name={'pause-fill'}/></button>
         </Hint>;
     }
-    return <Hint hint={isPaused(media) ? 'Continue from the paused position (Space)' : 'Play (Space)'}>
+    return <Hint hint={isPaused(media) ? `Continue from the paused position (${shortcutText('playPause')})` :
+        `Play (${shortcutText('playPause')})`}>
         <button
             type={'button'}
             className={'tt-transport-btn tt-transport-play ' + (props.className || '')}
@@ -382,7 +384,7 @@ function CueButton(props: {media: MediaState, position: number | undefined}) {
             cue !== undefined ? `Move the cue point (now at ${formatTime(cue)}) to the current position. Loading and ` +
                 'stopping the song go to the cue point, Stop twice to the real start.' :
                 'Set a cue point at the current position: loading and stopping the song go there, Stop twice to the ' +
-                'real start.') + ' (key I)';
+                'real start.') + ` (key ${shortcutText('cue')})`;
     return <Hint hint={hint}>
         <button
             type={'button'}
@@ -408,7 +410,8 @@ function StopPointButton(props: {media: MediaState, position: number | undefined
         !usable ? (stop !== undefined ? `Stop point at ${formatTime(stop)}. Go to a position (or play to it) to ` +
             'move it there.' : 'Stop point: play to (or jump to) where the song should end, then click here') :
             stop !== undefined ? `Move the stop point (now at ${formatTime(stop)}) to the current position` :
-                'Set a stop point at the current position: playback ends there as if the song were over') + ' (key O)';
+                'Set a stop point at the current position: playback ends there as if the song were over') +
+            ` (key ${shortcutText('stopPoint')})`;
     return <Hint hint={hint}>
         <button
             type={'button'}
@@ -431,7 +434,8 @@ function Transport(props: {model: ScreenModel}) {
     const bar = timeline && !timeline.timeBased && position !== undefined ? barAt(timeline, position) : undefined;
     const bpm = timeline && position !== undefined ? bpmAt(timeline, position) : undefined;
     return <div className={'tt-transport'}>
-        <Hint hint={media.canSeek ? 'Back to the start of the song (Home). Arrow left / right: 5 s back / forward.' :
+        <Hint hint={media.canSeek ? `Back to the start of the song (${shortcutText('toStart')}). ${shortcutText('back5')} / ` +
+            `${shortcutText('forward5')}: 5 s back / forward.` :
             (playing ? 'Restart the song from the beginning' : 'Songs always start from the beginning')}>
             <button
                 type={'button'}
@@ -464,7 +468,7 @@ function Transport(props: {model: ScreenModel}) {
         <CueButton media={media} position={position}/>
         <StopPointButton media={media} position={position}/>
         <Hint hint={(songs.loop ? 'Loop is on: the song starts again when it ends' :
-            'Loop: play the song again when it ends') + ' (key L)'}>
+            'Loop: play the song again when it ends') + ` (key ${shortcutText('loop')})`}>
             <button
                 type={'button'}
                 className={'tt-transport-btn' + (songs.loop ? ' tt-transport-on' : '')}
@@ -952,9 +956,9 @@ function TrackList(props: MusicPanelProps) {
                 return;
             }
             const {timeline: tl, view: v} = latest.current;
-            if (ev.key === '+' || ev.key === '=') {
+            if (isShortcut('zoomIn', ev)) {
                 setView(zoomWindow(tl, v, 0.5));
-            } else if (ev.key === '-' || ev.key === '_') {
+            } else if (isShortcut('zoomOut', ev)) {
                 setView(zoomWindow(tl, v, 2));
             }
         };

@@ -7,6 +7,7 @@ import {Hint, Icon} from "../TTWidgets";
 import {actions} from "./Actions";
 import {CoilInfo, coilName, isArmed, isConnected} from "./CoilModel";
 import {HoldButton} from "./Controls";
+import {ShortcutEditor} from "./ShortcutEditor";
 import {killReasons} from "./KillReasons";
 import {PreviewBadge} from "./FaderBank";
 import {isPaused, isPlaying, PlayMode, ScreenModel} from "./ScreenModel";
@@ -103,6 +104,7 @@ export function TopBar(props: TopBarProps) {
     const config = useContext(UIConfigContext);
     const liveInputs = !!config?.advancedOptions.enableMIDIInput || !!config?.advancedOptions.midiOptions.runMidiServer;
     const [modeMessage, setModeMessage] = useState(false);
+    const [shortcutsOpen, setShortcutsOpen] = useState(false);
     const [viewMessage, setViewMessage] = useState(false);
     const killed = model.coils.filter((c) => isConnected(c) && c.ud.killBitSet);
     const anyArmedNow = model.coils.some(isArmed);
@@ -144,6 +146,7 @@ export function TopBar(props: TopBarProps) {
         ><Icon name={icon}/>{label}</button>
     </Hint>;
     return <div className={'tt-topbar'}>
+        <ShortcutEditor show={shortcutsOpen} onHide={() => setShortcutsOpen(false)}/>
         <Hint placement={'bottom'} hint={'Emergency stop: sets the kill bit on every coil, disarms them and stops playback and TR. ' +
             'Shortcut: Esc'}>
             <button type={'button'} className={'tt-estop'} onClick={props.onEmergencyStop}>
@@ -267,6 +270,9 @@ export function TopBar(props: TopBarProps) {
                 palette={props.colorPalette}
                 setPalette={props.setColorPalette}
             />
+            <Dropdown.Item as={'button'} onClick={() => setShortcutsOpen(true)}>
+                <Icon name={'keyboard'}/> Keyboard shortcuts…
+            </Dropdown.Item>
             <Dropdown.Item as={'button'} onClick={props.openShowOptions}>
                 <Icon name={'sliders'}/> Playback options…
             </Dropdown.Item>

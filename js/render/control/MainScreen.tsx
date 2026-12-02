@@ -49,6 +49,7 @@ import {addToast, getToasts, makeToastRemover, ToastManager} from "./ToastManage
 import {Toasts} from "./Toasts";
 import {killReasons, useKillReasonWatch} from "./KillReasons";
 import {TopBar} from "./TopBar";
+import {isShortcut, ShortcutAction, shortcutText} from "./Shortcuts";
 
 export interface MainScreenProps {
     ttConfig: TTConfig;
@@ -395,27 +396,26 @@ export function MainScreen(props: MainScreenProps) {
         if (isTyping(ev.target)) {
             return;
         }
-        const noModifiers = !ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey;
         // Faders, knobs, menus, lists and dialogs use these keys themselves
         const target = ev.target as HTMLElement | null;
         const keysTaken = () => !!document.querySelector('.modal.show') ||
             !!target?.closest?.('[role="slider"], [role="listbox"], [role="menu"], .dropdown-menu, select');
-        const transportKey = noModifiers && media.type !== MediaFileType.none && !keysTaken() ?
-            ev.key.toLowerCase() : undefined;
+        // Keys of the song transport (assignable, Shortcuts.ts): only with a song and when nothing else takes them
+        const transport = media.type !== MediaFileType.none && !keysTaken();
+        const transportKey = (action: ShortcutAction) => transport && isShortcut(action, ev);
         const position = positionNow(media);
-        if (transportKey === 'arrowleft' || transportKey === 'arrowright' || transportKey === ',' ||
-            transportKey === '.' || transportKey === 'home') {
+        if (transportKey('back5') || transportKey('forward5') || transportKey('toStart')) {
             ev.preventDefault();
             if (!media.canSeek || position === undefined) {
                 flash('This song can\'t jump around yet (its length isn\'t known yet)');
-            } else if (transportKey === 'home') {
+            } else if (transportKey('toStart')) {
                 actions.seekMedia(0);
             } else {
-                const back = transportKey === 'arrowleft' || transportKey === ',';
+                const back = transportKey('back5');
                 actions.seekMedia(Math.max(0, position + (back ? -5000 : 5000)));
             }
             return;
-        } else if (transportKey === 'i') {
+        } else if (transportKey('cue')) {
             ev.preventDefault();
             if (media.canSeek && position !== undefined) {
                 const atCue = media.cueMs !== undefined && Math.abs(position - media.cueMs) < 1;
@@ -424,7 +424,7 @@ export function MainScreen(props: MainScreenProps) {
                 flash('This song can\'t jump around yet (its length isn\'t known yet)');
             }
             return;
-        } else if (transportKey === 'o') {
+        } else if (transportKey('stopPoint')) {
             ev.preventDefault();
             const atStop = media.stopMs !== undefined && position !== undefined &&
                 Math.abs(position - media.stopMs) < 1;
@@ -433,33 +433,33 @@ export function MainScreen(props: MainScreenProps) {
             } else if (position !== undefined && position > 0) {
                 actions.setStopPoint(position);
             } else {
-                flash('Play to (or jump to) where the song should end, then press O');
+                flash(`Play to (or jump to) where the song should end, then press ${shortcutText('stopPoint')}`);
             }
             return;
-        } else if (transportKey === 'l') {
+        } else if (transportKey('loop')) {
             ev.preventDefault();
             actions.setLoop(!songs.loop);
             return;
         }
-        if (ev.key === 'Escape') {
+        if (isShortcut('estop', ev)) {
             if (!document.querySelector('.modal.show')) {
                 emergencyStop();
             }
-        } else if (ev.key === ' ') {
+        } else if (isShortcut('playPause', ev)) {
             // Also stops Space from clicking a focused button
             ev.preventDefault();
             if (!document.querySelector('.modal.show')) {
                 playPause();
             }
-        } else if ((ev.key === 'ArrowUp' || ev.key === 'ArrowDown') && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+        } else if (isShortcut('nextUp', ev) || isShortcut('nextDown', ev)) {
             if (keysTaken()) {
                 return;
             }
             ev.preventDefault();
             if (songs.songs.length > 0) {
-                actions.stepSong(ev.key === 'ArrowUp' ? -1 : 1);
+                actions.stepSong(isShortcut('nextUp', ev) ? -1 : 1);
             }
-        } else if (ev.key === 'Enter' && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+        } else if (isShortcut('loadNext', ev)) {
             // Only when nothing else takes Enter (a focused button, link, menu ...)
             if (document.querySelector('.modal.show') ||
                 target?.closest?.('button, a, [role="button"], [role="menu"], [role="listbox"], .dropdown-menu')) {

@@ -21,6 +21,7 @@ import {PlayPauseButton} from "./playback/MusicPanel";
 import {SeekBar} from "./playback/SeekBar";
 import {LiveInputBar} from "./playback/LivePanel";
 import {useMidiEditState} from "./playback/TrackTools";
+import {shortcutText} from "./Shortcuts";
 import {PreviewToggle} from "./FaderBank";
 import {BurstControls} from "./playback/TRPanel";
 
@@ -358,7 +359,7 @@ function TRControls(props: {model: ScreenModel, trRunning: boolean}) {
         <BurstControls model={model}/>
         <div className={'tt-tr-start'}>
             {props.trRunning ?
-                <Hint hint={'Stop TR (Space)'} className={'tt-grow'}>
+                <Hint hint={`Stop TR (${shortcutText('playPause')})`} className={'tt-grow'}>
                     <button
                         type={'button'}
                         className={'btn btn-secondary tt-big-btn w-100'}
