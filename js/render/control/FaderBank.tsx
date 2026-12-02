@@ -1,6 +1,6 @@
-import React from "react";
+import React, {useRef} from "react";
 import {DEFAULT_VOLUME} from "../../common/MixerTypes";
-import {Hint, Icon} from "../TTWidgets";
+import {Hint, Icon, useStoredState} from "../TTWidgets";
 import {actions} from "./Actions";
 import {
     busVoltage, CoilInfo, coilColor, coilName, findMeter, isArmed, isConnected, isHot, temperature,
@@ -420,11 +420,55 @@ function MasterStrip(props: {model: ScreenModel}) {
 }
 
 /** One strip per coil plus the master strip; always visible at the bottom of the main screen */
+// Fader height set with the handle above the bank (0: automatic, from the window height)
+const FADER_HEIGHT_MIN = 50;
+const FADER_HEIGHT_MAX = 400;
+
+/** Drag up / down to make the faders taller / shorter; double-click: automatic again */
+function FaderHeightHandle(props: {height: number, setHeight: (h: number) => any}) {
+    const drag = useRef<{y: number, height: number}>(undefined);
+    const clamp = (h: number) => Math.round(Math.min(FADER_HEIGHT_MAX, Math.max(FADER_HEIGHT_MIN, h)));
+    return <div
+        className={'tt-fader-height-handle'}
+        role={'separator'}
+        aria-orientation={'horizontal'}
+        aria-label={'Fader height'}
+        title={'Drag to change the height of the faders. Double-click: automatic.'}
+        onPointerDown={(ev) => {
+            if (ev.button !== 0) {
+                return;
+            }
+            ev.preventDefault();
+            ev.currentTarget.setPointerCapture(ev.pointerId);
+            // Automatic height: start from the current one
+            const track = document.querySelector('.tt-fader-bank .tt-vfader-track');
+            const current = props.height || track?.getBoundingClientRect().height || 100;
+            drag.current = {height: current, y: ev.clientY};
+        }}
+        onPointerMove={(ev) => {
+            if (drag.current && !(ev.buttons & 1)) {
+                drag.current = undefined;
+            } else if (drag.current) {
+                props.setHeight(clamp(drag.current.height + drag.current.y - ev.clientY));
+            }
+        }}
+        onPointerUp={() => drag.current = undefined}
+        onPointerCancel={() => drag.current = undefined}
+        onLostPointerCapture={() => drag.current = undefined}
+        onDoubleClick={() => props.setHeight(0)}
+    />;
+}
+
 export function FaderBank(props: {model: ScreenModel}) {
-    return <div className={'tt-fader-bank'}>
+    const [height, setHeight] = useStoredState('tt.faders.height', 0);
+    const style = height > 0 ? {'--tt-fader-h': `${height}px`} as React.CSSProperties : undefined;
+    return <div className={'tt-fader-bank-wrap'} style={style}>
+        <FaderHeightHandle height={height} setHeight={setHeight}/>
+        <div className={'tt-fader-bank'}>
         <div className={'tt-fader-bank-coils'}>
             {props.model.coils.map((coil) => <CoilStrip key={coil.id} model={props.model} coil={coil}/>)}
         </div>
         <MasterStrip model={props.model}/>
+        </div>
     </div>;
 }

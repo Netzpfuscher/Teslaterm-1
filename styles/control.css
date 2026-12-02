@@ -1326,6 +1326,17 @@
 }
 
 /* ── Fader bank ─────────────────────────────────────────────────────────── */
+.tt-fader-bank-wrap { display: flex; flex-direction: column; flex: 0 0 auto; min-height: 0; }
+/* The strip above the faders that changes their height */
+.tt-fader-height-handle {
+    height: 8px; margin: -4px 0 0; cursor: ns-resize; touch-action: none; border-radius: 4px; position: relative;
+}
+.tt-fader-height-handle::after {
+    content: ''; position: absolute; left: 50%; top: 3px; width: 48px; height: 2px; margin-left: -24px;
+    border-radius: 1px; background: var(--tt-border-strong); opacity: 0.6;
+}
+.tt-fader-height-handle:hover::after { background: var(--tt-accent); opacity: 1; }
+
 .tt-fader-bank {
     display: flex;
     flex: 0 0 auto;
@@ -1460,7 +1471,7 @@
 .tt-vfader-track {
     position: relative;
     width: 36px;
-    height: clamp(70px, 14vh, 124px);
+    height: var(--tt-fader-h, clamp(70px, 14vh, 124px));
     cursor: ns-resize;
     touch-action: none;
     border-radius: 4px;
@@ -1494,7 +1505,7 @@
 .tt-vfader-meter {
     position: relative;
     width: 6px;
-    height: clamp(70px, 14vh, 124px);
+    height: var(--tt-fader-h, clamp(70px, 14vh, 124px));
     overflow: hidden;
     border-radius: 3px;
     background: var(--tt-sunken);
@@ -1514,7 +1525,7 @@
     flex-direction: column;
     gap: 2px;
     width: 8px;
-    height: clamp(70px, 14vh, 124px);
+    height: var(--tt-fader-h, clamp(70px, 14vh, 124px));
 }
 
 .tt-led {
@@ -1783,7 +1794,7 @@
     .tt-strip { gap: 3px; padding: 5px 6px 6px; }
     .tt-strip-telemetry:not(.tt-strip-master .tt-strip-telemetry) { display: none; }
     .tt-square { width: 28px; height: 28px; font-size: 12px; }
-    .tt-vfader-track, .tt-vfader-meter, .tt-led-meter { height: 56px; }
+    .tt-vfader-track, .tt-vfader-meter, .tt-led-meter { height: var(--tt-fader-h, 56px); }
     .tt-fader-real { display: none; }
     .tt-bar-btn, .tt-safety, .btn.tt-bar-menu { height: 36px; }
     .tt-estop { height: 38px; }
