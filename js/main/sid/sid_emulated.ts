@@ -90,7 +90,7 @@ export class EmulationSidSource implements ISidSource {
     }
 
     public getCurrentFrameCount(): number {
-        throw this.current_frame;
+        return this.current_frame;
     }
 
     public isDone(): boolean {

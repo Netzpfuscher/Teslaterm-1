@@ -4,10 +4,10 @@ import {MediaFileType, PlayerActivity, SynthType} from "../../common/MediaTypes"
 import {SavedMixerState} from "../../common/UIConfig";
 import {forEachCoil, forEachCoilAsync, getConnectedCoils, getMixer, getUD3Connection} from "../connection/connection";
 import {ipcs} from "../ipc/IPCProvider";
-import {checkAllTransientDisabled, isSID, LoadedMixerState, media_state} from "../media/media_player";
+import {checkAllTransientDisabled, isSID, LoadedMixerState, MediaControls, media_state} from "../media/media_player";
 import * as microtime from "../microtime";
 import {getActiveSIDConnection} from "./ISidConnection";
-import {AbsoluteSIDFrame, ISidSource, SidFrame} from "./sid_api";
+import {AbsoluteSIDFrame, FRAME_LENGTH, ISidSource, SidFrame} from "./sid_api";
 import {DumpSidSource} from "./sid_dump";
 import {EmulationSidSource} from "./sid_emulated";
 import {sidTimeline} from "./SidPreview";
@@ -21,14 +21,125 @@ let current_sid_source: ISidSource | undefined = undefined;
 let queuedFutureFrames: AbsoluteSIDFrame[] = [];
 let nextFrameTime = 0;
 
-async function startPlayingSID() {
-    await flushAllSID();
-    forEachCoil((coil) => {
-        const sidConnection = getActiveSIDConnection(coil);
-        if (sidConnection) {
-            sidConnection.onStart();
+/*
+ * Pause and seek for SID songs: a dump jumps to the frame; an emulated tune gets a new emulator that is run to the
+ * position without output (a few minutes of song take well under 200 ms). Before the frames at the new position a
+ * silent frame (gates off, volume 0) goes out, so the notes held there start again with their gate.
+ */
+
+// What the loaded song is made of, to build its source again at another position
+let loadedSong: {bytes: number[], dump: boolean, subtune?: number} | undefined;
+// Song position (ms) of the first frame of the current run
+let runStartMs = 0;
+// Paused there (ms)
+let pausedAtMs: number | undefined;
+// A jump that is being prepared (its target), and a counter that cancels older ones
+let pendingMs: number | undefined;
+let restartRequest = 0;
+// Fast-forwarding an emulated tune: let the main process do other work after this many frames
+const FAST_FORWARD_CHUNK = 2000;
+
+function sidPosition() {
+    if (pausedAtMs !== undefined) {
+        return pausedAtMs;
+    } else if (pendingMs !== undefined) {
+        return pendingMs;
+    }
+    return runStartMs + Math.max(0, (microtime.now() - playStartMicro) / 1000);
+}
+
+/** A source of the loaded song that continues at a position (rounded to a frame) */
+async function sourceAt(ms: number, stillWanted: () => boolean):
+    Promise<{source: ISidSource, startMs: number} | undefined> {
+    const song = loadedSong;
+    if (!song) {
+        return undefined;
+    }
+    if (song.dump) {
+        const dump = new DumpSidSource(song.bytes);
+        const frame = Math.round(ms / 20);
+        dump.seekFrame(frame);
+        return {source: dump, startMs: dump.getCurrentFrameCount() * 20};
+    }
+    const emulated = new EmulationSidSource(song.bytes, song.subtune);
+    const frameMs = 1000 / emulated.sid_info.timing.framerate;
+    const frames = Math.max(0, Math.round(ms / frameMs));
+    for (let i = 0; i < frames; ++i) {
+        emulated.next_frame();
+        if (i % FAST_FORWARD_CHUNK === FAST_FORWARD_CHUNK - 1) {
+            await new Promise((resolve) => setImmediate(resolve));
+            if (!stillWanted()) {
+                return undefined;
+            }
         }
-    });
+    }
+    return {source: emulated, startMs: frames * frameMs};
+}
+
+/** Ends the SID output where it is: the queued frames are dropped and a silent frame (gates off, volume 0) follows */
+async function silenceSID() {
+    await flushAllSID();
+    queueSIDFrame(new SidFrame(new Array(FRAME_LENGTH).fill(0), 20e3));
+    // The song's frames start after the silent one
+    playStartMicro = nextFrameTime;
+}
+
+function sidConnectionsStart() {
+    forEachCoil((coil) => getActiveSIDConnection(coil)?.onStart());
+}
+
+/** Plays on from a song position (seek while playing, resume) */
+async function playFrom(ms: number) {
+    const request = ++restartRequest;
+    pendingMs = ms;
+    // No frames from the old position meanwhile
+    current_sid_source = undefined;
+    const at = await sourceAt(ms, () => request === restartRequest);
+    if (!at || request !== restartRequest) {
+        return;
+    }
+    await silenceSID();
+    runStartMs = at.startMs;
+    pendingMs = undefined;
+    current_sid_source = at.source;
+    sidConnectionsStart();
+}
+
+const sidControls: MediaControls = {
+    pause: () => {
+        pausedAtMs = sidPosition();
+        pendingMs = undefined;
+        ++restartRequest;
+        silenceSID().catch((e) => console.error('Pausing SID', e));
+    },
+    position: sidPosition,
+    resume: () => {
+        const at = pausedAtMs ?? 0;
+        pausedAtMs = undefined;
+        playFrom(at).catch((e) => console.error('Resuming SID', e));
+    },
+    seek: (ms: number) => {
+        if (pausedAtMs !== undefined) {
+            // Paused: continues there
+            pausedAtMs = ms;
+        } else {
+            playFrom(ms).catch((e) => console.error('SID seek', e));
+        }
+    },
+};
+
+async function startPlayingSID() {
+    const startAt = media_state.takeStartPosition();
+    pausedAtMs = undefined;
+    if (startAt > 0) {
+        await playFrom(startAt);
+        return;
+    }
+    ++restartRequest;
+    pendingMs = undefined;
+    runStartMs = 0;
+    await flushAllSID();
+    sidConnectionsStart();
 }
 
 export function getFirstQueuedFrameAfter(afterMicrotime: number) {
@@ -79,6 +190,9 @@ export async function flushAllSID() {
 }
 
 async function stopPlayingSID() {
+    // Silent right away (also the twins of coils in preview), then the song is loaded again at its start
+    ++restartRequest;
+    await silenceSID();
     await loadSidFile(media_state.currentFile);
 }
 
@@ -115,18 +229,27 @@ function requestSidTimeline(file: DroppedFile, dump: boolean, subtune: number | 
 export async function loadSidFile(file: DroppedFile) {
     const extension = path.extname(file.name).substring(1).toLowerCase();
     const name = path.basename(file.name);
-    media_state.externalPositionMs = 0;
+    media_state.externalPositionMs = undefined;
     setSongTimeline(undefined);
+    ++restartRequest;
+    pausedAtMs = undefined;
+    pendingMs = undefined;
+    runStartMs = 0;
     if (extension === "dmp") {
-        current_sid_source = new DumpSidSource(file.bytes);
+        const dump = new DumpSidSource(file.bytes);
+        current_sid_source = dump;
+        loadedSong = {bytes: file.bytes, dump: true};
         await media_state.loadFile(
             file, MediaFileType.sid_dmp, name, startPlayingSID, stopPlayingSID, adjustMixerSID,
+            // SID frames are played at 50 Hz
+            dump.getTotalFrameCount() * 20, sidControls,
         );
         requestSidTimeline(file, true, undefined);
     } else if (extension === "sid") {
         const subtune = chosenSubtune?.file === file.name ? chosenSubtune.subtune : undefined;
         const source_emulated = new EmulationSidSource(file.bytes, subtune);
         current_sid_source = source_emulated;
+        loadedSong = {bytes: file.bytes, dump: false, subtune: source_emulated.currentSubtune};
         await media_state.loadFile(
             file,
             MediaFileType.sid_emulated,
@@ -134,6 +257,9 @@ export async function loadSidFile(file: DroppedFile) {
             startPlayingSID,
             stopPlayingSID,
             adjustMixerSID,
+            // The length comes later (song length database or the note scan)
+            undefined,
+            sidControls,
         );
         const info = source_emulated.sid_info;
         media_state.sidInfo = {
@@ -168,6 +294,8 @@ export async function setSidSubtune(subtune: number) {
 
 export function clearSidFile() {
     current_sid_source = undefined;
+    loadedSong = undefined;
+    ++restartRequest;
     queuedFutureFrames = [];
     nextFrameTime = 0;
 }
@@ -178,6 +306,8 @@ export function update() {
 
 async function updateAsync() {
     if (queuedFutureFrames.length > 0) {
+        // Also while paused or stopping: the silent frame must reach them too
+        feedOfflineTwins();
         await Promise.all([
             checkAllTransientDisabled(),
             ...getConnectedCoils().map((id) => getUD3Connection(id).setSynth(SynthType.SID, true)),
@@ -190,19 +320,15 @@ async function updateAsync() {
         }
     }
     if (current_sid_source && media_state.state === PlayerActivity.playing && isSID(media_state.type)) {
-        media_state.externalPositionMs = Math.max(0, (microtime.now() - playStartMicro) / 1000);
         if (shouldQueueSIDFrames()) {
             for (let i = 0; i < 4 && !current_sid_source.isDone(); ++i) {
                 queueSIDFrame(current_sid_source.next_frame());
             }
         }
-        feedOfflineTwins();
         const totalFrames = current_sid_source.getTotalFrameCount();
         if (totalFrames) {
             const currentFrames = current_sid_source.getCurrentFrameCount();
             media_state.progress = Math.floor(100 * currentFrames / totalFrames);
-            // SID frames are played at 50 Hz
-            media_state.durationMs = totalFrames * 20;
         }
         if (current_sid_source.isDone()) {
             media_state.finishSong();

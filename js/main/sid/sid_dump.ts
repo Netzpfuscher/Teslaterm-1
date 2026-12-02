@@ -14,6 +14,11 @@ export class DumpSidSource implements ISidSource {
         return new SidFrame(ret, 2e4);
     }
 
+    /** Continues at this frame (seeking) */
+    public seekFrame(frame: number) {
+        this.processedFrames = Math.max(0, Math.min(this.sid_file.length / FRAME_LENGTH, Math.floor(frame)));
+    }
+
     public getTotalFrameCount(): number | null {
         return this.sid_file.length / FRAME_LENGTH;
     }

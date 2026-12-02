@@ -361,7 +361,7 @@ function CueButton(props: {media: MediaState, position: number | undefined}) {
     const {media, position} = props;
     const cue = media.cueMs;
     const atCue = cue !== undefined && position !== undefined && Math.abs(position - cue) < 250;
-    const hint = (!media.canSeek ? 'Cue points need a song that can jump around in (MIDI files)' :
+    const hint = (!media.canSeek ? 'Cue points need a song that can jump around in (MIDI and SID files)' :
         atCue ? `Remove the cue point at ${formatTime(cue)}` :
             cue !== undefined ? `Move the cue point (now at ${formatTime(cue)}) to the current position. Loading and ` +
                 'stopping the song go to the cue point, Stop twice to the real start.' :

@@ -351,7 +351,7 @@ export function MainScreen(props: MainScreenProps) {
             transportKey === '.' || transportKey === 'home') {
             ev.preventDefault();
             if (!media.canSeek || position === undefined) {
-                flash('This song can\'t jump around (only MIDI files can)');
+                flash('This song can\'t jump around yet (its length isn\'t known yet)');
             } else if (transportKey === 'home') {
                 actions.seekMedia(0);
             } else {
@@ -365,7 +365,7 @@ export function MainScreen(props: MainScreenProps) {
                 const atCue = media.cueMs !== undefined && Math.abs(position - media.cueMs) < 250;
                 actions.setCue(atCue ? undefined : position);
             } else {
-                flash('Cue points need a song that can jump around in (MIDI files)');
+                flash('This song can\'t jump around yet (its length isn\'t known yet)');
             }
             return;
         } else if (transportKey === 'o') {

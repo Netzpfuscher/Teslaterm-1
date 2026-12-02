@@ -103,7 +103,7 @@ export interface LoadedMixerState {
     channels: Array<{id: number, name?: string}>;
 }
 
-/** Pause and seek, for players that support them (MIDI) */
+/** Pause and seek, for players that support them (MIDI and SID) */
 export interface MediaControls {
     pause: () => any;
     resume: () => any;
@@ -144,7 +144,7 @@ export class PlayerState {
     private stateInt: PlayerActivity = PlayerActivity.idle;
     private readonly listeners: Array<(state: PlayerActivity) => any> = [];
     private controls: MediaControls | undefined;
-    // Position chosen while stopped: the next start begins there (MIDI)
+    // Position chosen while stopped: the next start begins there
     private startAtMs = 0;
 
     public get canPause() {
@@ -174,7 +174,7 @@ export class PlayerState {
         return this.durationMs !== undefined ? this.durationMs * this.progress / 100 : undefined;
     }
 
-    /** Cue point of the loaded song (ms), only for songs that can jump (MIDI). Loading and stopping go there. */
+    /** Cue point of the loaded song (ms), only for songs that can jump (MIDI, SID). Loading and stopping go there. */
     public get cueMs(): number | undefined {
         if (!this.canSeek || !this.settingsKey) {
             return undefined;
