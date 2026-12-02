@@ -24,8 +24,8 @@ export interface SurfaceCoilStatus extends SurfaceStripStatus {
 }
 
 /**
- * Level meters (X-Touch and the mixer on the screen), 0..1. Coils: primary current averaged over 0.34 s (emulated from
- * the preview for coils in preview); tracks: how loud the track plays now (main/media/mixer/LevelMeters.ts).
+ * Level meters (X-Touch and the mixer on the screen), 0..1. Coils: primary current averaged over 0.34 s (the audio level
+ * of the preview for coils in preview); tracks: how loud the track plays now (main/media/mixer/LevelMeters.ts).
  */
 export interface LevelMeterState {
     coils: {[coil: number]: number};

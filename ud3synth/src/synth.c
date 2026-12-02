@@ -90,8 +90,6 @@ float *ud3synth_output(void) {
 }
 
 static uint32_t debugPulses;
-/* Longest audible pulse since the last ud3synth_pulse_level call (µs) */
-static int32_t peakOnTime;
 
 /* Number of audible pulses rendered so far (for tests) */
 uint32_t ud3synth_debug_pulses(void) {
@@ -113,9 +111,6 @@ static void addPulse(const SigGen_pulseData_t *pulse) {
         return;
     }
     ++debugPulses;
-    if (pulse->onTime > peakOnTime) {
-        peakOnTime = pulse->onTime;
-    }
     /* onTime is in µs (SIGGEN_US_TO_OT_COUNT), current is the DAC value of the current limit */
     double start = pulseClock / countsPerSample;
     double length = pulse->onTime * 1e-6 * sampleRate;
@@ -319,20 +314,6 @@ uint32_t ud3synth_render(float *out, uint32_t frames) {
     }
     renderedSamples = endSample;
     return frames;
-}
-
-/*
- * Emulated coil level for level meters: the longest pulse since the last call relative to the set ontime (pw),
- * in 1/1000 (a real coil's primary current peak grows with the ontime). 0 if there was no pulse.
- */
-uint32_t ud3synth_pulse_level(void) {
-    int32_t peak = peakOnTime;
-    peakOnTime = 0;
-    if (peak <= 0 || param.pw == 0) {
-        return 0;
-    }
-    uint32_t level = (uint32_t) peak * 1000u / param.pw;
-    return level > 1000u ? 1000u : level;
 }
 
 uint32_t ud3synth_active_blocks(uint16_t *out, uint32_t max) {

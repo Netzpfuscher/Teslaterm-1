@@ -53,7 +53,7 @@ export function LedMeter(props: {level: number, label: string}) {
     return <Meter lit={litSegments(props.level)} label={props.label}/>;
 }
 
-/** A coil's level: its primary current averaged over 0.34 s, emulated from the preview while it plays on the PC */
+/** A coil's level: its primary current averaged over 0.34 s; the preview's audio level while it plays on the PC */
 export function CoilLevelMeter(props: {coil: CoilID}) {
     const lit = useSyncExternalStore(subscribe, () => litSegments(levels.coils[props.coil]));
     return <Meter lit={lit} label={'Primary current'}/>;

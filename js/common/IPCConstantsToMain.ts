@@ -114,7 +114,7 @@ export const IPC_CONSTANTS_TO_MAIN = {
         setListen: makeKey<[number, boolean]>('preview-set-listen'),
         // Offline coil simulated from its cached settings (or back to the real coil)
         setSimulated: makeKey<[CoilID, boolean]>('preview-set-simulated'),
-        // Emulated coil level of each running twin (longest pulse relative to the ontime, 0..1), for the level meters
+        // Audio output level of each running twin (0..1, dB scale), for the level meters of coils in preview
         twinLevels: makeKey<Array<[CoilID, number]>>('preview-twin-levels'),
     },
     requestFullSync: makeKey<undefined>('request-full-sync'),

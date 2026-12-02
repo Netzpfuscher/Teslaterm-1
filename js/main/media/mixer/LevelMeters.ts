@@ -13,8 +13,8 @@ import {channelLevel} from "./ChannelLevels";
 /*
  * The level meters of the X-Touch and of the mixer on the screen (0..1):
  * - coils: the primary current (telemetry gauge "Primary", relative to its range) averaged over the last 0.34 s. A coil
- *   in preview (or simulated) doesn't fire: its level is emulated from its twin instead, as the longest pulse relative
- *   to the set ontime (a real coil's peak current grows with the ontime).
+ *   in preview (or simulated) doesn't fire: it shows the audio level of its twin's output instead (RMS in dB, same
+ *   averaging, which makes it behave like a VU meter).
  * - tracks: how loud the track plays now (ChannelLevels.ts), only while playing.
  * Sampled every 50 ms; the screen gets them only when they changed.
  */

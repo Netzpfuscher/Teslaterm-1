@@ -13,8 +13,8 @@
  *   {type: 'synth', command: number}         MIN_ID_SYNTH payload (SYNTH_CMD_MIDI 3, _SID 2, _OFF 4, _FLUSH 1)
  * Messages to the page:
  *   {type: 'ready'}  {type: 'error', message}
- *   {type: 'state', blocks: number[], voiceOn: boolean, timeMs, values?: number[], pulseLevel?: number}
- *     (values: see ud3synth_voice_values; pulseLevel: longest pulse since the last state relative to the ontime, 0..1)
+ *   {type: 'state', blocks: number[], voiceOn: boolean, timeMs, values?: number[], audioLevel: number}
+ *     (values: see ud3synth_voice_values; audioLevel: RMS of the output since the last state on a dB scale, 0..1)
  *   {type: 'alarm', message, value}  {type: 'log', text}
  */
 
@@ -25,6 +25,9 @@ const SCRATCH_VALUES = 3584;  // voice values (int32 x VOICE_VALUES)
 const VOICE_VALUES = 11;
 const MAX_VOL = 32767;
 const STATE_INTERVAL_FRAMES = 1024;
+// Level meter: RMS of the output in dB; full scale at this RMS, the lowest LED this many dB below it
+const LEVEL_FULL_RMS = 0.25;
+const LEVEL_RANGE_DB = 48;
 
 function makeWasi(state) {
     let lineBuffer = '';
@@ -94,6 +97,8 @@ class UD3SynthProcessor extends AudioWorkletProcessor {
         // jitter of the way from the main process doesn't reach the timing of the notes
         this.timed = [];
         this.framesSinceState = 0;
+        this.levelSquares = 0;
+        this.levelFrames = 0;
         this.alarmsSeen = 0;
         this.port.onmessage = (event) => this.onMessage(event.data);
     }
@@ -198,6 +203,18 @@ class UD3SynthProcessor extends AudioWorkletProcessor {
         }
     }
 
+    /** Like an audio level meter: RMS since the last call, in dB relative to LEVEL_FULL_RMS, as 0..1 */
+    takeAudioLevel() {
+        const rms = this.levelFrames > 0 ? Math.sqrt(this.levelSquares / this.levelFrames) : 0;
+        this.levelSquares = 0;
+        this.levelFrames = 0;
+        if (rms <= 0) {
+            return 0;
+        }
+        const db = 20 * Math.log10(rms / LEVEL_FULL_RMS);
+        return Math.max(0, Math.min(1, 1 + db / LEVEL_RANGE_DB));
+    }
+
     reportAlarms() {
         const ex = this.exports;
         const count = ex.ud3synth_alarm_count();
@@ -247,6 +264,10 @@ class UD3SynthProcessor extends AudioWorkletProcessor {
         for (const channel of channels) {
             channel.set(rendered);
         }
+        for (let i = 0; i < frames; ++i) {
+            this.levelSquares += rendered[i] * rendered[i];
+        }
+        this.levelFrames += frames;
         this.framesSinceState += frames;
         if (this.framesSinceState >= STATE_INTERVAL_FRAMES) {
             this.framesSinceState = 0;
@@ -259,8 +280,7 @@ class UD3SynthProcessor extends AudioWorkletProcessor {
                     new DataView(this.memory.buffer).getInt32(this.scratch + SCRATCH_VALUES + 4 * i, true)) : undefined;
             this.port.postMessage({
                 blocks: ids,
-                // Older engine builds don't have it
-                pulseLevel: this.exports.ud3synth_pulse_level ? this.exports.ud3synth_pulse_level() / 1000 : undefined,
+                audioLevel: this.takeAudioLevel(),
                 values,
                 timeMs: Number(this.exports.ud3synth_time_ms()),
                 type: 'state',

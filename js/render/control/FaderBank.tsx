@@ -266,7 +266,7 @@ function CoilStrip(props: {model: ScreenModel, coil: CoilInfo}) {
                 real={`real ${realVolume.toFixed(0)} %`}
                 realLimited={masterVolume < 100 || !audible}
                 hint={'Volume of this coil. Double-click resets to 100 %. The LEDs show the primary current over the ' +
-                    'last third of a second (emulated from the PC preview while the coil plays there).'}
+                    'last third of a second; while the coil plays on the PC, the audio level of the preview.'}
                 onChange={(v) => {
                     setVolume(v);
                     actions.setVolume({coil: coil.id}, {volumePercent: v});

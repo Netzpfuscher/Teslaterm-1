@@ -36,7 +36,7 @@ const SID_EXTRA_DELAY_MS = 60;
 // MIDI for the twins plays this much after its time stamp: enough for the way from the main process (timer, IPC) to
 // the audio thread, so the notes come out evenly spaced
 const TWIN_LATENCY_MS = 60;
-// The twins' emulated coil levels go to the main process (level meters) at most this often
+// The twins' audio levels go to the main process (level meters) at most this often
 const LEVEL_SEND_MS = 50;
 
 function loadPcVolume() {
@@ -52,7 +52,7 @@ class TwinHost {
     private output?: SharedOutput & {gain: GainNode};
     private readonly twins = new Map<CoilID, TwinEntry>();
     private readonly listeners = new Set<() => any>();
-    // Emulated coil level per twin (highest since the last send) and what was sent last
+    // Audio output level per twin (highest since the last send) and what was sent last
     private readonly levels = new Map<CoilID, number>();
     private sentLevels = '';
     private levelTimer?: ReturnType<typeof setTimeout>;
@@ -126,7 +126,7 @@ class TwinHost {
                     entry.engine = engine;
                     engine.subscribe((s) => {
                         this.setSounding(coil, s.voiceOn);
-                        this.addLevel(coil, s.pulseLevel ?? 0);
+                        this.addLevel(coil, s.audioLevel ?? 0);
                     });
                     entry.queue.forEach((m) => this.apply(engine, m));
                     entry.queue = [];
