@@ -220,6 +220,28 @@ export function setVMSSentHash(coilName: string, hash: string) {
     configDirty = true;
 }
 
+/**
+ * A coil was renamed (ud_name) while connected: what Teslaterm keeps by its name moves to the new name (its own
+ * settings, the cache for simulating it, the VMS presets it holds, its mixer settings in every song). Data that
+ * already exists under the new name (another coil that has it) stays.
+ */
+export function renameCoilData(oldName: string, newName: string) {
+    const config = getUIConfig();
+    const move = <T>(byName: {[name: string]: T} | undefined) => {
+        if (byName && oldName in byName && !(newName in byName)) {
+            byName[newName] = byName[oldName];
+            delete byName[oldName];
+        }
+    };
+    move(config.coilSettings);
+    move(config.coilCache);
+    move(config.vmsSentHash);
+    for (const song of Object.values(config.mixerStateBySong || {})) {
+        move(song.coilSettings);
+    }
+    configDirty = true;
+}
+
 export function setUIConfig(newConfig: Partial<SyncedUIConfig>) {
     uiConfig.syncedConfig = {...uiConfig.syncedConfig, ...newConfig};
     configDirty = true;

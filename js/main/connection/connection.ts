@@ -17,7 +17,7 @@ import {MixerState} from "../media/mixer/MixerState";
 import {clearMidiFile} from "../midi/midi_file";
 import {previewRouter} from "../preview/PreviewRouter";
 import {clearSidFile} from "../sid/sid";
-import {setUIConfig} from "../UIConfigHandler";
+import {renameCoilData, setUIConfig} from "../UIConfigHandler";
 import {CommandInterface} from "./commands";
 import {ExtraConnections} from "./ExtraConnections";
 import {getFlightRecorder} from "./flightrecorder/FlightRecorder";
@@ -51,6 +51,15 @@ export function numCoils() {
 
 export function initializeExtraConnections(options: AdvancedOptions, multicoil: boolean) {
     extraConnections = new ExtraConnections(options, multicoil);
+}
+
+/** A connected coil got a new name (ud_name): its data moves along, the mixer shows the new name */
+export function coilRenamed(coil: CoilID, oldName: string, newName: string) {
+    console.log(`Coil ${coil} renamed from "${oldName}" to "${newName}"`);
+    renameCoilData(oldName, newName);
+    const mixer = getMixer();
+    mixer?.sendFullState();
+    mixer?.updatePhysicalMixer();
 }
 
 export function findCoilByName(name: string): CoilID | undefined {
