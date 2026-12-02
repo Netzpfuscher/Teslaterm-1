@@ -120,6 +120,8 @@ export const IPC_CONSTANTS_TO_MAIN = {
     requestFullSync: makeKey<undefined>('request-full-sync'),
     // Mute, solo and preview of the coils and tracks for the control surface (X-Touch)
     surfaceStatus: makeKey<SurfaceStatus>('surface-status'),
+    // Song time (ms) per jog wheel tick while scrubbing, for the zoom of the song view (0: the default)
+    surfaceScrubStep: makeKey<number>('surface-scrub-step'),
     script: {
         confirmOrDeny: makeKey<ConfirmReply>('script-confirm'),
         startScript: makeKey<undefined>('start-script'),

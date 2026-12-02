@@ -18,7 +18,7 @@ import {
     BarRuler, clampWindow, CueLine, defaultWindow, NoteLane, Playhead, TrackViewWindow, ZoomBar, zoomWindow,
 } from "./TrackView";
 import {isTyping} from "../MainScreen";
-import {useSurfaceScroll} from "../SurfaceBridge";
+import {setSurfaceScrubStep, useSurfaceScroll, useSurfaceZoom} from "../SurfaceBridge";
 import {MidiSourceSelect} from "../sliders/MidiSourceSelect";
 
 /** Track mute/solo, kept in the UI; the effective mute is sent to the mixer */
@@ -784,6 +784,9 @@ function HypervoiceRow(props: {model: ScreenModel, track: TrackInfo}) {
     </div>;
 }
 
+// Jog wheel zoom (Scrub held): the visible length changes by this factor per tick
+const JOG_ZOOM_PER_TICK = 1.08;
+
 // The note lanes need at least this much width for the whole track list
 const MIN_WIDTH_FOR_LANES = 720;
 // Default width of the track names, channels, presets and knobs next to the lanes
@@ -819,6 +822,18 @@ function TrackList(props: MusicPanelProps) {
     useSurfaceScroll((ticks) => setView((old) => clampWindow(timeline, {
         lengthMs: old.lengthMs, startMs: old.startMs + ticks * old.lengthMs / 32,
     })), lanes);
+    // Jog wheel while Scrub is held: zooms (clockwise = in), around the play position if it is visible
+    useSurfaceZoom((ticks) => setView((old) => {
+        const position = positionNow(model.media);
+        const center = position !== undefined && position >= old.startMs && position <= old.startMs + old.lengthMs ?
+            position : undefined;
+        return zoomWindow(timeline, old, Math.pow(JOG_ZOOM_PER_TICK, -ticks), center);
+    }), lanes);
+    // Scrubbing with the jog wheel moves by a step that fits the zoom (250 ms per tick at the default zoom)
+    useEffect(() => {
+        const defaultLength = defaultWindow(timeline).lengthMs;
+        setSurfaceScrubStep(lanes && defaultLength > 0 ? 250 * view.lengthMs / defaultLength : 0);
+    }, [lanes, view.lengthMs, timeline]);
     const [headWidth, setHeadWidth] = useStoredState('tt.tracks.headWidth', TRACK_HEAD_WIDTH);
     // Clicking or dragging over the lanes moves the song position (only while not playing; no sound)
     const playing = isPlaying(model.media);

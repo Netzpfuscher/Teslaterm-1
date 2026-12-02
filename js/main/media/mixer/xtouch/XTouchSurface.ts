@@ -35,8 +35,10 @@ const RENDER_INTERVAL_MS = 50;
 // A value shown on the lower LCD line after moving a fader or knob
 const FLASH_MS = 1500;
 const SEEK_STEP_MS = 5000;
-// Jog wheel with Scrub on: song time per tick
+// Jog wheel with Scrub on: song time per tick at the song view's default zoom (the screen sends the step for its zoom)
 const SCRUB_MS_PER_TICK = 250;
+// Scrub held this long (or the jog wheel turned meanwhile, which zooms): letting it go doesn't toggle scrub
+const SCRUB_HOLD_MS = 1000;
 const FLIP_MS = 1600;
 // Flip tapped this often in a row (each tap short, all within the window): the window turns
 const FLIP_TAPS = 5;
@@ -55,6 +57,9 @@ const METER_RESEND_MS = 200;
 // Mute / solo / preview from the screen. Kept across surfaces (the screen only sends it when it changes).
 let status: SurfaceStatus = {coils: {}, tracks: {}};
 let statusListener: IPCListenerRegistration | undefined;
+// Song time per jog tick with Scrub on, for the zoom of the song view on the screen
+let scrubMsPerTick = SCRUB_MS_PER_TICK;
+let scrubStepListener: IPCListenerRegistration | undefined;
 
 // The selected knob function is shown by the LCD colours; without one, tracks are white and coils show their state
 const ENCODER_COLORS: {[mode in EncoderMode]: SurfaceColor} = {none: 'white', pan: 'cyan', program: 'magenta'};
@@ -111,6 +116,11 @@ export class XTouchSurface {
     // Coil strips: the knobs set the duty cycle only after EQ was pressed (EQ again: knobs off)
     private coilDutyKnobs = false;
     private scrub = false;
+    // Scrub held: the jog wheel zooms the song view
+    private scrubHeld = false;
+    private scrubPressedAt = 0;
+    private scrubZoomed = false;
+    private zoomTicks = 0;
     // Marker held: Play sets / removes the cue point, Stop the stop point
     private markerHeld = false;
     private readonly touched: boolean[] = [];
@@ -165,6 +175,11 @@ export class XTouchSurface {
         this.renderTimer = setInterval(() => this.render(), RENDER_INTERVAL_MS);
         if (!statusListener) {
             statusListener = processIPC.on(IPC_CONSTANTS_TO_MAIN.surfaceStatus, (newStatus) => status = newStatus);
+        }
+        if (!scrubStepListener) {
+            scrubStepListener = processIPC.on(IPC_CONSTANTS_TO_MAIN.surfaceScrubStep, (ms) => {
+                scrubMsPerTick = ms > 0 ? ms : SCRUB_MS_PER_TICK;
+            });
         }
     }
 
@@ -416,15 +431,16 @@ export class XTouchSurface {
             this.sentAssignment = assignment;
             out.push(assignmentDigitMessage(0, assignment[0]), assignmentDigitMessage(1, assignment[1], this.page > 0));
         }
-        // While Flip is held: the master duty instead of the play time
-        const showsTime = !this.flipHeld;
+        // While Flip is held: the master duty instead of the play time; while a fader is touched: its value
+        const touchedValue = this.touchedFaderText();
+        const showsTime = !this.flipHeld && touchedValue === undefined;
         if (showsTime !== this.sentTimecodeIsTime) {
             // The dots differ between the two
             this.sentTimecodeIsTime = showsTime;
             this.sentTimecode = '';
         }
-        const timecode = showsTime ? this.timecodeText() :
-            'DUTY' + `${(getMasterDuty() * 100).toFixed(1).replace('.', '')}`.padStart(6);
+        const timecode = showsTime ? this.timecodeText() : this.flipHeld ?
+            'DUTY' + `${(getMasterDuty() * 100).toFixed(1).replace('.', '')}`.padStart(6) : touchedValue;
         for (let digit = 0; digit < 10; ++digit) {
             if (timecode[digit] !== this.sentTimecode[digit]) {
                 // Dots after minutes and seconds
@@ -455,6 +471,24 @@ export class XTouchSurface {
         const left = channel !== undefined ? 'C' + String(channel).padStart(2) :
             hours > 0 ? String(hours).padStart(3) : '   ';
         return left + twoDigits(minutes) + twoDigits(seconds) + String(millis).padStart(3, '0');
+    }
+
+    /**
+     * A touched fader's value for the ten-digit display (like the master duty while Flip is held): "MAST" or "VOL" and
+     * the strip number, then the percent with one decimal. undefined if no fader is touched.
+     */
+    private touchedFaderText() {
+        const format = (percent: number) => `${percent.toFixed(1).replace('.', '')}`.padStart(4);
+        if (this.touched[MASTER_FADER] && !this.flipHeld) {
+            return 'MAST  ' + format(this.mixer.getFaderStatesFor('coilMaster').masterVolumePercent);
+        }
+        for (let strip = 0; strip < STRIPS; ++strip) {
+            const fader = this.touched[strip] ? this.stripFader(strip) : undefined;
+            if (fader) {
+                return ('VOL ' + (strip + 1)).padEnd(6) + format(fader.volume.volumePercent);
+            }
+        }
+        return undefined;
     }
 
     /** Channel number (1-based) of the first strip, for track banks that need paging */
@@ -540,6 +574,10 @@ export class XTouchSurface {
             this.markerHeld = pressed;
             return;
         }
+        if (note === Note.SCRUB) {
+            this.onScrubKey(pressed);
+            return;
+        }
         if (!pressed) {
             return;
         }
@@ -594,9 +632,6 @@ export class XTouchSurface {
                 break;
             case Note.CHANNEL_RIGHT:
                 this.page = Math.min(this.pageCount(this.currentBank()) - 1, this.page + 1);
-                break;
-            case Note.SCRUB:
-                this.scrub = !this.scrub;
                 break;
             case Note.PLAY:
                 if (this.markerHeld) {
@@ -768,8 +803,25 @@ export class XTouchSurface {
         }
     }
 
+    /** Scrub toggles scrub mode when let go; held, the jog wheel zooms instead (then letting go changes nothing) */
+    private onScrubKey(pressed: boolean) {
+        if (pressed) {
+            this.scrubHeld = true;
+            this.scrubPressedAt = Date.now();
+            this.scrubZoomed = false;
+            return;
+        }
+        if (this.scrubHeld && !this.scrubZoomed && Date.now() - this.scrubPressedAt < SCRUB_HOLD_MS) {
+            this.scrub = !this.scrub;
+        }
+        this.scrubHeld = false;
+    }
+
     private onJog(ticks: number) {
-        if (this.scrub) {
+        if (this.scrubHeld) {
+            this.zoomTicks += ticks;
+            this.scrubZoomed = true;
+        } else if (this.scrub) {
             this.scrubTicks += ticks;
         } else {
             this.scrollTicks += ticks;
@@ -782,10 +834,14 @@ export class XTouchSurface {
             this.sendAction({kind: 'scroll', ticks: this.scrollTicks});
             this.scrollTicks = 0;
         }
+        if (this.zoomTicks !== 0) {
+            this.sendAction({kind: 'zoom', ticks: this.zoomTicks});
+            this.zoomTicks = 0;
+        }
         if (this.scrubTicks !== 0) {
             const position = media_state.positionMs;
             if (media_state.canSeek && position !== undefined) {
-                media_state.seek(position + this.scrubTicks * SCRUB_MS_PER_TICK);
+                media_state.seek(position + this.scrubTicks * scrubMsPerTick);
             }
             this.scrubTicks = 0;
         }

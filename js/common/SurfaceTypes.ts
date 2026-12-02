@@ -46,5 +46,7 @@ export type SurfaceAction =
     {kind: 'toggle', what: SurfaceToggle, track: string} |
     // Jog wheel without scrub: scroll the song view (ticks, positive = later)
     {kind: 'scroll', ticks: number} |
+    // Jog wheel while Scrub is held: zoom the song view (ticks, positive = in)
+    {kind: 'zoom', ticks: number} |
     // The Flip key
     {kind: 'flip'};

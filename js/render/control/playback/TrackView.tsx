@@ -15,6 +15,10 @@ export interface TrackViewWindow {
     lengthMs: number;
 }
 
+// A position that moves out of view while stopped is shown this far into the view (part of its length)
+const FOLLOW_EDGE_LATER = 0.85;
+const FOLLOW_EDGE_EARLIER = 0.15;
+
 // Bars shown when a song is loaded (or the whole song if it is shorter)
 const DEFAULT_BARS = 16;
 const MIN_LENGTH_MS = 500;
@@ -218,6 +222,7 @@ export function Playhead(props: {
     const line = useRef<HTMLDivElement>(null);
     const latest = useRef(props);
     latest.current = props;
+    const lastPosition = useRef<number>(undefined);
     useEffect(() => {
         let frame = 0;
         const update = () => {
@@ -230,8 +235,16 @@ export function Playhead(props: {
                 return;
             }
             const playing = isPlaying(media);
-            if (playing && (position >= view.startMs + view.lengthMs || position < view.startMs)) {
+            const outside = position >= view.startMs + view.lengthMs || position < view.startMs;
+            const moved = lastPosition.current !== undefined && position !== lastPosition.current;
+            lastPosition.current = position;
+            if (playing && outside) {
                 onPage(barStartMs(timeline, barAt(timeline, position)));
+            } else if (!playing && outside && moved && scrubMs === undefined) {
+                // Moved out of view while stopped (jog wheel, keys, seek bar): the view follows, keeping the position
+                // near the edge it left by
+                const later = position >= view.startMs + view.lengthMs;
+                onPage(position - view.lengthMs * (later ? FOLLOW_EDGE_LATER : FOLLOW_EDGE_EARLIER));
             }
             const fraction = (position - view.startMs) / view.lengthMs;
             const visible = fraction >= 0 && fraction <= 1 && (playing || position > 0 || scrubMs !== undefined);

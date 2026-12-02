@@ -14,11 +14,12 @@ import {ScreenModel} from "./ScreenModel";
  * The surface's keys arrive here as actions; the state goes back to the surface whenever it changes.
  */
 
-// Jog wheel without Scrub: the song view (track lanes) scrolls
-type ScrollListener = (ticks: number) => any;
-const scrollListeners = new Set<ScrollListener>();
+// Jog wheel without Scrub: the song view (track lanes) scrolls; while Scrub is held: it zooms
+type TickListener = (ticks: number) => any;
+const scrollListeners = new Set<TickListener>();
+const zoomListeners = new Set<TickListener>();
 
-export function useSurfaceScroll(listener: ScrollListener, active: boolean) {
+function useTickListener(listeners: Set<TickListener>, listener: TickListener, active: boolean) {
     const latest = useRef(listener);
     latest.current = listener;
     useEffect(() => {
@@ -26,11 +27,30 @@ export function useSurfaceScroll(listener: ScrollListener, active: boolean) {
             return;
         }
         const wrapped = (ticks: number) => latest.current(ticks);
-        scrollListeners.add(wrapped);
+        listeners.add(wrapped);
         return () => {
-            scrollListeners.delete(wrapped);
+            listeners.delete(wrapped);
         };
     }, [active]);
+}
+
+export function useSurfaceScroll(listener: TickListener, active: boolean) {
+    useTickListener(scrollListeners, listener, active);
+}
+
+export function useSurfaceZoom(listener: TickListener, active: boolean) {
+    useTickListener(zoomListeners, listener, active);
+}
+
+let sentScrubStep = -1;
+
+/** Song time per jog tick while scrubbing (0: the surface's default), sent when it changes */
+export function setSurfaceScrubStep(ms: number) {
+    const rounded = Math.round(ms);
+    if (rounded !== sentScrubStep) {
+        sentScrubStep = rounded;
+        processIPC.send(IPC_CONSTANTS_TO_MAIN.surfaceScrubStep, rounded);
+    }
 }
 
 const FLIP_MS = 1500;
@@ -95,6 +115,9 @@ export function useSurfaceBridge(
                 return;
             case 'scroll':
                 scrollListeners.forEach((l) => l(action.ticks));
+                return;
+            case 'zoom':
+                zoomListeners.forEach((l) => l(action.ticks));
                 return;
             case 'toggle':
                 if ('coil' in action) {
