@@ -646,7 +646,7 @@ export class XTouchSurface {
         const position = media_state.positionMs;
         const cue = media_state.cueMs;
         if (position !== undefined && media_state.canSeek) {
-            const atCue = cue !== undefined && Math.abs(position - cue) < 250;
+            const atCue = cue !== undefined && Math.abs(position - cue) < 1;
             media_state.setCue(atCue ? undefined : position);
         }
     }
@@ -655,7 +655,7 @@ export class XTouchSurface {
     private toggleStopPoint() {
         const position = media_state.positionMs;
         const stop = media_state.stopMs;
-        if (stop !== undefined && position !== undefined && Math.abs(position - stop) < 250) {
+        if (stop !== undefined && position !== undefined && Math.abs(position - stop) < 1) {
             media_state.setStopPoint(undefined);
         } else if (position !== undefined && position > 0) {
             media_state.setStopPoint(position);

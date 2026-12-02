@@ -362,7 +362,7 @@ export function MainScreen(props: MainScreenProps) {
         } else if (transportKey === 'i') {
             ev.preventDefault();
             if (media.canSeek && position !== undefined) {
-                const atCue = media.cueMs !== undefined && Math.abs(position - media.cueMs) < 250;
+                const atCue = media.cueMs !== undefined && Math.abs(position - media.cueMs) < 1;
                 actions.setCue(atCue ? undefined : position);
             } else {
                 flash('This song can\'t jump around yet (its length isn\'t known yet)');
@@ -371,7 +371,7 @@ export function MainScreen(props: MainScreenProps) {
         } else if (transportKey === 'o') {
             ev.preventDefault();
             const atStop = media.stopMs !== undefined && position !== undefined &&
-                Math.abs(position - media.stopMs) < 250;
+                Math.abs(position - media.stopMs) < 1;
             if (atStop) {
                 actions.setStopPoint(undefined);
             } else if (position !== undefined && position > 0) {

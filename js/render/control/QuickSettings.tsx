@@ -129,8 +129,7 @@ export function QuickSettingsPanel(props: {coil: CoilInfo, visible: boolean, onS
                 <span className={'tt-quick-value'}>{field.format(stereo[field.key])}</span>
             </label>)}
             <div className={'tt-note'}>
-                Tracks are panned with MIDI CC 10. The UD3 firmware doesn't use these settings yet (firmware to-do
-                list); they are kept for it and for the stereo PC preview.
+                Tracks are panned with MIDI CC 10.
             </div>
         </section>
         <section className={'tt-quick-card'}>

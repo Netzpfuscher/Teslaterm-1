@@ -274,6 +274,13 @@ export function Playlist(props: {model: ScreenModel, openFiles: () => any, overl
                             actions.moveSong(drag.from, drag.to);
                             setDrag({...drag, settling: true});
                         } else if (!drag?.settling) {
+                            if (drag && !drag.active && drag.from === i) {
+                                // A plain click marks the song as NEXT
+                                const base = songs.next >= 0 ? songs.next : songs.current;
+                                if (i !== base) {
+                                    actions.stepSong(i - base);
+                                }
+                            }
                             setDrag(undefined);
                         }
                     }}
@@ -286,7 +293,7 @@ export function Playlist(props: {model: ScreenModel, openFiles: () => any, overl
                         {songType(name)}
                     </span>
                     <SongName name={name} className={'tt-song-name'}
-                        hint={`${name} · Double-click to load, drag to reorder`}/>
+                        hint={`${name} · Click: mark as next, double-click: load, drag: reorder`}/>
                     {(current || next) && <span className={'tt-song-tag' + (current ? ' tt-song-tag-current' : '')}>
                         {current ? (playing ? 'PLAYING' : 'LOADED') : 'NEXT'}
                     </span>}
@@ -360,7 +367,7 @@ export function PlayPauseButton(props: {media: MediaState, className?: string}) 
 function CueButton(props: {media: MediaState, position: number | undefined}) {
     const {media, position} = props;
     const cue = media.cueMs;
-    const atCue = cue !== undefined && position !== undefined && Math.abs(position - cue) < 250;
+    const atCue = cue !== undefined && position !== undefined && Math.abs(position - cue) < 1;
     const hint = (!media.canSeek ? 'Cue points need a song that can jump around in (MIDI and SID files)' :
         atCue ? `Remove the cue point at ${formatTime(cue)}` :
             cue !== undefined ? `Move the cue point (now at ${formatTime(cue)}) to the current position. Loading and ` +
@@ -386,7 +393,7 @@ function CueButton(props: {media: MediaState, position: number | undefined}) {
 function StopPointButton(props: {media: MediaState, position: number | undefined}) {
     const {media, position} = props;
     const stop = media.stopMs;
-    const atStop = stop !== undefined && position !== undefined && Math.abs(position - stop) < 250;
+    const atStop = stop !== undefined && position !== undefined && Math.abs(position - stop) < 1;
     const usable = media.type !== MediaFileType.none && position !== undefined && position > 0;
     const hint = (atStop ? `Remove the stop point at ${formatTime(stop)}` :
         !usable ? (stop !== undefined ? `Stop point at ${formatTime(stop)}. Go to a position (or play to it) to ` +

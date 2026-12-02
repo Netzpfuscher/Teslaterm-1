@@ -440,8 +440,8 @@
 .tt-vms-preview > .bi:first-child { color: var(--tt-muted); }
 .tt-vms-preview-note { font-family: var(--tt-font-mono); }
 .form-range.tt-vms-volume { width: 90px; }
-.tt-vb-running { box-shadow: 0 0 0 3px var(--tt-ok), 0 0 16px var(--tt-ok); }
-.tt-vb-running-release { box-shadow: 0 0 0 3px var(--tt-live-line), 0 0 16px var(--tt-live-line); }
+.tt-vb-running { box-shadow: 0 0 0 2px var(--tt-ok), 0 0 7px var(--tt-ok); }
+.tt-vb-running-release { box-shadow: 0 0 0 2px var(--tt-live-line), 0 0 7px var(--tt-live-line); }
 .tt-vb-selected.tt-vb-running,
 .tt-vb-selected.tt-vb-running-release { outline: 3px solid var(--tt-accent); outline-offset: 3px; }
 

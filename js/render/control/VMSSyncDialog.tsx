@@ -22,7 +22,7 @@ export function VMSSyncDialog() {
     };
     return <Modal show={!!current} onHide={() => answer(false)} centered>
         {current && <>
-            <Modal.Header closeButton>
+            <Modal.Header>
                 <Modal.Title>VMS presets on {current.coilName}</Modal.Title>
             </Modal.Header>
             <Modal.Body>
