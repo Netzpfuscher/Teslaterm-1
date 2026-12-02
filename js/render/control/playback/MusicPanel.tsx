@@ -226,11 +226,11 @@ export function Playlist(props: {model: ScreenModel, openFiles: () => any, overl
                     </span>}
                     {showTools && <span className={'tt-song-delete-wrap'}>
                         <HoldButton
-                            holdMs={3000}
+                            holdMs={1500}
                             className={'tt-song-delete'}
                             label={'Remove song'}
-                            hint={'Hold for 3 seconds to remove this song from the playlist'}
-                            onTooShort={() => props.model.flash('Hold the delete button for 3 seconds')}
+                            hint={'Hold for 1.5 seconds to remove this song from the playlist'}
+                            onTooShort={() => props.model.flash('Hold the delete button for 1.5 seconds')}
                             onComplete={() => actions.removeSong(i)}
                         ><Icon name={'trash'}/></HoldButton>
                     </span>}
