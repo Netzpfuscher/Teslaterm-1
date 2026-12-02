@@ -107,6 +107,8 @@ export class PreviewEngine {
             engine.onError = reject;
             node.port.postMessage({type: 'init', wasm: wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.length)});
         });
+        // Errors from here on: the engine stopped working (onFailure)
+        engine.onError = undefined;
         node.port.postMessage({type: 'gain', value: OUTPUT_GAIN});
         return engine;
     }
@@ -120,6 +122,8 @@ export class PreviewEngine {
     private onReady: () => any;
     private onError: (e: Error) => any;
     public alarms: string[] = [];
+    // The audio thread stopped (an exception in the worklet, e.g. a trap in the firmware code): it stays silent
+    public onFailure?: (reason: string) => any;
 
     private constructor(context: AudioContext, node: AudioWorkletNode, volume: GainNode, ownsContext: boolean,
                         panner?: StereoPannerNode) {
@@ -128,6 +132,7 @@ export class PreviewEngine {
         this.volume = volume;
         this.ownsContext = ownsContext;
         this.panner = panner;
+        node.onprocessorerror = () => this.onFailure?.('the audio thread stopped with an error');
         node.port.onmessage = (event) => {
             const message = event.data;
             switch (message.type) {
@@ -135,7 +140,11 @@ export class PreviewEngine {
                     this.onReady?.();
                     break;
                 case 'error':
-                    this.onError?.(new Error(message.message));
+                    if (this.onError) {
+                        this.onError(new Error(message.message));
+                    } else {
+                        this.onFailure?.(message.message);
+                    }
                     break;
                 case 'state':
                     this.listeners.forEach((l) => l({blocks: message.blocks, audioLevel: message.audioLevel,

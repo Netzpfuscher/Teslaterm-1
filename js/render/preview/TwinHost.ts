@@ -27,6 +27,10 @@ interface TwinEntry {
     engine?: PreviewEngine;
     // Messages that arrived while the engine was starting
     queue: TwinMessage[];
+    // The settings sent so far (latest per kind), to set up a new engine the same way if one has to be rebuilt
+    setup: Map<string, TwinMessage>;
+    // When it was rebuilt, to give up on an engine that keeps failing
+    rebuilds: number[];
     closed: boolean;
 }
 
@@ -38,6 +42,28 @@ const SID_EXTRA_DELAY_MS = 60;
 const TWIN_LATENCY_MS = 60;
 // The twins' audio levels go to the main process (level meters) at most this often
 const LEVEL_SEND_MS = 50;
+// Watchdog of the audio output: a suspended context is resumed, one whose clock stands still is built anew
+const WATCHDOG_MS = 2000;
+// A twin that failed this often within a minute is not rebuilt again
+const MAX_REBUILDS_PER_MINUTE = 3;
+
+/** Which setting a message sets (the latest per key is kept), or undefined for streamed data (notes, SID frames) */
+function setupKey(message: TwinMessage): string | undefined {
+    switch (message.type) {
+        case 'command': {
+            const words = message.line.trim().split(/\s+/);
+            return 'command:' + (words[0] === 'set' ? words.slice(0, 2).join(' ') : words[0]);
+        }
+        case 'sidPayload':
+            return 'sidPayload:' + message.bytes[0];
+        case 'synth':
+        case 'vms':
+        case 'stereo':
+            return message.type;
+        default:
+            return undefined;
+    }
+}
 
 function loadPcVolume() {
     try {
@@ -56,6 +82,8 @@ class TwinHost {
     private readonly levels = new Map<CoilID, number>();
     private sentLevels = '';
     private levelTimer?: ReturnType<typeof setTimeout>;
+    private watchdog?: ReturnType<typeof setInterval>;
+    private lastAudioTime = -1;
     private state: PreviewUIState = {
         available: isPreviewAvailable(),
         pcVolume: loadPcVolume(),
@@ -102,8 +130,92 @@ class TwinHost {
             gain.gain.value = this.state.pcVolume;
             gain.connect(context.destination);
             this.output = {context, destination: gain, gain};
+            this.lastAudioTime = -1;
+        }
+        if (!this.watchdog) {
+            this.watchdog = setInterval(() => this.checkOutput(), WATCHDOG_MS);
         }
         return this.output;
+    }
+
+    /** Keeps the audio output going: resumes it, or builds it anew if its clock stopped (audio device trouble) */
+    private checkOutput() {
+        const output = this.output;
+        if (!output || this.twins.size === 0) {
+            return;
+        }
+        const context = output.context;
+        if (context.state === 'closed') {
+            this.rebuildAll('the audio output was closed');
+        } else if (context.state !== 'running') {
+            context.resume().catch(() => undefined);
+            this.lastAudioTime = -1;
+        } else if (context.currentTime === this.lastAudioTime) {
+            this.rebuildAll('the audio clock stopped');
+        } else {
+            this.lastAudioTime = context.currentTime;
+        }
+    }
+
+    /** A new audio output with new engines for every twin, set up like the old ones */
+    private rebuildAll(reason: string) {
+        console.warn('Preview: rebuilding the audio output,', reason);
+        const old = this.output;
+        this.output = undefined;
+        for (const entry of this.twins.values()) {
+            entry.engine = undefined;
+        }
+        old?.context.close().catch(() => undefined);
+        for (const [coil, entry] of this.twins) {
+            this.startEngine(coil, entry, true);
+        }
+    }
+
+    /** One twin's engine failed: a new one, set up like the old one */
+    private rebuildTwin(coil: CoilID, entry: TwinEntry, reason: string) {
+        if (entry.closed || this.twins.get(coil) !== entry) {
+            return;
+        }
+        const now = Date.now();
+        entry.rebuilds = entry.rebuilds.filter((t) => now - t < 60_000);
+        if (entry.rebuilds.length >= MAX_REBUILDS_PER_MINUTE) {
+            console.error('Preview of coil', coil, 'keeps failing, not rebuilt again:', reason);
+            this.update({error: `The preview of a coil stopped: ${reason}`});
+            return;
+        }
+        entry.rebuilds.push(now);
+        console.warn('Preview of coil', coil, 'failed (' + reason + '), rebuilding it');
+        entry.engine?.close().catch(() => undefined);
+        entry.engine = undefined;
+        this.startEngine(coil, entry, true);
+    }
+
+    /** Starts a twin's engine; then the waiting messages (or, for a rebuild, its settings) are applied */
+    private startEngine(coil: CoilID, entry: TwinEntry, rebuild: boolean) {
+        const output = this.getOutput();
+        PreviewEngine.create(output, true)
+            .then((engine) => {
+                if (entry.closed || this.twins.get(coil) !== entry) {
+                    engine.close().catch(() => undefined);
+                    return;
+                }
+                entry.engine = engine;
+                engine.onFailure = (reason) => this.rebuildTwin(coil, entry, reason);
+                engine.subscribe((s) => {
+                    this.setSounding(coil, s.voiceOn);
+                    this.addLevel(coil, s.audioLevel ?? 0);
+                });
+                if (rebuild) {
+                    entry.setup.forEach((m) => this.apply(engine, m));
+                }
+                entry.queue.forEach((m) => this.apply(engine, m));
+                entry.queue = [];
+                output.context.resume().catch(() => undefined);
+            })
+            .catch((e) => {
+                console.error('Starting the preview of coil', coil, e);
+                this.update({error: String(e?.message || e)});
+            });
     }
 
     private handle(message: TwinMessage) {
@@ -114,32 +226,19 @@ class TwinHost {
                 this.update({error: 'The preview engine is not built yet (assets/ud3synth/ud3synth.wasm is missing)'});
                 return;
             }
-            const entry: TwinEntry = {closed: false, queue: []};
+            const entry: TwinEntry = {closed: false, queue: [], rebuilds: [], setup: new Map()};
             this.twins.set(coil, entry);
-            const output = this.getOutput();
-            PreviewEngine.create(output, true)
-                .then((engine) => {
-                    if (entry.closed) {
-                        engine.close().catch(() => undefined);
-                        return;
-                    }
-                    entry.engine = engine;
-                    engine.subscribe((s) => {
-                        this.setSounding(coil, s.voiceOn);
-                        this.addLevel(coil, s.audioLevel ?? 0);
-                    });
-                    entry.queue.forEach((m) => this.apply(engine, m));
-                    entry.queue = [];
-                    output.context.resume().catch(() => undefined);
-                })
-                .catch((e) => {
-                    console.error('Starting the preview of coil', coil, e);
-                    this.update({error: String(e?.message || e)});
-                });
+            this.startEngine(coil, entry, false);
         } else if (message.type === 'destroy') {
             this.close(coil);
         } else {
             const entry = this.twins.get(coil);
+            const key = setupKey(message);
+            if (entry && key !== undefined) {
+                // Latest per kind, at the end (the order of the settings stays)
+                entry.setup.delete(key);
+                entry.setup.set(key, message);
+            }
             if (entry?.engine) {
                 this.apply(entry.engine, message);
             } else if (entry) {
