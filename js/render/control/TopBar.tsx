@@ -4,8 +4,9 @@ import {ColorPalette, MainView} from "../../common/UIConfig";
 import {TTDropdown} from "../TTDropdown";
 import {Hint, Icon} from "../TTWidgets";
 import {actions} from "./Actions";
-import {CoilInfo, isArmed, isConnected} from "./CoilModel";
+import {CoilInfo, coilName, isArmed, isConnected} from "./CoilModel";
 import {HoldButton} from "./Controls";
+import {killReasons} from "./KillReasons";
 import {PreviewBadge} from "./FaderBank";
 import {isPaused, isPlaying, PlayMode, ScreenModel} from "./ScreenModel";
 
@@ -83,6 +84,15 @@ function armable(model: ScreenModel, coil: CoilInfo) {
         !isArmed(coil);
 }
 
+/** Why the killed coils are killed, as far as known (fault bits from the signal monitor) */
+function killedReasonText(killed: CoilInfo[]) {
+    const lines = killed.map((c) => {
+        const faults = killReasons(c.id);
+        return faults.length > 0 ? `${coilName(c)}: ${faults.join(', ')}` : undefined;
+    }).filter((line) => line !== undefined);
+    return lines.length > 0 ? '. Faults: ' + lines.join('; ') : '';
+}
+
 export function TopBar(props: TopBarProps) {
     const {model} = props;
     const [modeMessage, setModeMessage] = useState(false);
@@ -134,7 +144,8 @@ export function TopBar(props: TopBarProps) {
             </button>
         </Hint>
         <Hint placement={'bottom'} hint={killed.length > 0 ?
-            killed.length === 1 ? 'Reset the kill bit of the coil that has it set' : `Reset the kill bit of all ${killed.length} coils that have it set` :
+            (killed.length === 1 ? 'Reset the kill bit of the coil that has it set' : `Reset the kill bit of all ${killed.length} coils that have it set`) +
+            killedReasonText(killed) :
             'No coil has its kill bit set'}>
             <button
                 type={'button'}

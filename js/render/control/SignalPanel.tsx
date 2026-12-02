@@ -123,6 +123,18 @@ function signalName(meta: SignalMetadata) {
     return NAMES[meta.id] || meta.name?.replace(/_/g, ' ') || `Signal ${meta.id}`;
 }
 
+// Not a reason of their own: the combined fault line, charging (a state), the interlock (that is the kill bit) and link
+const NOT_A_REASON = new Set([2, 7, 12, 13]);
+
+/** Names of the fault inputs that are set (what keeps the coil from firing), for hover texts and the alarm list */
+export function activeFaults(state: SignalStatePayload): string[] {
+    const valueOf = (meta: SignalMetadata) => state.values.find((v) => v.id === meta.id)?.value;
+    return state.metadata
+        .filter((meta) => meta.kind === KIND_INPUT && !NOT_A_REASON.has(meta.id) && meta.id !== ID_FEEDBACK_ERRORS &&
+            inputHealth(meta, valueOf(meta)) === 'bad')
+        .map(signalName);
+}
+
 function inputHealth(meta: SignalMetadata, value: number | undefined): Health {
     if (value === undefined) {
         return 'unknown';

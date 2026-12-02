@@ -133,6 +133,8 @@ const NO_PREVIEW: CoilPreview = {on: false, playing: false};
  */
 export function getCoilStatus(
     coil: CoilInfo, ui: CoilUIState, firing: boolean, preview: CoilPreview = NO_PREVIEW,
+    // Fault bits set while the kill bit is set (KillReasons.ts; newer firmware)
+    killReasons: string[] = [],
 ): CoilStatus {
     const make = (label: string, reason: string, shape: StatusShape, color: string, ready = false) =>
         ({label, reason, shape, color, ready});
@@ -158,8 +160,9 @@ export function getCoilStatus(
             'var(--tt-warn)');
     } else if (coil.ud.killBitSet) {
         // The UD3's status bit is set for any fault for now (firmware to-do: separate kill bit and fault bits)
-        return make(armed ? 'Armed · killed' : 'Killed', 'Kill bit set: the coil will not fire. "Reset kill" clears ' +
-            'it; the Alarms list shows the reason.', 'x', 'var(--tt-live)');
+        return make(armed ? 'Armed · killed' : 'Killed', 'Kill bit set: the coil will not fire. ' +
+            (killReasons.length > 0 ? `Faults: ${killReasons.join(', ')}. ` : '') +
+            '"Reset kill" clears it; the Signals tab shows all fault bits.', 'x', 'var(--tt-live)');
     } else if (ui.keptOff) {
         return make('Kept off', 'Excluded from arming (Keep off is switched on)', 'lock', 'var(--tt-off)');
     } else if (armed && hot) {

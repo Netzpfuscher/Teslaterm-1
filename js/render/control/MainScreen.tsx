@@ -47,6 +47,7 @@ import {AlarmBell, AlarmSidebar, GaugeSidebar} from "./Sidebars";
 import {StandardView} from "./StandardView";
 import {addToast, getToasts, makeToastRemover, ToastManager} from "./ToastManager";
 import {Toasts} from "./Toasts";
+import {killReasons, useKillReasonWatch} from "./KillReasons";
 import {TopBar} from "./TopBar";
 
 export interface MainScreenProps {
@@ -136,6 +137,8 @@ export function MainScreen(props: MainScreenProps) {
         const rest = mergeKey !== undefined && old[0]?.mergeKey === mergeKey && old[0]?.coil === coil ? old.slice(1) : old;
         return [entry, ...rest].slice(0, 500);
     });
+    // Fault bits of killed coils: status hovers and the alarm list
+    useKillReasonWatch(coils.filter((c) => isConnected(c) && c.ud.killBitSet).map((c) => c.id), log);
     const [toasts, setToasts] = useState<ToastManager>({allToasts: [], nextIndex: 0});
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.openToastOn, ([toast, coil]) => {
         // Info only goes to the alarm log; warnings and errors also pop up for a few seconds
@@ -294,7 +297,8 @@ export function MainScreen(props: MainScreenProps) {
         songs,
         inPreview,
         preview,
-        status: (coil) => getCoilStatus(coil, ui(coil.id), firing(coil), coilPreview(coil.id)),
+        status: (coil) => getCoilStatus(coil, ui(coil.id), firing(coil), coilPreview(coil.id),
+            coil.ud.killBitSet ? killReasons(coil.id) : []),
         timeline,
         ui,
     };
