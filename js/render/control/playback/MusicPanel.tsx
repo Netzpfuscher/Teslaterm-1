@@ -11,7 +11,8 @@ import {coilColor, coilName, coilShort} from "../CoilModel";
 import {HoldButton, isKeyboardClick, useWheel} from "../Controls";
 import {twinHost} from "../../preview/TwinHost";
 import {MediaState} from "../../../common/IPCConstantsToRenderer";
-import {barAt, bpmAt} from "../../../common/SongTimeline";
+import {barAt, bpmAt, programChangeAt} from "../../../common/SongTimeline";
+import {MidiFileBar, sendMidiEdit, TrackMenuPosition, TrackToolsMenu, useMidiEditHotkeys} from "./TrackTools";
 import {formatTime, isPaused, isPlaying, positionNow, ScreenModel, useTicker} from "../ScreenModel";
 import {SeekBar} from "./SeekBar";
 import {
@@ -628,13 +629,54 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
     const noise = track.id === 'sidSpecial';
     const routedCoils = noise ? [] : model.coils.filter((c) => !(track.perCoil[c.id] || DEFAULT_VOLUME).muted);
     const programs = config?.midiPrograms || [];
+    const midiChannel = !props.isSid && typeof track.id === 'number' ? track.id : undefined;
+    // Track tools menu (right-click), and the program at the play position (program changes after the start)
+    const [menu, setMenu] = useState<TrackMenuPosition>();
+    const stopped = !isPlaying(model.media) && !isPaused(model.media);
+    const activeChange = midiChannel !== undefined ?
+        programChangeAt(model.timeline, midiChannel, positionNow(model.media) ?? 0) : undefined;
+    const programChanges = midiChannel !== undefined ? model.timeline?.programs?.[midiChannel]?.length ?? 0 : 0;
+    const shownProgram = activeChange ? activeChange.program : track.program;
+    const pickProgram = (program: number) => {
+        if (!activeChange) {
+            actions.setProgram(track.id as number, program);
+        } else if (stopped) {
+            sendMidiEdit({channel: midiChannel, kind: 'programAt', ms: activeChange.ms, program});
+        } else {
+            model.flash('Stop the song first to change a program change of the file');
+        }
+    };
+    const programHint = programChanges === 0 ? 'Sound preset (VMS program) for this track' :
+        `Sound preset (VMS program). This track also changes its program ${programChanges} time` +
+        `${programChanges === 1 ? '' : 's'} in the file (marked P… on its lane): the list shows and changes the ` +
+        (activeChange ? `program change at ${formatTime(activeChange.ms)}, the one at the play position.` :
+            'program at the start, before the first change.') + ' Right-click the track to add or remove program ' +
+        'changes.';
+    const openMenu = (ev: React.MouseEvent) => {
+        if (midiChannel === undefined) {
+            return;
+        }
+        ev.preventDefault();
+        const canvas = (ev.target as Element).closest?.('.tt-lane');
+        let atMs: number | undefined;
+        let pxPerMs: number | undefined;
+        if (canvas && props.view) {
+            const rect = canvas.getBoundingClientRect();
+            pxPerMs = rect.width / props.view.lengthMs;
+            atMs = props.view.startMs + (ev.clientX - rect.left) / pxPerMs;
+        }
+        setMenu({atMs, channel: midiChannel, pxPerMs, x: ev.clientX, y: ev.clientY});
+    };
     const lane = props.view && model.timeline && typeof track.id === 'number' ? <NoteLane
         timeline={model.timeline}
         channel={track.id}
         view={props.view}
         colors={routedCoils.slice(0, 2).map((c) => coilColor(c.index))}
     /> : undefined;
-    return <div className={'tt-track' + (audible || noise ? '' : ' tt-track-silent') + (lane ? ' tt-track-with-lane' : '')}>
+    return <div className={'tt-track' + (audible || noise ? '' : ' tt-track-silent') + (lane ? ' tt-track-with-lane' : '') +
+        (menu ? ' tt-track-menu-open' : '')} onContextMenu={openMenu}>
+        {menu && <TrackToolsMenu model={model} at={menu} pxPerMs={menu.pxPerMs} currentProgram={shownProgram}
+            close={() => setMenu(undefined)}/>}
         <div className={'tt-track-main'}>
         <div className={'tt-track-buttons'}>
             <Hint hint={noise ? 'The noise channel can only be turned down (Hypervoice has its own row below)' :
@@ -667,14 +709,14 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
                     {props.isSid ? 'SID voice' : `Channel ${(track.id as number) + 1}`}
                 </span>}
                 {noise && <span className={'tt-track-sub'}>not a real channel, applies to all voices</span>}
-                {!props.isSid && programs.length > 0 && <Hint hint={'Sound preset (VMS program) for this track'}>
+                {!props.isSid && programs.length > 0 && <Hint hint={programHint}>
                     <select
-                        className={'form-select form-select-sm tt-program'}
+                        className={'form-select form-select-sm tt-program' + (activeChange ? ' tt-program-changed' : '')}
                         aria-label={'Sound preset'}
-                        value={track.program ?? ''}
-                        onChange={(ev) => actions.setProgram(track.id as number, Number(ev.target.value))}
+                        value={shownProgram ?? ''}
+                        onChange={(ev) => pickProgram(Number(ev.target.value))}
                     >
-                        {track.program === undefined && <option value={''}>Default</option>}
+                        {shownProgram === undefined && <option value={''}>Default</option>}
                         {programs.map((name, i) => <option key={i} value={i}>{i + 1} · {name}</option>)}
                     </select>
                 </Hint>}
@@ -996,6 +1038,8 @@ function TrackList(props: MusicPanelProps) {
 export function MusicPanel(props: MusicPanelProps) {
     const {model} = props;
     const config = useContext(UIConfigContext);
+    // Undo / redo / save of the loaded MIDI file (track tools)
+    useMidiEditHotkeys(model.media.type === MediaFileType.midi);
     const [picker, openFiles] = useFilePicker();
     const narrow = useWindowWidth() < NARROW_WIDTH;
     const [listOpen, setListOpen] = useState(false);
@@ -1071,6 +1115,7 @@ export function MusicPanel(props: MusicPanelProps) {
             </div>}
             {hasSong ? <>
                 <Transport model={model}/>
+                {model.media.type === MediaFileType.midi && <MidiFileBar/>}
                 <TrackList {...props}/>
             </> : <div className={'tt-load-card'}>
                 <Icon name={'music-note-beamed'} className={'tt-load-icon'}/>

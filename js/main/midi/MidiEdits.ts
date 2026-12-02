@@ -1,0 +1,206 @@
+import {dialog} from "electron";
+import * as path from "path";
+import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
+import {IPC_CONSTANTS_TO_RENDERER, ToastSeverity} from "../../common/IPCConstantsToRenderer";
+import {MediaFileType, PlayerActivity} from "../../common/MediaTypes";
+import {MidiEditRequest, MidiEditState} from "../../common/MidiEditTypes";
+import {ipcs, MainIPC} from "../ipc/IPCProvider";
+import {mainWindow} from "../main_electron";
+import {media_state} from "../media/media_player";
+import {getDefaultVolumes, setSongSustainOff} from "../UIConfigHandler";
+import {buildControllerMessage} from "./MidiMessages";
+import {playMidiMessage} from "./MidiComms";
+import {
+    canRedoMidiEdit,
+    canUndoMidiEdit,
+    currentMidiFile,
+    currentSongForSaving,
+    currentTempoMap,
+    getUnsavedMidiSettings,
+    redoMidiEdit,
+    replaceCurrentMidiData,
+    setCurrentMidiSource,
+    undoMidiEdit,
+    writeMidiSettings,
+} from "./midi_file";
+import {
+    laterProgramChanges,
+    limitVoices,
+    removeProgramChanges,
+    setProgramChangeAt,
+    simplifyChords,
+    transposeChannel,
+} from "./MidiTrackEdits";
+
+/*
+ * The track tools of the Music tab (right-click on a track): edits of the notes and program changes go into the
+ * loaded file's data (undo / redo, saved with Save / Save as, asked about like the song settings); "sustain off" is a
+ * song setting. Edits only while the song is stopped: the player plays the data it started with.
+ */
+
+const SUSTAIN_CC = 64;
+const STATE_CHECK_MS = 1000;
+
+let processIPC: MainIPC;
+let sentState = '';
+
+function toast(message: string, level = ToastSeverity.info) {
+    ipcs.misc.openGenericToast('Track tools', message, level);
+}
+
+export function editState(): MidiEditState {
+    const available = media_state.type === MediaFileType.midi && currentMidiFile !== undefined;
+    return {
+        available,
+        canRedo: available && canRedoMidiEdit(),
+        canUndo: available && canUndoMidiEdit(),
+        sustainOff: available ? getDefaultVolumes(media_state.settingsKey).sustainOff || [] : [],
+        unsaved: available && getUnsavedMidiSettings() !== undefined,
+    };
+}
+
+export function sendEditState() {
+    const state = editState();
+    const json = JSON.stringify(state);
+    if (json !== sentState) {
+        sentState = json;
+        processIPC?.send(IPC_CONSTANTS_TO_RENDERER.midiEditState, state);
+    }
+}
+
+/** Sustain pedal of a channel ignored (song setting)? Checked for every CC 64 on its way to the coils */
+export function isSustainOff(channel: number) {
+    return getDefaultVolumes(media_state.settingsKey).sustainOff?.includes(channel) ?? false;
+}
+
+/** An edit of the notes / program changes on a copy of the data; only while stopped */
+function editData(edit: (data: typeof currentMidiFile) => string | undefined) {
+    if (!currentMidiFile || media_state.type !== MediaFileType.midi) {
+        return;
+    }
+    if (media_state.state !== PlayerActivity.idle) {
+        toast('Stop the song first to edit its tracks', ToastSeverity.warning);
+        return;
+    }
+    const copy = structuredClone(currentMidiFile);
+    const message = edit(copy);
+    replaceCurrentMidiData(copy);
+    if (message) {
+        toast(message);
+    }
+}
+
+function msToTick(ms: number) {
+    return Math.max(0, Math.round(currentTempoMap?.msToTick(ms) ?? 0));
+}
+
+async function saveAs() {
+    const song = currentSongForSaving();
+    if (!song || !mainWindow) {
+        return;
+    }
+    const result = await dialog.showSaveDialog(mainWindow, {
+        defaultPath: song.source,
+        filters: [{extensions: ['mid', 'midi'], name: 'MIDI files'}],
+        title: 'Save the song as',
+    });
+    if (result.canceled || !result.filePath) {
+        return;
+    }
+    // From now on the loaded song is the new file
+    setCurrentMidiSource(result.filePath);
+    await writeMidiSettings({...song, name: path.basename(result.filePath), source: result.filePath});
+    toast(`Saved as ${path.basename(result.filePath)}`);
+}
+
+async function handle(request: MidiEditRequest) {
+    switch (request.kind) {
+        case 'transpose':
+            editData((data) => {
+                transposeChannel(data, request.channel, request.semitones);
+                return undefined;
+            });
+            break;
+        case 'simplifyChords':
+            editData((data) => {
+                const removed = simplifyChords(data, request.channel, request.keep);
+                return removed > 0 ? `${removed} chord note${removed === 1 ? '' : 's'} removed` : 'No chords found';
+            });
+            break;
+        case 'limitVoices':
+            editData((data) => {
+                const changed = limitVoices(data, request.channel, request.voices);
+                return changed > 0 ? `${changed} note${changed === 1 ? '' : 's'} ended early` :
+                    `Never more than ${request.voices} notes at once already`;
+            });
+            break;
+        case 'programAt':
+            editData((data) => {
+                setProgramChangeAt(data, request.channel, msToTick(request.ms), request.program);
+                return undefined;
+            });
+            break;
+        case 'removeProgram':
+            editData((data) => {
+                if (request.ms === undefined) {
+                    removeProgramChanges(data, request.channel);
+                    return undefined;
+                }
+                // The program change at that position (the list the screen shows is in ms)
+                const tick = msToTick(request.ms);
+                const nearest = laterProgramChanges(data, request.channel)
+                    .reduce((best, pc) => best === undefined || Math.abs(pc.tick - tick) < Math.abs(best.tick - tick) ?
+                        pc : best, undefined as {tick: number} | undefined);
+                if (nearest) {
+                    removeProgramChanges(data, request.channel, nearest.tick);
+                }
+                return undefined;
+            });
+            break;
+        case 'sustainOff':
+            setSongSustainOff(media_state.settingsKey, request.channel, request.off);
+            if (request.off) {
+                // A pedal that is down now would hold the notes
+                await playMidiMessage(buildControllerMessage(SUSTAIN_CC, 0, request.channel));
+            }
+            break;
+        case 'undo':
+            if (media_state.state !== PlayerActivity.idle) {
+                toast('Stop the song first to undo track edits', ToastSeverity.warning);
+            } else if (!undoMidiEdit()) {
+                toast('Nothing to undo');
+            }
+            break;
+        case 'redo':
+            if (media_state.state !== PlayerActivity.idle) {
+                toast('Stop the song first to redo track edits', ToastSeverity.warning);
+            } else if (!redoMidiEdit()) {
+                toast('Nothing to redo');
+            }
+            break;
+        case 'save': {
+            const song = currentSongForSaving();
+            if (song) {
+                await writeMidiSettings(song);
+                toast(`Saved ${song.name}`);
+            }
+            break;
+        }
+        case 'saveAs':
+            await saveAs();
+            break;
+    }
+    sendEditState();
+}
+
+export function registerMidiEditIPC(ipc: MainIPC) {
+    processIPC = ipc;
+    ipc.on(IPC_CONSTANTS_TO_MAIN.midiEdit, (request: MidiEditRequest) => {
+        handle(request).catch((e) => {
+            console.error('Track tools', e);
+            toast(`Failed: ${e?.message || e}`, ToastSeverity.error);
+        });
+    });
+    // Settings changes come from many places: the state is checked regularly (sent only when it changed)
+    setInterval(sendEditState, STATE_CHECK_MS);
+}

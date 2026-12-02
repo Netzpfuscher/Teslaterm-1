@@ -13,6 +13,7 @@ import {FlightRecorderIPC} from "./FlightRecorderIPC";
 import {CommonMenuIPC, PerCoilMenuIPC} from "./Menu";
 import {registerVMSIPC} from "./block";
 import {registerSignalIPC} from "./signals";
+import {registerMidiEditIPC} from "../midi/MidiEdits";
 import {initSessionVMS} from "../vms/SessionVMS";
 import {MetersIPC} from "./Meters";
 import {ByCoilMiscIPC, CommonMiscIPC, sendCoilSync} from "./Misc";
@@ -190,5 +191,6 @@ export function init() {
     previewRouter.init(processIPC);
     registerVMSIPC(processIPC);
     registerSignalIPC(processIPC);
+    registerMidiEditIPC(processIPC);
     initSessionVMS();
 }

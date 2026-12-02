@@ -31,11 +31,23 @@ function setReasons(coil: CoilID, faults: string[]) {
     listeners.forEach((l) => l());
 }
 
-processIPC.on(IPC_CONSTANTS_TO_RENDERER.signals.state, (state: SignalStatePayload) => {
-    if (state.metadata.length > 0) {
-        setReasons(state.coil, activeFaults(state));
+let listening = false;
+
+function subscribe(listener: () => any) {
+    // Not at module load: the IPC is set up later
+    if (!listening) {
+        listening = true;
+        processIPC.on(IPC_CONSTANTS_TO_RENDERER.signals.state, (state: SignalStatePayload) => {
+            if (state.metadata.length > 0) {
+                setReasons(state.coil, activeFaults(state));
+            }
+        });
     }
-});
+    listeners.add(listener);
+    return () => {
+        listeners.delete(listener);
+    };
+}
 
 /** The fault bits set on a coil (names), while its kill bit is set; empty if unknown */
 export function killReasons(coil: CoilID): string[] {
@@ -47,10 +59,7 @@ export function killReasons(coil: CoilID): string[] {
  * the alarm list.
  */
 export function useKillReasonWatch(killedCoils: CoilID[], log: (level: AlarmLevel, message: string, coil?: CoilID) => any) {
-    useSyncExternalStore((listener) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-    }, () => version);
+    useSyncExternalStore(subscribe, () => version);
     const key = [...killedCoils].sort((a, b) => a - b).join(',');
     useEffect(() => {
         const coils = key === '' ? [] : key.split(',').map(Number);

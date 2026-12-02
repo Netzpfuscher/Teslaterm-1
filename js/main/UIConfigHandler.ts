@@ -311,6 +311,27 @@ export function updateDefaultPan(mediaFile: string, channel: ChannelID, pan: num
     configDirty = true;
 }
 
+/** Sustain pedal (CC 64) of a MIDI channel ignored or not */
+export function setSongSustainOff(mediaFile: string, channel: number, off: boolean) {
+    if (!mediaFile) {
+        return;
+    }
+    ++songSettingsEdits;
+    const newDefaults: SavedMixerState = {...getDefaultVolumes(mediaFile)};
+    const channels = new Set(newDefaults.sustainOff || []);
+    if (off) {
+        channels.add(channel);
+    } else {
+        channels.delete(channel);
+    }
+    newDefaults.sustainOff = [...channels].sort((a, b) => a - b);
+    if (newDefaults.sustainOff.length === 0) {
+        delete newDefaults.sustainOff;
+    }
+    uiConfig.mixerStateBySong[mediaFile] = newDefaults;
+    configDirty = true;
+}
+
 /** Stop point of a song (undefined: none) */
 export function setSongStop(mediaFile: string, stopMs: number | undefined) {
     if (!mediaFile) {

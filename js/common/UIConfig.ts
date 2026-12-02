@@ -67,6 +67,8 @@ export interface SavedMixerState {
     cueMs?: number;
     // Stop point in ms (MIDI and SID): playback ends there as if the song were over
     stopMs?: number;
+    // MIDI channels whose sustain pedal (CC 64) is ignored
+    sustainOff?: number[];
 }
 
 export interface FullUIConfig {

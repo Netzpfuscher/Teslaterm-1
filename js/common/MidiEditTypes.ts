@@ -1,0 +1,26 @@
+/** Edits of the loaded MIDI file from the track tools (main/midi/MidiEdits.ts); channels are MIDI channels 0..15 */
+export type MidiEditRequest =
+    {kind: 'transpose', channel: number, semitones: number} |
+    {kind: 'simplifyChords', channel: number, keep: 'highest' | 'lowest'} |
+    {kind: 'limitVoices', channel: number, voices: number} |
+    // A song setting (saved with the song), not an edit of the notes
+    {kind: 'sustainOff', channel: number, off: boolean} |
+    // Adds a program change at a position, or changes the one there
+    {kind: 'programAt', channel: number, ms: number, program: number} |
+    // Removes the program change at a position (from the list in the state), or all after the start
+    {kind: 'removeProgram', channel: number, ms?: number} |
+    {kind: 'undo'} |
+    {kind: 'redo'} |
+    {kind: 'save'} |
+    {kind: 'saveAs'};
+
+export interface MidiEditState {
+    // A MIDI file is loaded
+    available: boolean;
+    canUndo: boolean;
+    canRedo: boolean;
+    // Settings or notes changed and not saved into the file
+    unsaved: boolean;
+    // Channels whose sustain pedal is ignored
+    sustainOff: number[];
+}

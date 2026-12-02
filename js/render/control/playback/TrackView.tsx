@@ -111,6 +111,29 @@ export interface NoteLaneProps {
 }
 
 /** The notes of one MIDI channel in the visible part of the song */
+/** Program changes after the start: a dashed line with the program number (1-based, like the preset dropdown) */
+function drawProgramChanges(ctx: CanvasRenderingContext2D, programs: Array<{ms: number, program: number}>,
+                            view: TrackViewWindow, width: number, height: number, color: string) {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.setLineDash([3, 3]);
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textBaseline = 'top';
+    for (const pc of programs) {
+        if (pc.ms < view.startMs || pc.ms > view.startMs + view.lengthMs) {
+            continue;
+        }
+        const x = Math.round((pc.ms - view.startMs) / view.lengthMs * width) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+        ctx.stroke();
+        ctx.fillText(`P${pc.program + 1}`, x + 3, 1);
+    }
+    ctx.restore();
+}
+
 export function NoteLane(props: NoteLaneProps) {
     const theme = useThemeKey();
     const {timeline, channel, view, colors} = props;
@@ -118,6 +141,8 @@ export function NoteLane(props: NoteLaneProps) {
     const ref = useCanvas((ctx, width, height) => {
         const element = ref.current;
         drawBarLines(ctx, timeline, view, width, height, resolveColor(element, 'var(--tt-border)'));
+        drawProgramChanges(ctx, timeline.programs?.[channel] || [], view, width, height,
+            resolveColor(element, 'var(--tt-accent-text)'));
         if (notes.length === 0) {
             return;
         }

@@ -9,6 +9,7 @@ import {checkTransientDisabled, media_state} from "../media/media_player";
 import * as scripting from "../scripting";
 import {getUIConfig} from "../UIConfigHandler";
 import {currentMidiFile, currentTempoMap} from "./midi_file";
+import {isSustainOff} from "./MidiEdits";
 import {
     ALL_SOUND_OFF_CC_KEY, buildControllerMessage, eventToWireBytes, PAN_CC_KEY, VOLUME_CC_KEY,
 } from "./MidiMessages";
@@ -18,6 +19,8 @@ import {maybeRedirectEvent} from "./MidiRedirector";
 import {clearMidiLevels, onMidiEvent} from "../media/mixer/ChannelLevels";
 
 export let activeMidiPlayer: MidiPlayer;
+
+const SUSTAIN_CC = 64;
 
 /** The track state (volumes incl. mute / solo, pan, program) again: the MIDI panic on stop / pause reset it */
 async function resendTrackState() {
@@ -144,6 +147,10 @@ export function setForcedProgram(program: number | undefined) {
 
 export async function playMidiEvent(event: MidiEvent) {
     onMidiEvent(event);
+    // Track tools: "sustain off" for this channel (a song setting)
+    if (event.type === 'controller' && event.controllerType === SUSTAIN_CC && isSustainOff(event.channel)) {
+        return;
+    }
     if (event.type === 'programChange' && forcedProgram !== undefined) {
         event = {...event, programNumber: forcedProgram};
     }

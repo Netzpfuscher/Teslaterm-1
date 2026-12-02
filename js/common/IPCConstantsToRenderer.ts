@@ -1,4 +1,5 @@
 import {AppQuestion} from "./AppQuestion";
+import {MidiEditState} from "./MidiEditTypes";
 import {CoilID, coilSuffix, UD3AlarmLevel} from "./constants";
 import {InitialFRState, ParsedEvent} from "./FlightRecorderTypes";
 import {MediaFileType, PlayerActivity} from './MediaTypes';
@@ -23,6 +24,8 @@ function makeKey<Type>(channel: string): IPCToRendererKey<Type> {
 }
 
 export const IPC_CONSTANTS_TO_RENDERER = {
+    // Track tools state: undo / redo, unsaved changes, sustain off (common/MidiEditTypes.ts)
+    midiEditState: makeKey<MidiEditState>('midi-edit-state'),
     // A question for the user, shown in Teslaterm's own dialog (common/AppQuestion.ts)
     askQuestion: makeKey<AppQuestion>('ask-question'),
     centralTab: {

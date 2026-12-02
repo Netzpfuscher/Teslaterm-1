@@ -116,6 +116,18 @@ export class TempoMap {
                 list.forEach(() => end(Math.floor(key / 128), key % 128, tick));
             }
         }
+        // Program changes after the start
+        const programs: {[channel: number]: Array<{ms: number, program: number}>} = {};
+        for (const track of data.tracks) {
+            let tick = 0;
+            for (const event of track) {
+                tick += event.deltaTime;
+                if (event.type === 'programChange' && tick > 0) {
+                    (programs[event.channel] ||= []).push({ms: this.tickToMs(tick), program: event.programNumber});
+                }
+            }
+        }
+        Object.values(programs).forEach((list) => list.sort((a, b) => a.ms - b.ms));
         for (const list of Object.values(notes)) {
             // Sort by start time (groups of NOTE_FIELDS)
             const groups: number[][] = [];
@@ -129,6 +141,7 @@ export class TempoMap {
             bars: this.barTicks().map((t) => this.tickToMs(t)),
             durationMs: this.durationMs,
             notes,
+            programs,
             tempos: this.segments.map((s) => ({bpm: 60_000_000 / s.usPerQuarter, ms: s.ms})),
         };
     }

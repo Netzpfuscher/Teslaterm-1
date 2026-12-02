@@ -1,0 +1,236 @@
+import {MidiData, MidiEvent} from "midi-file";
+
+/*
+ * Edits of one MIDI channel ("track" on the screen) in a whole file. They work on absolute times; every track of the
+ * file is searched, since a channel can be spread over several tracks.
+ */
+
+interface Placed {
+    tick: number;
+    event: MidiEvent;
+}
+
+/** A note with where its on and off events are (track, index in the absolute list) */
+interface Note {
+    track: number;
+    start: number;
+    end: number;
+    note: number;
+    velocity: number;
+    on: Placed;
+    off?: Placed;
+}
+
+function toAbsolute(track: MidiEvent[]): Placed[] {
+    let tick = 0;
+    return track.map((event) => {
+        tick += event.deltaTime;
+        return {event, tick};
+    });
+}
+
+function isAnyNoteOff(event: MidiEvent) {
+    return event.type === 'noteOff' || (event.type === 'noteOn' && event.velocity === 0);
+}
+
+function fromAbsolute(placed: Placed[]): MidiEvent[] {
+    // Stable sort: events at the same tick keep their order, except that note offs come first (a note shortened to
+    // where the next one starts must end before that one starts, also with the same pitch)
+    const sorted = placed.map((p, i) => ({...p, i})).sort((a, b) => a.tick - b.tick ||
+        Number(isAnyNoteOff(b.event)) - Number(isAnyNoteOff(a.event)) || a.i - b.i);
+    let last = 0;
+    return sorted.map((p) => {
+        const event = {...p.event, deltaTime: p.tick - last};
+        last = p.tick;
+        return event;
+    });
+}
+
+function isNoteOn(event: MidiEvent, channel: number) {
+    return event.type === 'noteOn' && event.channel === channel && event.velocity > 0;
+}
+
+function isNoteOff(event: MidiEvent, channel: number) {
+    return (event.type === 'noteOff' || event.type === 'noteOn') && event.channel === channel &&
+        (event.type === 'noteOff' || event.velocity === 0);
+}
+
+/** The notes of a channel, with their events (absolute lists per track are returned for rebuilding) */
+function collectNotes(data: MidiData, channel: number) {
+    const tracks = data.tracks.map(toAbsolute);
+    const notes: Note[] = [];
+    tracks.forEach((track, trackIndex) => {
+        const open = new Map<number, Note[]>();
+        for (const placed of track) {
+            const event = placed.event;
+            if (isNoteOn(event, channel) && event.type === 'noteOn') {
+                const note: Note = {
+                    end: Number.POSITIVE_INFINITY, note: event.noteNumber, on: placed, start: placed.tick,
+                    track: trackIndex, velocity: event.velocity,
+                };
+                notes.push(note);
+                const list = open.get(event.noteNumber) ?? [];
+                list.push(note);
+                open.set(event.noteNumber, list);
+            } else if (isNoteOff(event, channel) && (event.type === 'noteOff' || event.type === 'noteOn')) {
+                const note = open.get(event.noteNumber)?.shift();
+                if (note) {
+                    note.end = placed.tick;
+                    note.off = placed;
+                }
+            }
+        }
+        // Notes that never end: until the end of their track
+        const trackEnd = track.length > 0 ? track[track.length - 1].tick : 0;
+        for (const list of open.values()) {
+            list.forEach((note) => note.end = trackEnd);
+        }
+    });
+    // By start, then lowest first (limitVoices drops the lowest notes of a chord first)
+    notes.sort((a, b) => a.start - b.start || a.note - b.note);
+    return {notes, tracks};
+}
+
+function rebuild(data: MidiData, tracks: Placed[][]) {
+    data.tracks = tracks.map(fromAbsolute);
+}
+
+/** Removes notes (their on and off events) */
+function removeNotes(tracks: Placed[][], remove: Note[]) {
+    const gone = new Set<Placed>();
+    for (const note of remove) {
+        gone.add(note.on);
+        if (note.off) {
+            gone.add(note.off);
+        }
+    }
+    return tracks.map((track) => track.filter((p) => !gone.has(p)));
+}
+
+/** Moves all notes of a channel by semitones (notes that would leave 0..127 are kept at the edge) */
+export function transposeChannel(data: MidiData, channel: number, semitones: number) {
+    for (const track of data.tracks) {
+        for (const event of track) {
+            if ((event.type === 'noteOn' || event.type === 'noteOff') && event.channel === channel) {
+                event.noteNumber = Math.max(0, Math.min(127, event.noteNumber + semitones));
+            }
+        }
+    }
+}
+
+/**
+ * Chords become single notes: notes starting together (within a 32nd) form a chord, of which only the highest
+ * (usually the melody) or the lowest (the bass) stays.
+ */
+export function simplifyChords(data: MidiData, channel: number, keep: 'highest' | 'lowest') {
+    const {notes, tracks} = collectNotes(data, channel);
+    const window = Math.max(1, Math.round((data.header.ticksPerBeat || 120) / 8));
+    const remove: Note[] = [];
+    let i = 0;
+    while (i < notes.length) {
+        const chord = [notes[i]];
+        let j = i + 1;
+        while (j < notes.length && notes[j].start - notes[i].start <= window) {
+            chord.push(notes[j++]);
+        }
+        if (chord.length > 1) {
+            const kept = chord.reduce((best, n) => keep === 'highest' ? (n.note > best.note ? n : best) :
+                (n.note < best.note ? n : best));
+            remove.push(...chord.filter((n) => n !== kept));
+        }
+        i = j;
+    }
+    rebuild(data, removeNotes(tracks, remove));
+    return remove.length;
+}
+
+/**
+ * At most `voices` notes at once: when another note starts, the one that has been playing longest ends there (as an
+ * instrument with that many voices would do).
+ */
+export function limitVoices(data: MidiData, channel: number, voices: number) {
+    const {notes, tracks} = collectNotes(data, channel);
+    const sounding: Note[] = [];
+    let shortened = 0;
+    const remove: Note[] = [];
+    for (const note of notes) {
+        // Notes that ended by now
+        for (let k = sounding.length - 1; k >= 0; --k) {
+            if (sounding[k].end <= note.start) {
+                sounding.splice(k, 1);
+            }
+        }
+        while (sounding.length >= voices) {
+            const oldest = sounding.shift();
+            if (oldest.start === note.start) {
+                // Started together: it doesn't get to sound at all
+                remove.push(oldest);
+            } else if (oldest.off) {
+                oldest.off.tick = note.start;
+                oldest.end = note.start;
+            } else {
+                // No off event: add one
+                const off: Placed = {
+                    event: {channel, deltaTime: 0, noteNumber: oldest.note, type: 'noteOff', velocity: 0},
+                    tick: note.start,
+                };
+                tracks[oldest.track].push(off);
+                oldest.off = off;
+                oldest.end = note.start;
+            }
+            ++shortened;
+        }
+        sounding.push(note);
+    }
+    rebuild(data, removeNotes(tracks, remove));
+    return shortened;
+}
+
+/** Program changes of a channel after the start (the one at the start is the track's sound preset dropdown) */
+export function laterProgramChanges(data: MidiData, channel: number) {
+    const result: Array<{tick: number, program: number}> = [];
+    for (const track of data.tracks) {
+        for (const placed of toAbsolute(track)) {
+            if (placed.event.type === 'programChange' && placed.event.channel === channel && placed.tick > 0) {
+                result.push({program: placed.event.programNumber, tick: placed.tick});
+            }
+        }
+    }
+    return result.sort((a, b) => a.tick - b.tick);
+}
+
+/** Adds a program change (or changes the one at that tick) */
+export function setProgramChangeAt(data: MidiData, channel: number, tick: number, program: number) {
+    for (const track of data.tracks) {
+        for (const placed of toAbsolute(track)) {
+            if (placed.event.type === 'programChange' && placed.event.channel === channel && placed.tick === tick) {
+                placed.event.programNumber = program;
+                return;
+            }
+        }
+    }
+    // Into the track that has most of the channel's events
+    const counts = data.tracks.map((t) => t.filter((e) => 'channel' in e && e.channel === channel).length);
+    const target = counts.indexOf(Math.max(...counts));
+    const tracks = data.tracks.map(toAbsolute);
+    tracks[Math.max(0, target)].push({
+        event: {channel, deltaTime: 0, programNumber: program, type: 'programChange'},
+        tick,
+    });
+    rebuild(data, tracks);
+}
+
+/** Removes program changes after the start: the one at `tick`, or all of them */
+export function removeProgramChanges(data: MidiData, channel: number, tick?: number) {
+    let removed = 0;
+    const tracks = data.tracks.map((track) => toAbsolute(track).filter((placed) => {
+        const drop = placed.event.type === 'programChange' && placed.event.channel === channel && placed.tick > 0 &&
+            (tick === undefined || placed.tick === tick);
+        if (drop) {
+            ++removed;
+        }
+        return !drop;
+    }));
+    rebuild(data, tracks);
+    return removed;
+}

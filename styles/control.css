@@ -2352,6 +2352,18 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
 .tt-quick-dirty.form-control { border-color: var(--tt-accent); }
 .tt-quick-buttons { display: flex; gap: 6px; padding-top: 4px; }
 .tt-option-tools { display: inline-flex; gap: 2px; flex: 0 0 auto; }
+
+/* Track tools (right-click on a MIDI track) */
+.tt-track-menu { position: fixed; z-index: 1080; min-width: 250px; max-height: calc(100vh - 16px); overflow-y: auto; }
+.tt-track-menu .dropdown-header { padding-top: 6px; padding-bottom: 2px; }
+/* Items with a hover hint: one per line like the others */
+.tt-track-menu > .tt-hint-anchor { display: block; }
+.tt-track-menu .dropdown-item { white-space: normal; }
+.tt-track-menu-row { display: flex; gap: 4px; padding: 2px 16px 6px; }
+.tt-track-menu-row .btn { flex: 1 1 0; }
+.tt-track.tt-track-menu-open { outline: 2px solid var(--tt-accent); outline-offset: -2px; }
+.tt-program.tt-program-changed { border-color: var(--tt-accent); }
+.tt-midi-file-bar { display: flex; align-items: center; gap: 6px; padding: 4px 2px; }
 .tt-icon-btn.tt-icon-btn-accent { color: var(--tt-accent-text); }
 
 /* "All" column of the gauge matrix: shows or hides a gauge on every coil */

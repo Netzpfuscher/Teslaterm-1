@@ -1,12 +1,21 @@
 import {MidiEvent} from "midi-file";
 import {ChannelID} from "../../common/IPCConstantsToRenderer";
-import {forEachCoilAsync, getMixer, isMulticoil} from "../connection/connection";
+import {forEachCoilAsync, getMixer} from "../connection/connection";
 import {sendPan, sendProgramChange, sendVolume} from "./MidiComms";
 import {PAN_CC_KEY, VOLUME_CC_KEY} from "./MidiMessages";
+import {isStartProgramChange} from "./MidiPlayer";
 
-async function maybeRedirectProgramChange(channel: ChannelID): Promise<boolean> {
+/**
+ * The program change at the start of a song is replaced by the track's preset dropdown; later ones in the file play as
+ * they are (they show on the track's lane and can be edited with the track tools).
+ */
+async function maybeRedirectProgramChange(event: MidiEvent & {type: 'programChange'}): Promise<boolean> {
+    if (!isStartProgramChange(event)) {
+        return false;
+    }
+    const channel = event.channel;
     const programOverride = getMixer()?.getProgramFor(channel);
-    if (isMulticoil() && programOverride !== undefined) {
+    if (programOverride !== undefined) {
         await sendProgramChange(channel, programOverride);
         return true;
     } else {
@@ -40,7 +49,7 @@ async function maybeRedirectPan(channel: ChannelID): Promise<boolean> {
 
 export async function maybeRedirectEvent(event: MidiEvent): Promise<boolean> {
     if (event.type === 'programChange') {
-        return maybeRedirectProgramChange(event.channel);
+        return maybeRedirectProgramChange(event);
     } else if (event.type === 'controller' && event.controllerType === PAN_CC_KEY) {
         return maybeRedirectPan(event.channel);
     } else if (event.type === 'controller' && event.controllerType === VOLUME_CC_KEY) {

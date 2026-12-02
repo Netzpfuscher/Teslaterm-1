@@ -7,6 +7,8 @@ export interface SongTimeline {
     tempos: Array<{ms: number, bpm: number}>;
     // Notes per MIDI channel as a flat list: startMs, durationMs, note, velocity, startMs, ...
     notes: {[channel: number]: number[]};
+    // Program changes after the start per MIDI channel, sorted (the one at the start is the track's preset dropdown)
+    programs?: {[channel: number]: Array<{ms: number, program: number}>};
     // SID songs: no tempo, `bars` are whole seconds and the ruler shows times instead of bar numbers
     timeBased?: boolean;
     // SID: the tune was still playing at the end of the scan (probably loops), so the real length is unknown
@@ -30,6 +32,21 @@ function lastAtOrBefore(sorted: number[], value: number) {
         }
     }
     return result;
+}
+
+/** The program a track has at a position from the file's program changes after the start; undefined before the first */
+export function programChangeAt(timeline: SongTimeline | undefined, channel: number, ms: number) {
+    const list = timeline?.programs?.[channel];
+    if (!list) {
+        return undefined;
+    }
+    let found: {ms: number, program: number} | undefined;
+    for (const pc of list) {
+        if (pc.ms <= ms) {
+            found = pc;
+        }
+    }
+    return found;
 }
 
 /** Bar number (1-based) at a time */

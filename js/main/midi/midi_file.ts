@@ -46,6 +46,7 @@ interface MIDIStoredMixerState {
     coils?: StoredCoil[];
     cueMs?: number;
     stopMs?: number;
+    sustainOff?: number[];
 }
 
 /** Changed song settings that can be written into a MIDI file (asked first, see MidiSettingsPrompt.ts) */
@@ -145,6 +146,16 @@ function findStoredCoil(stored: StoredCoil[], coil: CoilIdentity): {entry: Store
 // itself after loading (coils connecting, defaults filled in) follows along without counting as a change.
 let savedJson: string | undefined;
 let savedAtEdit = 0;
+// The version of the notes / program changes that was loaded or last saved: another one loaded now = edited
+// (MidiEdits.ts); the versions before each edit (undo)
+let savedData: MidiData | undefined;
+const undoStack: MidiData[] = [];
+const redoStack: MidiData[] = [];
+
+function isFileEdited() {
+    return currentMidiFile !== undefined && currentMidiFile !== savedData;
+}
+const MAX_UNDO = 50;
 
 /** JSON with sorted keys and without undefined values, so equal settings always give the same text */
 function stableJson(value: any): string {
@@ -192,6 +203,7 @@ function currentStoredState(): MIDIStoredMixerState | undefined {
         cueMs: mixerData.cueMs,
         masterVolume: mixerData.masterSettings.masterSetting,
         stopMs: mixerData.stopMs,
+        sustainOff: mixerData.sustainOff,
     };
 }
 
@@ -202,12 +214,13 @@ export function getUnsavedMidiSettings(): PendingMidiSettings | undefined {
         return undefined;
     }
     const json = stableJson(state);
-    if (getSongSettingsEdits() === savedAtEdit) {
+    const fileEdited = isFileEdited();
+    if (!fileEdited && getSongSettingsEdits() === savedAtEdit) {
         // Nothing changed by hand since loading or saving
         savedJson = json;
         return undefined;
     }
-    if (json === savedJson) {
+    if (!fileEdited && json === savedJson) {
         return undefined;
     }
     return {json, midi: currentMidiFile, name: path.basename(currentMidiSource), source: currentMidiSource, state};
@@ -224,6 +237,7 @@ export async function writeMidiSettings(pending: PendingMidiSettings) {
     await fs.promises.rename(temp, pending.source);
     if (pending.source === currentMidiSource) {
         currentMidiFile = withMixer;
+        savedData = withMixer;
         setSaved(pending.json);
     }
 }
@@ -231,8 +245,83 @@ export async function writeMidiSettings(pending: PendingMidiSettings) {
 /** "Don't save": the file keeps its settings, and this is not asked again until the settings change again */
 export function dismissUnsavedMidiSettings(pending: PendingMidiSettings) {
     if (pending.source === currentMidiSource) {
+        // "Don't save": the edited version counts as the file's from now on (not asked again)
+        savedData = currentMidiFile;
         setSaved(pending.json);
     }
+}
+
+/** The loaded song with its current settings, for "Save" / "Save as" (also without changes) */
+export function currentSongForSaving(): PendingMidiSettings | undefined {
+    const state = currentStoredState();
+    if (!state) {
+        return undefined;
+    }
+    return {
+        json: stableJson(state), midi: currentMidiFile, name: path.basename(currentMidiSource), source: currentMidiSource,
+        state,
+    };
+}
+
+/** "Save as": from now on the loaded song is this file */
+export function setCurrentMidiSource(source: string) {
+    currentMidiSource = source;
+}
+
+export function getCurrentMidiSource() {
+    return currentMidiSource;
+}
+
+/** Edits of the notes / program changes: the new data replaces the loaded one (tempo map, note view, length) */
+export function replaceCurrentMidiData(data: MidiData, undoable = true) {
+    if (undoable) {
+        undoStack.push(currentMidiFile);
+        if (undoStack.length > MAX_UNDO) {
+            undoStack.shift();
+        }
+        redoStack.length = 0;
+    }
+    currentMidiFile = data;
+    currentTempoMap = new TempoMap(currentMidiFile);
+    currentTimeline = currentTempoMap.buildTimeline(currentMidiFile);
+    media_state.durationMs = currentTempoMap.durationMs;
+    sendSongTimeline();
+    ipcs.misc.updateMediaInfo();
+}
+
+/** Undoes the last edit of the notes / program changes; false if there is none */
+export function undoMidiEdit() {
+    const previous = undoStack.pop();
+    if (!previous) {
+        return false;
+    }
+    redoStack.push(currentMidiFile);
+    replaceCurrentMidiData(previous, false);
+    return true;
+}
+
+/** Redoes an undone edit; false if there is none */
+export function redoMidiEdit() {
+    const next = redoStack.pop();
+    if (!next) {
+        return false;
+    }
+    undoStack.push(currentMidiFile);
+    replaceCurrentMidiData(next, false);
+    return true;
+}
+
+export function canRedoMidiEdit() {
+    return redoStack.length > 0;
+}
+
+export function canUndoMidiEdit() {
+    return undoStack.length > 0;
+}
+
+/** Notes / program changes edited and not saved */
+export function midiFileEdited() {
+    return isFileEdited();
 }
 
 function applyMixerStateFromMIDI(state: SavedMixerState, midi: MidiData) {
@@ -245,6 +334,9 @@ function applyMixerStateFromMIDI(state: SavedMixerState, midi: MidiData) {
     }
     if (midiData.stopMs !== undefined) {
         state.stopMs = midiData.stopMs;
+    }
+    if (midiData.sustainOff !== undefined) {
+        state.sustainOff = [...midiData.sustainOff];
     }
     (midiData.channelPrograms || []).forEach((program, channel) => {
         if (program) {
@@ -421,6 +513,9 @@ export async function loadMidiFile(file: DroppedFile) {
     // What the file holds now: changes from here on are unsaved
     const loaded = currentStoredState();
     setSaved(loaded ? stableJson(loaded) : undefined);
+    savedData = currentMidiFile;
+    undoStack.length = 0;
+    redoStack.length = 0;
 }
 
 /** The first pan (CC 10) of every channel in the file */

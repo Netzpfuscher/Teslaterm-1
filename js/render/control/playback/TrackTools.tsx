@@ -1,0 +1,201 @@
+import React, {useEffect, useRef, useSyncExternalStore} from "react";
+import {IPC_CONSTANTS_TO_MAIN} from "../../../common/IPCConstantsToMain";
+import {IPC_CONSTANTS_TO_RENDERER} from "../../../common/IPCConstantsToRenderer";
+import {MidiEditRequest, MidiEditState} from "../../../common/MidiEditTypes";
+import {programChangeAt} from "../../../common/SongTimeline";
+import {processIPC} from "../../ipc/IPCProvider";
+import {Hint, Icon} from "../../TTWidgets";
+import {formatTime, isPaused, isPlaying, positionNow, ScreenModel} from "../ScreenModel";
+
+/*
+ * Track tools of the Music tab (main/midi/MidiEdits.ts): a right-click menu on a MIDI track (transpose, simplify
+ * chords, limit the notes at once, sustain pedal off, program changes), and Undo / Redo / Save / Save as with the
+ * VMS editor's hotkeys (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S).
+ */
+
+const EMPTY_STATE: MidiEditState = {available: false, canRedo: false, canUndo: false, sustainOff: [], unsaved: false};
+let editState = EMPTY_STATE;
+const listeners = new Set<() => any>();
+let listening = false;
+
+function subscribe(listener: () => any) {
+    // Not at module load: the IPC is set up later
+    if (!listening) {
+        listening = true;
+        processIPC.on(IPC_CONSTANTS_TO_RENDERER.midiEditState, (state: MidiEditState) => {
+            editState = state;
+            listeners.forEach((l) => l());
+        });
+    }
+    listeners.add(listener);
+    return () => {
+        listeners.delete(listener);
+    };
+}
+
+export function useMidiEditState() {
+    return useSyncExternalStore(subscribe, () => editState);
+}
+
+export function sendMidiEdit(request: MidiEditRequest) {
+    processIPC.send(IPC_CONSTANTS_TO_MAIN.midiEdit, request);
+}
+
+function isTyping(target: EventTarget | null) {
+    return !!(target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable="true"]');
+}
+
+/** Ctrl+S / Ctrl+Shift+S / Ctrl+Z / Ctrl+Y for the loaded MIDI file, while `active` */
+export function useMidiEditHotkeys(active: boolean) {
+    useEffect(() => {
+        if (!active) {
+            return;
+        }
+        const onKey = (ev: KeyboardEvent) => {
+            if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || document.querySelector('.modal.show')) {
+                return;
+            }
+            const key = ev.key.toLowerCase();
+            if (key === 's') {
+                ev.preventDefault();
+                sendMidiEdit({kind: ev.shiftKey ? 'saveAs' : 'save'});
+            } else if (isTyping(ev.target)) {
+                return;
+            } else if (key === 'z' && !ev.shiftKey) {
+                ev.preventDefault();
+                sendMidiEdit({kind: 'undo'});
+            } else if (key === 'y' || (key === 'z' && ev.shiftKey)) {
+                ev.preventDefault();
+                sendMidiEdit({kind: 'redo'});
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [active]);
+}
+
+/** Undo / Redo / Save / Save as, shown while there is something to undo or save */
+export function MidiFileBar() {
+    const state = useMidiEditState();
+    if (!state.available || (!state.unsaved && !state.canUndo && !state.canRedo)) {
+        return null;
+    }
+    const button = (kind: MidiEditRequest['kind'], icon: string, label: string, hint: string, enabled: boolean) =>
+        <Hint hint={hint}>
+            <button type={'button'} className={'btn btn-outline-secondary btn-sm'} disabled={!enabled}
+                onClick={() => sendMidiEdit({kind} as MidiEditRequest)}>
+                <Icon name={icon}/> {label}
+            </button>
+        </Hint>;
+    return <div className={'tt-midi-file-bar'}>
+        <span className={'tt-note'}>{state.unsaved ? 'Changes not saved into the MIDI file' : 'Saved'}</span>
+        <span className={'tt-spacer'}/>
+        {button('undo', 'arrow-counterclockwise', 'Undo', 'Undo the last track edit (Ctrl+Z)', state.canUndo)}
+        {button('redo', 'arrow-clockwise', 'Redo', 'Redo (Ctrl+Y)', state.canRedo)}
+        {button('save', 'save', 'Save', 'Save the edits and settings into the MIDI file (Ctrl+S)', state.unsaved)}
+        {button('saveAs', 'download', 'Save as…', 'Save as a new MIDI file (Ctrl+Shift+S)', true)}
+    </div>;
+}
+
+export interface TrackMenuPosition {
+    x: number;
+    y: number;
+    channel: number;
+    // Song position under the mouse (right-click on the lane), and the lane's scale
+    atMs?: number;
+    pxPerMs?: number;
+}
+
+// A right-click this close (px) to a program change marker on the lane picks that one
+const PROGRAM_PICK_PX = 8;
+
+/** The right-click menu of a MIDI track; the track is highlighted while it is open */
+export function TrackToolsMenu(props: {model: ScreenModel, at: TrackMenuPosition, pxPerMs?: number,
+    currentProgram: number | undefined, close: () => any}) {
+    const {model, at} = props;
+    const state = useMidiEditState();
+    const menu = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        const onDown = (ev: MouseEvent) => {
+            if (!menu.current?.contains(ev.target as Node)) {
+                props.close();
+            }
+        };
+        const onKey = (ev: KeyboardEvent) => ev.key === 'Escape' && props.close();
+        window.addEventListener('mousedown', onDown, true);
+        window.addEventListener('keydown', onKey);
+        return () => {
+            window.removeEventListener('mousedown', onDown, true);
+            window.removeEventListener('keydown', onKey);
+        };
+    }, []);
+    const stopped = !isPlaying(model.media) && !isPaused(model.media);
+    const position = positionNow(model.media) ?? 0;
+    const programs = model.timeline?.programs?.[at.channel] || [];
+    // The program change to remove: the one right-clicked on the lane, else the one at the play position
+    const picked = at.atMs !== undefined && props.pxPerMs ? programs.find((pc) =>
+        Math.abs(pc.ms - at.atMs) * props.pxPerMs <= PROGRAM_PICK_PX) : undefined;
+    const active = picked ?? programChangeAt(model.timeline, at.channel, position);
+    const sustainOff = state.sustainOff.includes(at.channel);
+    const run = (request: MidiEditRequest) => {
+        sendMidiEdit(request);
+        props.close();
+    };
+    const item = (label: string, request: MidiEditRequest, enabled = true, hint?: string) => {
+        const element = <button type={'button'} className={'dropdown-item'} disabled={!enabled}
+            onClick={() => run(request)}>{label}</button>;
+        return hint ? <Hint hint={hint} placement={'right'}>{element}</Hint> : element;
+    };
+    const header = (text: string) => <div className={'dropdown-header'}>{text}</div>;
+    const editHint = stopped ? undefined : 'Stop the song first';
+    // Keep the menu on the screen
+    const style: React.CSSProperties = {
+        left: Math.min(at.x, window.innerWidth - 260),
+        top: Math.min(at.y, window.innerHeight - 520),
+    };
+    return <div ref={menu} className={'dropdown-menu show tt-track-menu'} style={style} role={'menu'}
+        onContextMenu={(ev) => ev.preventDefault()}>
+        {header(`Channel ${at.channel + 1}`)}
+        {header('Transpose')}
+        <div className={'tt-track-menu-row'}>
+            {[[-12, '−12'], [-1, '−1'], [1, '+1'], [12, '+12']].map(([n, label]) =>
+                <button key={label} type={'button'} className={'btn btn-outline-secondary btn-sm'} disabled={!stopped}
+                    onClick={() => run({channel: at.channel, kind: 'transpose', semitones: n as number})}>
+                    {label}
+                </button>)}
+        </div>
+        {header('Chords')}
+        {item('Simplify chords: keep the highest note', {channel: at.channel, keep: 'highest', kind: 'simplifyChords'},
+            stopped, editHint ?? 'Notes starting together become one: the highest (usually the melody)')}
+        {item('Simplify chords: keep the lowest note', {channel: at.channel, keep: 'lowest', kind: 'simplifyChords'},
+            stopped, editHint ?? 'Notes starting together become one: the lowest (the bass)')}
+        {header('Limit to notes at once')}
+        <div className={'tt-track-menu-row'}>
+            {[1, 2, 3, 4].map((n) =>
+                <Hint key={n} hint={editHint ?? `At most ${n} note${n === 1 ? '' : 's'} at once: a new note ends ` +
+                    'the one that has been playing longest, like an instrument with that many voices'}>
+                    <button type={'button'} className={'btn btn-outline-secondary btn-sm'} disabled={!stopped}
+                        onClick={() => run({channel: at.channel, kind: 'limitVoices', voices: n})}>{n}</button>
+                </Hint>)}
+        </div>
+        <div className={'dropdown-divider'}/>
+        {item((sustainOff ? '✓ ' : '') + 'Ignore the sustain pedal', {channel: at.channel, kind: 'sustainOff',
+            off: !sustainOff}, true, 'The sustain pedal (CC 64) of this track is not sent to the coils. Saved with ' +
+            'the song like the other settings.')}
+        <div className={'dropdown-divider'}/>
+        {header('Program changes')}
+        {item(`Add a program change at ${formatTime(position)}`, {channel: at.channel, kind: 'programAt', ms: position,
+            program: props.currentProgram ?? 0}, stopped && position > 0,
+            !stopped ? 'Stop the song first' : position <= 0 ? 'Go to a position after the start first (the ' +
+                'start is the preset dropdown)' : 'Adds a program change here; choose its program with the ' +
+                'preset dropdown while the play position is after it')}
+        {item(active ? `Remove the program change at ${formatTime(active.ms)} (P${active.program + 1})` :
+            'Remove the program change here', {channel: at.channel, kind: 'removeProgram', ms: active?.ms},
+            stopped && !!active, editHint ?? (active ? 'From there on the program before it applies' :
+                'No program change at or before the play position'))}
+        {item(`Remove all program changes (${programs.length})`, {channel: at.channel, kind: 'removeProgram'},
+            stopped && programs.length > 0, editHint ?? 'The preset dropdown applies to the whole song then')}
+        <div className={'dropdown-divider'}/>
+        {item('Undo', {kind: 'undo'}, state.canUndo && stopped)}
+    </div>;
+}

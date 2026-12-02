@@ -14,6 +14,14 @@ interface TimedEvent {
 
 // Events within this time of each other are sent together
 const SCHEDULE_SLACK_MS = 1;
+
+// Program changes at the very start of a song: the track's sound preset dropdown decides instead (later ones play as
+// they are in the file, see MidiRedirector.ts)
+const startProgramChanges = new WeakSet<MidiEvent>();
+
+export function isStartProgramChange(event: MidiEvent) {
+    return startProgramChanges.has(event);
+}
 // Not sent again when jumping: the panic CCs (all sound off, reset all controllers, all notes off) would reset the
 // channel on the UD3 again after its state was sent
 const NOT_CHASED_CCS = new Set([120, 121, 123]);
@@ -67,6 +75,9 @@ export class MidiPlayer {
                 // Tempo is handled by the tempo map
                 if (event.type !== 'setTempo') {
                     events.push({event, ms: 0, order: order++, tick});
+                }
+                if (event.type === 'programChange' && tick === 0) {
+                    startProgramChanges.add(event);
                 }
             }
         }
