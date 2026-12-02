@@ -1,4 +1,5 @@
-import React, {useEffect, useState} from "react";
+import React, {useContext, useEffect, useState} from "react";
+import {UIConfigContext} from "../Contexts";
 import {Dropdown} from "react-bootstrap";
 import {ColorPalette, MainView} from "../../common/UIConfig";
 import {TTDropdown} from "../TTDropdown";
@@ -95,6 +96,9 @@ function killedReasonText(killed: CoilInfo[]) {
 
 export function TopBar(props: TopBarProps) {
     const {model} = props;
+    // Live mode needs a MIDI input: the MIDI devices of this computer or network MIDI (advanced options)
+    const config = useContext(UIConfigContext);
+    const liveInputs = !!config?.advancedOptions.enableMIDIInput || !!config?.advancedOptions.midiOptions.runMidiServer;
     const [modeMessage, setModeMessage] = useState(false);
     const [viewMessage, setViewMessage] = useState(false);
     const killed = model.coils.filter((c) => isConnected(c) && c.ud.killBitSet);
@@ -188,8 +192,9 @@ export function TopBar(props: TopBarProps) {
         <div className={'tt-seg'} role={'group'} aria-label={'Mode'}>
             {modeButton('music', 'music-note-beamed', 'Music', 'Music mode: play MIDI and SID files')}
             {modeButton('tr', 'activity', 'TR', 'TR mode: the coils fire at a fixed frequency (transient mode)')}
-            {modeButton('live', 'keyboard', 'Live', 'Live mode: play from a MIDI keyboard or program on this ' +
-                'computer, mixed per channel; songs don\'t play meanwhile')}
+            {(liveInputs || model.mode === 'live') && modeButton('live', 'keyboard', 'Live', 'Live mode: play from ' +
+                'a MIDI keyboard or program on this computer (or network MIDI), mixed per channel; songs don\'t play ' +
+                'meanwhile')}
         </div>
         {modeMessage && <span className={'tt-inline-msg'}>Stop playback/TR before switching mode</span>}
         <div className={'tt-spacer'}/>

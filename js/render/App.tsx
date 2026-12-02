@@ -13,6 +13,7 @@ import {processIPC} from "./ipc/IPCProvider";
 import {useIPCListener} from "./TTComponent";
 import {VmsEditorScreen} from "./vms/editor/VmsEditorScreen";
 import {AppQuestionHost} from "./AppQuestionHost";
+import {currentPlayMode} from "./control/MainScreen";
 
 export enum TopScreen {
     connect,
@@ -88,6 +89,7 @@ export function App() {
                 return <FlightRecordingScreen close={() => setScreen(TopScreen.connect)}/>;
             case TopScreen.vms_edit:
                 return <VmsEditorScreen
+                    live={currentPlayMode() === 'live'}
                     exit={() => setScreen(coils.length > 0 ? TopScreen.control : TopScreen.connect)}
                     canSend={coils.length > 0}
                 />;

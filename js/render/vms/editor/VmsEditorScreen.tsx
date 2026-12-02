@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from "react";
-import {Dropdown, Overlay, Popover} from "react-bootstrap";
+import {Dropdown, Modal, Overlay, Popover} from "react-bootstrap";
 import {webUtils} from "electron";
 import {IPC_CONSTANTS_TO_MAIN} from "../../../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER, VMSSessionState} from "../../../common/IPCConstantsToRenderer";
@@ -26,6 +26,8 @@ export interface VmsEditorScreenProps {
     exit: () => any;
     // Coils are connected: leaving the editor sends changes to them
     canSend: boolean;
+    // Opened from Live mode: a note that editing is not live
+    live?: boolean;
 }
 
 // Edits go to the main process after this long without further changes (it keeps the session presets, for the
@@ -109,6 +111,7 @@ function IssueChip(props: {issues: Issue[], onPick: (issue: Issue) => any}) {
 
 /** VMS preset editor (docs 04): programs, note ranges, block graph and inspector */
 export function VmsEditorScreen(props: VmsEditorScreenProps) {
+    const [liveNote, setLiveNote] = useState(!!props.live);
     const [programs, setPrograms] = useState<FullVMSData>(builtInDefaultMap);
     // The session presets in the main process (file name, saved state); the editor works on `programs`
     const [session, setSession] = useState<VMSSessionState>();
@@ -373,6 +376,21 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
     const programTitle = (i: number) => `${i + 1} · ${programs[i].name || 'Unnamed'}`;
 
     return <div className={'tt-vms'} ref={mainRef}>
+        <Modal show={liveNote} onHide={() => setLiveNote(false)} centered>
+            <Modal.Header>
+                <Modal.Title>Editing is not live</Modal.Title>
+            </Modal.Header>
+            <Modal.Body>
+                Live mode is on, but changes here don't reach the coils while you edit: they get the presets when you
+                go back to Teslaterm (only coils that don't have them yet, to spare their flash memory). The preview
+                in the editor plays the changes right away.
+            </Modal.Body>
+            <Modal.Footer>
+                <button type={'button'} className={'btn btn-primary'} autoFocus onClick={() => setLiveNote(false)}>
+                    OK
+                </button>
+            </Modal.Footer>
+        </Modal>
         <div className={'tt-vms-bar'}>
             <Icon name={'sliders2-vertical'} className={'tt-vms-logo'}/>
             <Hint placement={'bottom'} hint={(session?.path ? `File: ${session.path}. ` : 'Not saved to a file. ') +

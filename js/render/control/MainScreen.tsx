@@ -83,6 +83,13 @@ export function isTyping(target: EventTarget | null) {
     return !!el.closest('input, textarea, select, [contenteditable="true"], .xterm');
 }
 
+let lastPlayMode: PlayMode = 'music';
+
+/** The play mode of the main screen (also while another screen, e.g. the VMS editor, is shown) */
+export function currentPlayMode() {
+    return lastPlayMode;
+}
+
 export function MainScreen(props: MainScreenProps) {
     const coils = useCoilInfos(props.coils);
     const single = props.coils.length === 1;
@@ -96,8 +103,10 @@ export function MainScreen(props: MainScreenProps) {
         return result;
     });
 
-    const [mode, setMode] = useState<PlayMode>('music');
+    // Kept while the main screen is away (VMS editor), so Live / TR mode is still on when coming back
+    const [mode, setMode] = useState<PlayMode>(() => lastPlayMode);
     useEffect(() => {
+        lastPlayMode = mode;
         // Live mode plays like Music mode (duty faders)
         actions.setPlayMode(mode === 'tr' ? 'tr' : 'music');
         actions.setLiveMode(mode === 'live');

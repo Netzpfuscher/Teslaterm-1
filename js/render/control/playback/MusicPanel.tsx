@@ -12,7 +12,14 @@ import {HoldButton, isKeyboardClick, useWheel} from "../Controls";
 import {twinHost} from "../../preview/TwinHost";
 import {MediaState} from "../../../common/IPCConstantsToRenderer";
 import {barAt, bpmAt, programChangeAt} from "../../../common/SongTimeline";
-import {MidiFileBar, sendMidiEdit, TrackMenuPosition, TrackToolsMenu, useMidiEditHotkeys} from "./TrackTools";
+import {
+    MidiFileBar,
+    sendMidiEdit,
+    TrackMenuPosition,
+    TrackToolsMenu,
+    useMidiEditHotkeys,
+    useMidiEditState,
+} from "./TrackTools";
 import {formatTime, isPaused, isPlaying, positionNow, ScreenModel, useTicker} from "../ScreenModel";
 import {SeekBar} from "./SeekBar";
 import {
@@ -634,6 +641,7 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
     const midiChannel = !props.isSid && !live && typeof track.id === 'number' ? track.id : undefined;
     // Track tools menu (right-click), and the program at the play position (program changes after the start)
     const [menu, setMenu] = useState<TrackMenuPosition>();
+    const editState = useMidiEditState();
     const stopped = !isPlaying(model.media) && !isPaused(model.media);
     const activeChange = midiChannel !== undefined ?
         programChangeAt(model.timeline, midiChannel, positionNow(model.media) ?? 0) : undefined;
@@ -712,6 +720,10 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
                 {!noise && !live && <span className={'tt-track-sub'}>
                     {props.isSid ? 'SID voice' : `Channel ${(track.id as number) + 1}`}
                 </span>}
+                {midiChannel !== undefined && editState.sustainOff.includes(midiChannel) &&
+                    <Hint hint={'The sustain pedal of this track is ignored (right-click the track to change it)'}>
+                        <span className={'tt-track-flag'}>No sustain</span>
+                    </Hint>}
                 {noise && <span className={'tt-track-sub'}>not a real channel, applies to all voices</span>}
                 {!props.isSid && programs.length > 0 && <Hint hint={programHint}>
                     <select
@@ -1086,7 +1098,7 @@ export function MusicPanel(props: MusicPanelProps) {
                 }
             })}
             {overlayList && railButton(
-                'music-note-list', `List ${model.songs.songs.length}`, 'Show the playlist', () => setListOpen(!listOpen),
+                'music-note-list', 'List', 'Show the playlist', () => setListOpen(!listOpen),
                 listOpen,
             )}
             {railButton('folder2-open', 'Open', 'Open MIDI or SID files (adds them to the playlist)', openFiles)}

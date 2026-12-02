@@ -970,6 +970,10 @@
 .tt-track-line > .tt-hint-anchor:has(.tt-program) { flex-shrink: 1; min-width: 90px; }
 .tt-track-line .tt-program.form-select { max-width: 100%; }
 .tt-track-sub { font-size: 12px; color: var(--tt-muted); }
+.tt-track-flag {
+    font-size: 11px; padding: 0 6px; border-radius: 8px; white-space: nowrap;
+    color: var(--tt-accent-text); border: 1px solid var(--tt-accent);
+}
 
 .tt-program.form-select {
     width: auto;
