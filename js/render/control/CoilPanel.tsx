@@ -11,12 +11,13 @@ import {CoilInfo, coilColor, coilName, isArmed, isConnected} from "./CoilModel";
 import {StatusPill} from "./Controls";
 import {QCWControls} from "./qcw/QCWControls";
 import {QuickSettingsPanel} from "./QuickSettings";
+import {SignalStateTab} from "./SignalStateTab";
 import {ScreenModel} from "./ScreenModel";
 import {Oscilloscope} from "./scope/Oscilloscope";
 import {Terminal} from "./Terminal";
 import {UD3Config} from "./UD3Config";
 
-type SubTab = 'scope' | 'console' | 'quick' | 'qcw';
+type SubTab = 'scope' | 'console' | 'signals' | 'quick' | 'qcw';
 
 export interface CoilPanelProps {
     model: ScreenModel;
@@ -135,6 +136,7 @@ export function CoilPanel(props: CoilPanelProps) {
         <div className={'tt-subtabs'}>
             {subTab('scope', 'graph-up', 'Scope')}
             {subTab('console', 'terminal', 'Console')}
+            {subTab('signals', 'activity', 'Signals')}
             {subTab('quick', 'sliders2', 'Quick settings')}
             {coil.ud.isQCW && subTab('qcw', 'sliders', 'QCW')}
             <span className={'tt-spacer'}/>
@@ -162,6 +164,9 @@ export function CoilPanel(props: CoilPanelProps) {
                     <PoppedOutNote what={'The console'} bringBack={() => setConsoleOut(false)}/> :
                     terminal}
             </div>
+            {sub === 'signals' && <div className={'tt-coil-signals'}>
+                <SignalStateTab coil={coil.id} active={connected && props.visible}/>
+            </div>}
             {scopeOut && <PopOutWindow
                 title={`Scope · ${coilName(coil)}`}
                 width={960}

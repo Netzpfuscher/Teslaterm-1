@@ -2155,3 +2155,105 @@ body {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+/* ── Hardware signal state tab ─────────────────────────────────────────── */
+.tt-coil-signals {
+    min-height: 0;
+    overflow: auto;
+    padding: 12px;
+}
+
+.tt-signal-state {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.tt-signal-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    color: var(--tt-text);
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.tt-signal-group h4 {
+    margin: 0 0 7px;
+    color: var(--tt-muted);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+}
+
+.tt-signal-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 8px;
+}
+
+.tt-signal-card {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--tt-border);
+    border-radius: 10px;
+    background: var(--tt-surface-2);
+}
+
+.tt-signal-card.tt-signal-on {
+    border-color: color-mix(in srgb, var(--tt-accent) 55%, var(--tt-border));
+    background: color-mix(in srgb, var(--tt-accent) 9%, var(--tt-surface-2));
+}
+
+.tt-signal-name {
+    overflow: hidden;
+    color: var(--tt-muted);
+    font-size: 10px;
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tt-signal-value {
+    color: var(--tt-text);
+    font-size: 19px;
+    font-weight: 750;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+}
+
+.tt-signal-binary .tt-signal-value {
+    color: var(--tt-muted);
+    font-size: 13px;
+    letter-spacing: 0.08em;
+}
+
+.tt-signal-on .tt-signal-value {
+    color: var(--tt-accent);
+}
+
+.tt-signal-unit {
+    margin-left: 4px;
+    color: var(--tt-muted);
+    font-size: 11px;
+    font-weight: 500;
+}
+
+.tt-signal-range {
+    color: var(--tt-muted);
+    font-size: 9px;
+    font-variant-numeric: tabular-nums;
+}
+
+.tt-signal-error {
+    margin: 12px;
+    padding: 12px;
+    border: 1px solid color-mix(in srgb, var(--tt-danger) 45%, var(--tt-border));
+    border-radius: 10px;
+    color: var(--tt-danger);
+    background: color-mix(in srgb, var(--tt-danger) 8%, transparent);
+}

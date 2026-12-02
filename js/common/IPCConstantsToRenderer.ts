@@ -7,6 +7,7 @@ import {SongTimeline} from "./SongTimeline";
 import {TTConfig} from "./TTConfig";
 import {SyncedUIConfig} from "./UIConfig";
 import {FullVMSData} from "./vms/VMS";
+import {SignalStatePayload} from "./SignalTypes";
 import {StereoSettings} from "./Stereo";
 import {SurfaceAction} from "./SurfaceTypes";
 
@@ -45,6 +46,10 @@ export const IPC_CONSTANTS_TO_RENDERER = {
     preview: {
         state: makeKey<PreviewSyncState>('preview-state'),
         twin: makeKey<TwinMessage>('preview-twin'),
+    },
+    signals: {
+        // Live signal metadata and values for an open signal-state view
+        state: makeKey<SignalStatePayload>('signals-state'),
     },
     vms: {
         // The session's VMS presets (what the editor shows, and what the coils are assumed to hold)

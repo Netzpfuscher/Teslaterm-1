@@ -90,6 +90,11 @@ export const IPC_CONSTANTS_TO_MAIN = {
         // "Retry now" on the upload banner (disarms an armed coil first)
         retryUpload: makeKey<CoilID>('vms-retry-upload'),
     },
+    signals: {
+        // A signal-state view opened/closed for this coil
+        start: makeKey<CoilID>('signals-start'),
+        stop: makeKey<CoilID>('signals-stop'),
+    },
     preview: {
         // All coils in preview back to firing
         allBackToCoils: makeKey<undefined>('preview-all-back'),
