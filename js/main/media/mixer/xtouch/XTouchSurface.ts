@@ -263,10 +263,6 @@ export class XTouchSurface {
         if (!fader) {
             return {bottom: '', color: 'off', mute: false, rec: false, solo: false, top: ''};
         }
-        if (this.touched[strip]) {
-            // Touched: the fader's value, as long as it is held
-            flash = `${Math.round(fader.volume.volumePercent)} %`.padStart(6);
-        }
         const key = fader.key;
         if (bank.kind === 'coils') {
             const coil = key.coil;
@@ -575,8 +571,8 @@ export class XTouchSurface {
         }
         const fader = this.stripFader(index);
         if (fader) {
+            // The value shows on the timecode display while the fader is touched
             this.mixer.updateVolume(fader.key, {volumePercent}, true);
-            this.flash(index, `${Math.round(volumePercent)} %`.padStart(6));
         }
     }
 
@@ -593,11 +589,6 @@ export class XTouchSurface {
                 this.sentFaders[index] = undefined;
                 if (index === MASTER_FADER) {
                     this.masterIgnoredUntilRelease = false;
-                }
-            } else if (index < STRIPS) {
-                const fader = this.stripFader(index);
-                if (fader) {
-                    this.flash(index, `${Math.round(fader.volume.volumePercent)} %`.padStart(6));
                 }
             }
             return;

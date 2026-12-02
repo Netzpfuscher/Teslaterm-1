@@ -8,7 +8,7 @@ import {Hint, Icon} from "../TTWidgets";
 
 /**
  * Asked when a coil connects that may hold other VMS presets than Teslaterm's (docs 04: Teslaterm assumes the coils
- * hold its presets). The UD3 can't send its presets back yet, so "load from the UD3" waits for the firmware.
+ * hold its presets): either Teslaterm's presets go to the coil, or the coil's presets are read and become Teslaterm's.
  */
 export function VMSSyncDialog() {
     const [questions, setQuestions] = useState<VMSSyncQuestion[]>([]);
@@ -16,11 +16,16 @@ export function VMSSyncDialog() {
         ...old.filter((q) => q.coil !== question.coil), question,
     ]));
     const current = questions[0];
-    const answer = (send: boolean) => {
-        processIPC.send(IPC_CONSTANTS_TO_MAIN.vms.syncAnswer, [current.coil, send]);
+    const answer = (what: 'send' | 'load') => {
+        if (what === 'send') {
+            processIPC.send(IPC_CONSTANTS_TO_MAIN.vms.syncAnswer, [current.coil, true]);
+        } else {
+            processIPC.send(IPC_CONSTANTS_TO_MAIN.vms.loadFromCoil, current.coil);
+        }
         setQuestions((old) => old.slice(1));
     };
-    return <Modal show={!!current} onHide={() => answer(false)} centered>
+    // One of the two answers is needed: no closing without one
+    return <Modal show={!!current} centered backdrop={'static'} keyboard={false}>
         {current && <>
             <Modal.Header>
                 <Modal.Title>VMS presets on {current.coilName}</Modal.Title>
@@ -38,18 +43,13 @@ export function VMSSyncDialog() {
                 </p>
             </Modal.Body>
             <Modal.Footer>
-                <Hint hint={'Needs a firmware feature: the UD3 can\'t send its presets to Teslaterm yet (on the ' +
-                    'firmware to-do list)'}>
-                    <button type={'button'} className={'btn btn-outline-secondary'} disabled>
+                <Hint hint={'Read the presets stored on the coil: they become Teslaterm\'s presets (the sound preset ' +
+                    'list, the PC preview and the VMS editor use them)'}>
+                    <button type={'button'} className={'btn btn-outline-secondary'} onClick={() => answer('load')}>
                         <Icon name={'download'}/> Load from the UD3
                     </button>
                 </Hint>
-                <Hint hint={'Leave the presets on the coil as they are. Teslaterm asks again at the next connect.'}>
-                    <button type={'button'} className={'btn btn-outline-secondary'} onClick={() => answer(false)}>
-                        Keep the coil's presets
-                    </button>
-                </Hint>
-                <button type={'button'} className={'btn btn-primary'} onClick={() => answer(true)}>
+                <button type={'button'} className={'btn btn-primary'} onClick={() => answer('send')}>
                     <Icon name={'upload'}/> Send Teslaterm's presets
                 </button>
             </Modal.Footer>
