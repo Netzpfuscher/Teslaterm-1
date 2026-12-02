@@ -249,8 +249,10 @@ export class XTouchSurface {
             top: fader.title,
         };
         if (typeof channel !== 'number') {
-            // SID noise
+            // SID noise and Hypervoice: the fader is the noise volume, Mute switches Hypervoice off
             content.color = 'white';
+            content.mute = fader.volume.muted;
+            content.bottom = flash ?? (fader.volume.muted ? 'HV off' : 'HV on');
             return content;
         }
         if (this.mode() === 'pan') {
@@ -641,7 +643,7 @@ export class XTouchSurface {
         const key = fader.key;
         if (bank.kind === 'coils') {
             this.sendAction({coil: key.coil, kind: 'toggle', what});
-        } else if (bank.kind === 'coilChannels' && what === 'mute') {
+        } else if ((bank.kind === 'coilChannels' || key.channel === 'sidSpecial') && what === 'mute') {
             this.mixer.updateVolume(key, {muted: !fader.volume.muted}, true);
         } else if (typeof key.channel === 'number') {
             this.sendAction({kind: 'toggle', track: String(key.channel), what});

@@ -607,7 +607,7 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
     const anySolo = [...props.trackUI.values()].some((t) => t.solo);
     const audible = !ui.muted && (!anySolo || ui.solo);
     const noise = track.id === 'sidSpecial';
-    const routedCoils = model.coils.filter((c) => !(track.perCoil[c.id] || DEFAULT_VOLUME).muted);
+    const routedCoils = noise ? [] : model.coils.filter((c) => !(track.perCoil[c.id] || DEFAULT_VOLUME).muted);
     const programs = config?.midiPrograms || [];
     const lane = props.view && model.timeline && typeof track.id === 'number' ? <NoteLane
         timeline={model.timeline}
@@ -618,7 +618,8 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
     return <div className={'tt-track' + (audible || noise ? '' : ' tt-track-silent') + (lane ? ' tt-track-with-lane' : '')}>
         <div className={'tt-track-main'}>
         <div className={'tt-track-buttons'}>
-            <Hint hint={noise ? 'The noise channel can only be turned down, not muted' : 'Mute this track'}>
+            <Hint hint={noise ? 'The noise channel can only be turned down (Hypervoice has its own row below)' :
+                'Mute this track'}>
                 <button
                     type={'button'}
                     className={'tt-mini' + (ui.muted ? ' tt-mini-warn' : '')}
@@ -659,40 +660,7 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
                     </select>
                 </Hint>}
             </div>
-            {model.coils.length > 1 && !noise && <div className={'tt-track-line'}>
-                <TTDropdown
-                    title={'Coils'}
-                    variant={'outline-secondary'}
-                    className={'tt-route-btn'}
-                    menuMinWidth={200}
-                    ariaLabel={'Choose the coils this track plays on'}
-                >
-                    {model.coils.map((coil) => {
-                        const on = !(track.perCoil[coil.id] || DEFAULT_VOLUME).muted;
-                        return <Dropdown.Item
-                            as={'button'}
-                            key={coil.id}
-                            onClick={(ev) => {
-                                ev.preventDefault();
-                                actions.setVolume({coil: coil.id, channel: track.id}, {muted: on});
-                            }}
-                        >
-                            <span
-                                className={'tt-check' + (on ? ' tt-check-on' : '')}
-                                style={{borderColor: coilColor(coil.index), background: on ? coilColor(coil.index) : ''}}
-                            />
-                            {coilName(coil)}
-                            <span className={'tt-muted-note'}>{model.status(coil).ready ? '' : model.status(coil).label}</span>
-                        </Dropdown.Item>;
-                    })}
-                </TTDropdown>
-                {routedCoils.map((coil) => <Hint key={coil.id} hint={`Plays on ${coilName(coil)}`}>
-                    <span className={'tt-coil-chip'} style={{background: coilColor(coil.index)}}>
-                        {coilShort(coil, model.coils)}
-                    </span>
-                </Hint>)}
-                {routedCoils.length === 0 && <span className={'tt-pill-note'}>plays on no coil</span>}
-            </div>}
+            {!noise && <CoilRouting model={model} track={track}/>}
         </div>
         {!props.isSid && <Knob
             value={(track.pan ?? 64) - 64}
@@ -716,6 +684,84 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
         />
         </div>
         {lane}
+    </div>;
+}
+
+/**
+ * The coils a track plays on (with more than one coil connected): a dropdown with a tick per coil, and a chip for every
+ * coil it plays on. Also for SID voices and Hypervoice. Not playing on a coil = muted on that coil.
+ */
+function CoilRouting(props: {model: ScreenModel, track: TrackInfo, what?: string}) {
+    const {model, track} = props;
+    if (model.coils.length < 2) {
+        return null;
+    }
+    const routedCoils = model.coils.filter((c) => !(track.perCoil[c.id] || DEFAULT_VOLUME).muted);
+    return <div className={'tt-track-line'}>
+        <TTDropdown
+            title={'Coils'}
+            variant={'outline-secondary'}
+            className={'tt-route-btn'}
+            menuMinWidth={200}
+            ariaLabel={`Choose the coils ${props.what ?? 'this track plays'} on`}
+        >
+            {model.coils.map((coil) => {
+                const on = !(track.perCoil[coil.id] || DEFAULT_VOLUME).muted;
+                return <Dropdown.Item
+                    as={'button'}
+                    key={coil.id}
+                    onClick={(ev) => {
+                        ev.preventDefault();
+                        actions.setVolume({coil: coil.id, channel: track.id}, {muted: on});
+                    }}
+                >
+                    <span
+                        className={'tt-check' + (on ? ' tt-check-on' : '')}
+                        style={{borderColor: coilColor(coil.index), background: on ? coilColor(coil.index) : ''}}
+                    />
+                    {coilName(coil)}
+                    <span className={'tt-muted-note'}>{model.status(coil).ready ? '' : model.status(coil).label}</span>
+                </Dropdown.Item>;
+            })}
+        </TTDropdown>
+        {routedCoils.map((coil) => <Hint key={coil.id} hint={`${props.what ?? 'Plays'} on ${coilName(coil)}`}>
+            <span className={'tt-coil-chip'} style={{background: coilColor(coil.index)}}>
+                {coilShort(coil, model.coils)}
+            </span>
+        </Hint>)}
+        {routedCoils.length === 0 && <span className={'tt-pill-note'}>{props.what ? 'on no coil' : 'plays on no coil'}</span>}
+    </div>;
+}
+
+/**
+ * SID songs: Hypervoice as a channel of its own (lets a coil play more than one SID voice at once). Mute = Hypervoice
+ * off; per coil with the coil selector. It is the "muted" part of the SID's special channel (the volume is the noise).
+ */
+function HypervoiceRow(props: {model: ScreenModel, track: TrackInfo}) {
+    const {model, track} = props;
+    const off = track.volume.muted;
+    return <div className={'tt-track' + (off ? ' tt-track-silent' : '')}>
+        <div className={'tt-track-main'}>
+            <div className={'tt-track-buttons'}>
+                <Hint hint={off ? 'Hypervoice is off: each coil plays one SID voice at a time. Click to switch it on.' :
+                    'Mute Hypervoice: each coil then plays only one SID voice at a time'}>
+                    <button
+                        type={'button'}
+                        className={'tt-mini' + (off ? ' tt-mini-warn' : '')}
+                        aria-label={'Mute Hypervoice'}
+                        aria-pressed={off}
+                        onClick={() => actions.setVolume({channel: 'sidSpecial'}, {muted: !off})}
+                    >M</button>
+                </Hint>
+            </div>
+            <div className={'tt-track-info'}>
+                <div className={'tt-track-line'}>
+                    <span className={'tt-track-name'}>Hypervoice</span>
+                    <span className={'tt-track-sub'}>{off ? 'off' : 'more than one SID voice per coil'}</span>
+                </div>
+                <CoilRouting model={model} track={track} what={'Hypervoice is on'}/>
+            </div>
+        </div>
     </div>;
 }
 
@@ -876,14 +922,6 @@ function TrackList(props: MusicPanelProps) {
                     </select>
                 </label>
             </Hint>}
-            <Hint hint={'Hypervoice lets a coil play more than one SID voice at once'}>
-                <button
-                    type={'button'}
-                    className={'tt-chip-btn' + (!sidSettings.muted ? ' tt-chip-btn-accent' : '')}
-                    aria-pressed={!sidSettings.muted}
-                    onClick={() => actions.setVolume({channel: 'sidSpecial'}, {muted: !sidSettings.muted})}
-                >{sidSettings.muted ? 'Hypervoice off' : 'Hypervoice on'}</button>
-            </Hint>
         </div>}
         <div className={'tt-track-head'}>
             <div className={'tt-track-head-main'}>
@@ -903,6 +941,8 @@ function TrackList(props: MusicPanelProps) {
             isSid={isSid}
             view={lanes ? view : undefined}
         />)}
+        {isSid && model.mixer.tracks.filter((t) => t.id === 'sidSpecial').map((track) =>
+            <HypervoiceRow key={'hypervoice'} model={model} track={track}/>)}
         {lanes && <CueLine media={model.media} view={view} lanes={ruler}/>}
         {lanes && <CueLine media={model.media} view={view} lanes={ruler} stop/>}
         {lanes && <Playhead
