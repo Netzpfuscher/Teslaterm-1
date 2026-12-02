@@ -75,24 +75,28 @@ export function useMidiEditHotkeys(active: boolean) {
 }
 
 /** Undo / Redo / Save / Save as, shown while there is something to undo or save */
-export function MidiFileBar() {
+/**
+ * Undo, redo, save and save as for the MIDI file, in the transport bar right after the time (2 x 2). Always there (disabled when
+ * there is nothing to do), so nothing moves when the first change is made; Save is highlighted while there are
+ * unsaved changes.
+ */
+export function MidiFileTools() {
     const state = useMidiEditState();
-    if (!state.available || (!state.unsaved && !state.canUndo && !state.canRedo)) {
-        return null;
-    }
-    const button = (kind: MidiEditRequest['kind'], icon: string, label: string, hint: string, enabled: boolean) =>
+    const button = (kind: MidiEditRequest['kind'], icon: string, label: string, hint: string, enabled: boolean,
+                    accent = false) =>
         <Hint hint={hint}>
-            <button type={'button'} className={'btn btn-outline-secondary btn-sm'} disabled={!enabled}
+            <button type={'button'} className={'tt-file-btn' + (accent ? ' tt-file-btn-accent' : '')}
+                aria-label={label} disabled={!state.available || !enabled}
                 onClick={() => sendMidiEdit({kind} as MidiEditRequest)}>
-                <Icon name={icon}/> {label}
+                <Icon name={icon}/>
             </button>
         </Hint>;
-    return <div className={'tt-midi-file-bar'}>
-        <span className={'tt-note'}>{state.unsaved ? 'Changes not saved into the MIDI file' : 'Saved'}</span>
-        <span className={'tt-spacer'}/>
+    return <div className={'tt-file-tools'} role={'group'} aria-label={'MIDI file'}>
         {button('undo', 'arrow-counterclockwise', 'Undo', 'Undo the last track edit (Ctrl+Z)', state.canUndo)}
         {button('redo', 'arrow-clockwise', 'Redo', 'Redo (Ctrl+Y)', state.canRedo)}
-        {button('save', 'save', 'Save', 'Save the edits and settings into the MIDI file (Ctrl+S)', state.unsaved)}
+        {button('save', 'save', 'Save', state.unsaved ?
+            'Changes not saved yet: save the edits and settings into the MIDI file (Ctrl+S)' :
+            'Nothing to save: the MIDI file has all edits and settings (Ctrl+S)', state.unsaved, state.unsaved)}
         {button('saveAs', 'download', 'Save as…', 'Save as a new MIDI file (Ctrl+Shift+S)', true)}
     </div>;
 }

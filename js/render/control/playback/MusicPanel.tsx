@@ -13,7 +13,7 @@ import {twinHost} from "../../preview/TwinHost";
 import {MediaState} from "../../../common/IPCConstantsToRenderer";
 import {barAt, bpmAt, programChangeAt} from "../../../common/SongTimeline";
 import {
-    MidiFileBar,
+    MidiFileTools,
     PresetOffer,
     sendMidiEdit,
     TrackMenuPosition,
@@ -478,6 +478,7 @@ function Transport(props: {model: ScreenModel}) {
             ><Icon name={'repeat'}/></button>
         </Hint>
         <div className={'tt-time'}>{formatTime(position)}</div>
+        {media.type === MediaFileType.midi && !props.model.showMode && <MidiFileTools/>}
         <div className={'tt-time-info'}>
             <div>
                 / {formatTime(media.durationMs)}{media.durationOpenEnded && <Hint hint={'The tune was still ' +
@@ -1145,7 +1146,6 @@ export function MusicPanel(props: MusicPanelProps) {
                 <TrackList {...props}/>
             </> : hasSong ? <>
                 <Transport model={model}/>
-                {model.media.type === MediaFileType.midi && !model.showMode && <MidiFileBar/>}
                 {model.media.type === MediaFileType.midi &&
                     <PresetOffer model={model} programs={config?.midiPrograms || []}/>}
                 <TrackList {...props}/>
