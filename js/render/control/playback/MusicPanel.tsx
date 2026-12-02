@@ -5,7 +5,7 @@ import {DEFAULT_VOLUME, EndOfSongMode, TrackInfo} from "../../../common/MixerTyp
 import {UIConfigContext} from "../../Contexts";
 import {FileUploadIPC} from "../../ipc/FileUpload";
 import {TTDropdown} from "../../TTDropdown";
-import {Hint, Icon, ResizeHandle, useStoredState} from "../../TTWidgets";
+import {Hint, Icon, ResizeHandle, useConfirm, useStoredState} from "../../TTWidgets";
 import {actions} from "../Actions";
 import {coilColor, coilName, coilShort} from "../CoilModel";
 import {HoldButton, isKeyboardClick} from "../Controls";
@@ -95,9 +95,55 @@ interface SongDrag {
     settling?: boolean;
 }
 
+/**
+ * A song name cut to the space it has: the full name as a hint, and it scrolls through slowly while the pointer is on
+ * it (and back), so long names can be read.
+ */
+export function SongName(props: {name: string, className?: string, hint?: string}) {
+    const outer = useRef<HTMLSpanElement>(null);
+    const [shift, setShift] = useState(0);
+    const measure = () => {
+        const el = outer.current;
+        setShift(el ? Math.max(0, el.scrollWidth - el.clientWidth) : 0);
+    };
+    const style = shift > 0 ? {
+        '--tt-marquee-shift': `-${shift}px`,
+        // About 40 px per second, plus the pauses at both ends
+        animationDuration: `${(2.5 + shift / 40).toFixed(1)}s`,
+    } as React.CSSProperties : undefined;
+    // The size class goes on the hint's wrapper (the flex item); the marquee fills it
+    return <Hint hint={props.hint ?? props.name} className={props.className}>
+        <span
+            ref={outer}
+            className={'tt-marquee'}
+            onMouseEnter={measure}
+            onMouseLeave={() => setShift(0)}
+        >
+            <span className={shift > 0 ? 'tt-marquee-run' : undefined} style={style}>{props.name}</span>
+        </span>
+    </Hint>;
+}
+
 export function Playlist(props: {model: ScreenModel, openFiles: () => any, overlay?: boolean, layout?: PlaylistLayout}) {
     const {songs} = props.model;
     const {layout} = props;
+    const [confirmDialog, ask] = useConfirm();
+    const clearAll = async () => {
+        const ok = await ask({
+            body: <>
+                <p>Remove all {songs.songs.length} songs from the playlist?</p>
+                {isPlaying(props.model.media) && <p>The song that is playing now stops.</p>}
+                <p className={'tt-note'}>The songs' settings (volumes, cue and stop points, …) are kept and come back
+                    when you add them again.</p>
+            </>,
+            confirmLabel: 'Clear playlist',
+            danger: true,
+            title: 'Clear the playlist?',
+        });
+        if (ok) {
+            actions.clearPlaylist();
+        }
+    };
     const [hover, setHover] = useState(-1);
     const [drag, setDrag] = useState<SongDrag>();
     const playing = isPlaying(props.model.media);
@@ -125,6 +171,7 @@ export function Playlist(props: {model: ScreenModel, openFiles: () => any, overl
         className={'tt-playlist' + (props.overlay ? ' tt-playlist-overlay' : '')}
         style={layout ? {flexBasis: layout.width, width: layout.width} : undefined}
     >
+        {confirmDialog}
         <div className={'tt-panel-head'}>
             <span className={'tt-panel-title'}>Playlist</span>
             <Hint hint={songs.shuffle ? 'Shuffle is on: the next song is picked at random (every song once before ' +
@@ -151,6 +198,15 @@ export function Playlist(props: {model: ScreenModel, openFiles: () => any, overl
                     disabled={songs.songs.length === 0}
                     onClick={actions.saveShow}
                 ><Icon name={'save'}/></button>
+            </Hint>
+            <Hint hint={'Clear the playlist: remove all songs (asks first)'}>
+                <button
+                    type={'button'}
+                    className={'tt-small-btn'}
+                    aria-label={'Clear playlist'}
+                    disabled={songs.songs.length === 0}
+                    onClick={clearAll}
+                ><Icon name={'x-circle'}/></button>
             </Hint>
             {layout?.canPin && <Hint hint={layout.pinned ?
                 'Unpin: hide the playlist to make room for the tracks. The List button on the left opens it again.' :
@@ -212,7 +268,6 @@ export function Playlist(props: {model: ScreenModel, openFiles: () => any, overl
                         }
                     }}
                     onPointerCancel={() => setDrag(undefined)}
-                    title={'Double-click to load. Drag to reorder.'}
                 >
                     <span className={'tt-song-no'}>
                         {showTools || dragged ? <Icon name={'grip-horizontal'}/> : i + 1}
@@ -220,7 +275,8 @@ export function Playlist(props: {model: ScreenModel, openFiles: () => any, overl
                     <span className={'tt-type-tag' + (songType(name) === 'SID' ? ' tt-type-sid' : '')}>
                         {songType(name)}
                     </span>
-                    <span className={'tt-song-name'}>{name}</span>
+                    <SongName name={name} className={'tt-song-name'}
+                        hint={`${name} · Double-click to load, drag to reorder`}/>
                     {(current || next) && <span className={'tt-song-tag' + (current ? ' tt-song-tag-current' : '')}>
                         {current ? (playing ? 'PLAYING' : 'LOADED') : 'NEXT'}
                     </span>}
@@ -404,7 +460,7 @@ function Transport(props: {model: ScreenModel}) {
                 </span>}
                 {isPaused(media) && <span className={'tt-paused-tag'}>Paused</span>}
             </div>
-            <div className={'tt-song-title'}>{sid ? 'SID' : 'MIDI'} · {media.title}</div>
+            <SongName className={'tt-song-title'} name={`${sid ? 'SID' : 'MIDI'} · ${media.title}`}/>
         </div>
         <PcChip model={props.model}/>
         <SeekBar media={media}/>
