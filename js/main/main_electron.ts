@@ -2,6 +2,7 @@ import {app, BrowserWindow} from "electron";
 import * as path from "path";
 import {init} from "./init";
 import {saveUIConfigNow} from "./UIConfigHandler";
+import {confirmQuitWithVMS} from "./vms/SessionVMS";
 
 export let mainWindow: BrowserWindow;
 
@@ -24,12 +25,59 @@ function createWindow() {
 
     mainWindow.setMenuBarVisibility(false);
 
+    // Pop-out windows (undocked sidebars, scope, console) are blank windows filled by the main window's renderer
+    // (render/PopOutWindow.tsx); nothing else may open a window
+    mainWindow.webContents.setWindowOpenHandler(({url}) => {
+        if (url === '' || url === 'about:blank') {
+            return {
+                action: 'allow',
+                overrideBrowserWindowOptions: {autoHideMenuBar: true, backgroundColor: '#161616'},
+            };
+        }
+        return {action: 'deny'};
+    });
+
+    // Unsaved VMS presets: ask before closing
+    let closeConfirmed = false;
+    mainWindow.on("close", (event) => {
+        if (closeConfirmed) {
+            return;
+        }
+        event.preventDefault();
+        confirmQuitWithVMS()
+            .then((ok) => {
+                if (ok) {
+                    closeConfirmed = true;
+                    mainWindow?.close();
+                }
+            })
+            .catch((e) => {
+                console.error('Asking about unsaved presets', e);
+                closeConfirmed = true;
+                mainWindow?.close();
+            });
+    });
+
     mainWindow.on("closed", () => {
         mainWindow = null;
     });
 }
 
-app.on("ready", createWindow);
+// Only one Teslaterm at a time (docs 04: two instances connected to the same coils would fight over its presets).
+// Starting it again brings the running window to the front.
+if (!app.requestSingleInstanceLock()) {
+    app.quit();
+} else {
+    app.on('second-instance', () => {
+        if (mainWindow) {
+            if (mainWindow.isMinimized()) {
+                mainWindow.restore();
+            }
+            mainWindow.focus();
+        }
+    });
+    app.on("ready", createWindow);
+}
 
 app.on("window-all-closed", () => {
     // On OS X it is common for applications and their menu bar

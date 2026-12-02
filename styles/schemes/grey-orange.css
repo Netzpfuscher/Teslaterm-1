@@ -1,0 +1,182 @@
+/*
+ * Colour scheme "Grey + orange" (show-tech look: grey rgb(70,70,70) with orange #FF7000).
+ *
+ * This file is the ONLY place where the app's colours are defined. Every other stylesheet uses the --tt-* tokens below.
+ * To switch to a different scheme, copy this file, change the values and link the copy in index_electron.html instead
+ * of this one. Keep all token names, both blocks (light and dark) and the meaning of each token.
+ *
+ * Token groups:
+ *  - Neutrals: page, panels, raised elements (buttons), borders and text
+ *  - Accent: app accent (play, master, selection, primary action)
+ *  - Status: colour is reserved for meaning (ok / live+fault / warning / simulated / kept off)
+ *  - Coil identity colours and scope channel colours
+ */
+
+:root {
+    --tt-font: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    --tt-font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+    --tt-radius: 12px;
+    --tt-radius-sm: 8px;
+
+    /* Neutrals */
+    --tt-bg: #e6e6e6;
+    --tt-bg-2: #e6e6e6;
+    --tt-panel: #f2f2f2;
+    --tt-surface: #fafafa;
+    --tt-surface-solid: #ffffff;
+    --tt-surface-2: #f0f0f0;
+    --tt-sunken: #e2e2e2;
+    --tt-raised: #dedede;
+    --tt-raised-2: #cfcfcf;
+    --tt-border: rgba(0, 0, 0, 0.11);
+    --tt-border-strong: rgba(0, 0, 0, 0.22);
+    --tt-text: #1c1c1c;
+    --tt-text-strong: #000000;
+    --tt-muted: #5b5b5b;
+    --tt-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+    --tt-shadow-soft: 0 3px 10px rgba(0, 0, 0, 0.07);
+    --tt-input-bg: #ffffff;
+    --tt-input-border: rgba(0, 0, 0, 0.24);
+    /* Fader caps */
+    --tt-cap: #f4f4f4;
+    --tt-cap-border: #8a8a8a;
+
+    /* Accent */
+    --tt-accent: #ff7000;
+    --tt-accent-strong: #e06000;
+    --tt-accent-soft: rgba(255, 112, 0, 0.13);
+    --tt-accent-tint: #ffe6d2;
+    --tt-accent-text: #b04a00;
+    --tt-btn-primary: #ff7000;
+    --tt-btn-primary-hover: #ff8a2e;
+    --tt-on-accent: #1c1c1c;
+
+    /* Status: ok / ready / safe */
+    --tt-ok: #2e7d32;
+    --tt-ok-text: #2e7d32;
+    /* Status: live / energised / armed and faults (shape tells them apart) */
+    --tt-live: #c62828;
+    --tt-armed: #8e2424;
+    --tt-live-line: #e24b4a;
+    --tt-fault-tint: #fbe3e3;
+    --tt-fault-border: #d98080;
+    --tt-fault-text: #a32020;
+    /* Status: warning / hot / preview */
+    --tt-warn: #ba7517;
+    --tt-warn-strong: #ef9f27;
+    --tt-warn-tint: #fcefd9;
+    --tt-warn-text: #8a5200;
+    /* Status: simulated */
+    --tt-sim: #185fa5;
+    --tt-sim-text: #185fa5;
+    /* Status: kept off / neutral */
+    --tt-off: #5f5e5a;
+    --tt-on-status: #ffffff;
+
+    /* Older names, kept for the existing screens */
+    --tt-good: var(--tt-ok);
+    --tt-good-text: var(--tt-ok-text);
+    --tt-danger: var(--tt-live);
+    --tt-rose: var(--tt-live);
+
+    /* Coil identity colours (strip top edge, tabs, routing chips) */
+    --tt-coil-1: #1d9e75;
+    --tt-coil-2: #7f77dd;
+    --tt-coil-3: #378add;
+    --tt-coil-4: #d85a30;
+    --tt-coil-5: #d4537e;
+    --tt-coil-6: #8fa83a;
+    --tt-coil-7: #2aa9b8;
+    --tt-coil-8: #a66bbe;
+
+    /* Scope: a dark graphite panel in both themes, so the bright channel colours read well */
+    --tt-scope-bg: #0f1012;
+    --tt-scope-plot: #121417;
+    --tt-scope-panel: #16181b;
+    --tt-scope-border: #2a2c30;
+    --tt-scope-border-strong: #3a3f47;
+    --tt-scope-grid: #22252a;
+    --tt-scope-grid-fine: #191b1f;
+    --tt-scope-text: #e8e8e8;
+    --tt-scope-muted: #a3a3a3;
+    --tt-scope-live: #5be37d;
+    --tt-scope-live-bg: #12351f;
+    --tt-scope-idle-bg: #2a2c30;
+    /* Channel colours: Voltage, Temperature, Primary current, Power, then further channels in order */
+    --tt-scope-v: #ffb020;
+    --tt-scope-t: #ff5c7a;
+    --tt-scope-i: #2ec4ff;
+    --tt-scope-p: #5be37d;
+    --tt-scope-5: #c084fc;
+    --tt-scope-6: #22d3ee;
+    --tt-scope-7: #f472b6;
+    --tt-console-bg: #111111;
+    --tt-console-text: #cfcfcf;
+
+    /* Bootstrap integration */
+    --bs-body-bg: var(--tt-bg);
+    --bs-body-color: var(--tt-text);
+    --bs-border-color: var(--tt-border-strong);
+    --bs-secondary-bg: var(--tt-surface-2);
+    --bs-tertiary-bg: var(--tt-panel);
+    --bs-secondary-color: var(--tt-muted);
+    --bs-link-color: var(--tt-accent-text);
+    --bs-link-hover-color: var(--tt-accent-strong);
+    --bs-link-color-rgb: 176, 74, 0;
+    --bs-link-hover-color-rgb: 224, 96, 0;
+}
+
+[data-bs-theme="dark"] {
+    /* Neutrals */
+    --tt-bg: #161616;
+    --tt-bg-2: #161616;
+    --tt-panel: #1c1c1c;
+    --tt-surface: #222222;
+    --tt-surface-solid: #232323;
+    --tt-surface-2: #2b2b2b;
+    --tt-sunken: #1c1c1c;
+    --tt-raised: #3a3a3a;
+    --tt-raised-2: #464646;
+    --tt-border: #333333;
+    --tt-border-strong: #464646;
+    --tt-text: #e8e8e8;
+    --tt-text-strong: #ffffff;
+    --tt-muted: #a3a3a3;
+    --tt-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+    --tt-shadow-soft: 0 6px 18px rgba(0, 0, 0, 0.35);
+    --tt-input-bg: #1c1c1c;
+    --tt-input-border: #464646;
+    --tt-cap: #d8d8d8;
+    --tt-cap-border: #888888;
+
+    /* Accent */
+    --tt-accent: #ff7000;
+    --tt-accent-strong: #ff8a2e;
+    --tt-accent-soft: rgba(255, 112, 0, 0.14);
+    --tt-accent-tint: #3a2a1c;
+    --tt-accent-text: #ff8a2e;
+    --tt-btn-primary: #ff7000;
+    --tt-btn-primary-hover: #ff8a2e;
+    --tt-on-accent: #1c1c1c;
+
+    /* Status */
+    --tt-ok: #2e7d32;
+    --tt-ok-text: #97c459;
+    --tt-live: #c62828;
+    --tt-armed: #8e2424;
+    --tt-live-line: #e24b4a;
+    --tt-fault-tint: #3a1414;
+    --tt-fault-border: #a32d2d;
+    --tt-fault-text: #f7c1c1;
+    --tt-warn: #ba7517;
+    --tt-warn-strong: #ef9f27;
+    --tt-warn-tint: #2a2418;
+    --tt-warn-text: #fac775;
+    --tt-sim: #185fa5;
+    --tt-sim-text: #b5d4f4;
+    --tt-off: #5f5e5a;
+
+    /* Bootstrap integration */
+    --bs-link-color-rgb: 255, 138, 46;
+    --bs-link-hover-color-rgb: 255, 160, 90;
+}

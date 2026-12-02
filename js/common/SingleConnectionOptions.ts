@@ -30,9 +30,3 @@ export interface MultiConnectionOptions {
     ud3Options: UD3ConnectionOptions[];
     advanced: AdvancedOptions;
 }
-
-export interface FullConnectionOptions {
-    type?: UD3ConnectionType;
-    serialOptions: SerialConnectionOptions;
-    udpOptions: UDPConnectionOptions;
-}

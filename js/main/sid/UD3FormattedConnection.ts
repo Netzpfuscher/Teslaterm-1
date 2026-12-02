@@ -2,6 +2,7 @@ import {CoilID} from "../../common/constants";
 import {getOptionalUD3Connection, getUD3Connection} from "../connection/connection";
 import * as microtime from "../microtime";
 import {ISidConnection, SidCommand} from "./ISidConnection";
+import {isCoilInPreview, routeSidFrameForPreview, routeSidPayloadForPreview} from "../preview/PreviewState";
 import {getFirstQueuedFrameAfter} from "./sid";
 import {AbsoluteSIDFrame, FRAME_LENGTH, FRAME_UDTIME_LENGTH, SidFrame} from "./sid_api";
 
@@ -41,10 +42,22 @@ export class UD3FormattedConnection implements ISidConnection {
     }
 
     public async sendCommand(command: SidCommand, channel: number, value: number): Promise<void> {
-        await this.sendToUD(Buffer.of(0, command, channel, value >> 8, value & 255), true);
+        const payload = Buffer.of(0, command, channel, value >> 8, value & 255);
+        routeSidPayloadForPreview(this.coil, payload);
+        await this.sendToUD(payload, true);
     }
 
     public tick() {
+        if (isCoilInPreview(this.coil)) {
+            // Coils in preview don't fire: their frames go to the simulated twin on the PC
+            let frame = getFirstQueuedFrameAfter(this.lastSentFrameTime);
+            for (let i = 0; frame && i < 16 && !this.isBusyImpl(this.lastSentFrameTime); ++i) {
+                routeSidFrameForPreview(this.coil, frame.data, frame.time);
+                this.lastSentFrameTime = frame.time;
+                frame = getFirstQueuedFrameAfter(this.lastSentFrameTime);
+            }
+            return;
+        }
         let i = 0;
         while (!this.isBusyImpl(this.lastSentFrameTime) && i < 4) {
             const nextFrame = getFirstQueuedFrameAfter(this.lastSentFrameTime);

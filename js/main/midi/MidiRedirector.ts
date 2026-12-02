@@ -1,8 +1,8 @@
 import {MidiEvent} from "midi-file";
 import {ChannelID} from "../../common/IPCConstantsToRenderer";
 import {forEachCoilAsync, getMixer, isMulticoil} from "../connection/connection";
-import {sendProgramChange, sendVolume} from "./MidiComms";
-import {VOLUME_CC_KEY} from "./MidiMessages";
+import {sendPan, sendProgramChange, sendVolume} from "./MidiComms";
+import {PAN_CC_KEY, VOLUME_CC_KEY} from "./MidiMessages";
 
 async function maybeRedirectProgramChange(channel: ChannelID): Promise<boolean> {
     const programOverride = getMixer()?.getProgramFor(channel);
@@ -28,9 +28,21 @@ async function redirectVolumeChange(channel: ChannelID): Promise<boolean> {
     }
 }
 
+// A pan the user set replaces the file's own pan changes
+async function maybeRedirectPan(channel: ChannelID): Promise<boolean> {
+    const pan = getMixer()?.getPanOverride(channel);
+    if (pan !== undefined) {
+        await sendPan(channel, pan);
+        return true;
+    }
+    return false;
+}
+
 export async function maybeRedirectEvent(event: MidiEvent): Promise<boolean> {
     if (event.type === 'programChange') {
         return maybeRedirectProgramChange(event.channel);
+    } else if (event.type === 'controller' && event.controllerType === PAN_CC_KEY) {
+        return maybeRedirectPan(event.channel);
     } else if (event.type === 'controller' && event.controllerType === VOLUME_CC_KEY) {
         return redirectVolumeChange(event.channel);
     } else {

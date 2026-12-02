@@ -1,5 +1,29 @@
 import {ScopeTraceConfig} from "../../../common/IPCConstantsToRenderer";
-import {TRACE_COLORS} from "./Oscilloscope";
+/** Reads a colour token of the colour scheme (styles/schemes/), for drawing on canvases */
+export function cssColor(token: string, fallback: string) {
+    const value = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
+    return value || fallback;
+}
+
+// Channel names as the UD3 sends them (tsk_overlay.c): Voltage, Temp1, Primary, Power
+const KNOWN_CHANNELS: Array<{match: RegExp, token: string, letter: string}> = [
+    {letter: 'V', match: /^voltage/i, token: '--tt-scope-v'},
+    {letter: 'T', match: /^temp/i, token: '--tt-scope-t'},
+    {letter: 'I', match: /^primary/i, token: '--tt-scope-i'},
+    {letter: 'P', match: /^power/i, token: '--tt-scope-p'},
+];
+const OTHER_TOKENS = ['--tt-scope-5', '--tt-scope-6', '--tt-scope-7', '--tt-scope-v', '--tt-scope-t', '--tt-scope-i'];
+
+export function traceColor(name: string, id: number) {
+    const known = KNOWN_CHANNELS.find((c) => c.match.test(name));
+    return cssColor(known ? known.token : OTHER_TOKENS[id % OTHER_TOKENS.length], '#e8e8e8');
+}
+
+/** One letter per channel, so it can be told apart without colour */
+export function traceLetter(name: string) {
+    const known = KNOWN_CHANNELS.find((c) => c.match.test(name));
+    return known ? known.letter : (name.charAt(0) || '?').toUpperCase();
+}
 
 export const MAX_HORIZONTAL_NUM_SAMPLES = 10000;
 export const NUM_VERTICAL_DIVS = 10;
@@ -15,7 +39,7 @@ export class TraceConfig {
     // TODO just use STC?
     public constructor(cfg: ScopeTraceConfig) {
         const perDiv = (cfg.max - cfg.min) / NUM_VERTICAL_DIVS;
-        this.wavecolor = TRACE_COLORS[cfg.id];
+        this.wavecolor = traceColor(cfg.name, cfg.id);
         this.name = cfg.name;
         this.unit = cfg.unit;
         this.perDiv = perDiv;

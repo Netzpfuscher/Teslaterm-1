@@ -1,0 +1,719 @@
+import {CoilID} from "../../../../common/constants";
+import {IPC_CONSTANTS_TO_MAIN} from "../../../../common/IPCConstantsToMain";
+import {IPC_CONSTANTS_TO_RENDERER} from "../../../../common/IPCConstantsToRenderer";
+import {MediaFileType, PlayerActivity} from "../../../../common/MediaTypes";
+import {FaderData, MixerLayer, VolumeKey} from "../../../../common/MixerTypes";
+import {PhysicalMixerConfig} from "../../../../common/Options";
+import {SurfaceAction, SurfaceColor, SurfaceStatus, SurfaceToggle} from "../../../../common/SurfaceTypes";
+import {getCoils} from "../../../connection/connection";
+import {IPCListenerRegistration, ipcs, processIPC} from "../../../ipc/IPCProvider";
+import {getMasterDuty, setMasterDuty} from "../../../ipc/sliders";
+import {PAN_CENTRE} from "../../../midi/MidiMessages";
+import {getUIConfig} from "../../../UIConfigHandler";
+import {media_state} from "../../media_player";
+import type {MixerState} from "../MixerState";
+import {AppleMidiSession, MidiMessage} from "./AppleMidiSession";
+import {
+    asciiText, assignmentDigitMessage, buttonMessage, CC_JOG, CC_VPOT, colorMessage, FADER_MAX, faderMessage, lcdMessage, LCD_WIDTH, LED,
+    MASTER_FADER, Note, relativeTicks, RingMode, ringMessage, STRIPS, timecodeDigitMessage,
+} from "./MackieControl";
+
+/*
+ * Behringer X-Touch in Mackie Control mode over the network (docs/teslaterm-ui-docs/05-xtouch-mapping.md).
+ *
+ * Fader banks (Fader Bank < >): coil masters, channel (track) masters, then the tracks of each coil. Channel < > pages
+ * through a bank with more than eight strips. The surface's state is worked out every 50 ms and only what changed is
+ * sent, so the device never gets floods of messages.
+ */
+
+type Bank = {kind: 'coils'} | {kind: 'channels'} | {kind: 'coilChannels', coil: CoilID};
+// What the knobs of track strips do; none: nothing (default colours)
+type EncoderMode = 'none' | 'pan' | 'program';
+
+const RENDER_INTERVAL_MS = 50;
+// A value shown on the lower LCD line after moving a fader or knob
+const FLASH_MS = 1500;
+const SEEK_STEP_MS = 5000;
+// Jog wheel with Scrub on: song time per tick
+const SCRUB_MS_PER_TICK = 250;
+const FLIP_MS = 1600;
+// Flip tapped this often in a row (each tap short, all within the window): the window turns
+const FLIP_TAPS = 5;
+const FLIP_TAP_MAX_MS = 350;
+const FLIP_TAPS_WINDOW_MS = 2500;
+// Encoder ticks per program step (programs are a short list, one per tick is too fast)
+const PROGRAM_TICKS = 3;
+// Text longer than the LCD scrolls: it waits at the start, moves one character per step until its end (plus a little
+// space) is visible, waits there and jumps back
+const SCROLL_HOLD_START_MS = 1500;
+const SCROLL_STEP_MS = 350;
+const SCROLL_HOLD_END_MS = 1200;
+const SCROLL_TRAILING_SPACES = 2;
+
+// Mute / solo / preview from the screen. Kept across surfaces (the screen only sends it when it changes).
+let status: SurfaceStatus = {coils: {}, tracks: {}};
+let statusListener: IPCListenerRegistration | undefined;
+
+// The selected knob function is shown by the LCD colours; without one, tracks are white and coils show their state
+const ENCODER_COLORS: {[mode in EncoderMode]: SurfaceColor} = {none: 'white', pan: 'cyan', program: 'magenta'};
+const COIL_DUTY_COLOR: SurfaceColor = 'blue';
+
+interface StripContent {
+    fader?: FaderData;
+    top: string;
+    bottom: string;
+    color: SurfaceColor;
+    rec: boolean;
+    solo: boolean;
+    mute: boolean;
+    ring?: [RingMode, number, boolean];
+}
+
+function percentToFader(percent: number) {
+    return Math.round(Math.max(0, Math.min(100, percent)) / 100 * FADER_MAX);
+}
+
+function faderToPercent(value: number) {
+    return value / FADER_MAX * 100;
+}
+
+function panText(pan: number) {
+    const offset = pan - PAN_CENTRE;
+    return offset === 0 ? '  C' : offset < 0 ? `L ${-offset}` : `R ${offset}`;
+}
+
+function bankID(bank: Bank) {
+    switch (bank.kind) {
+        case 'coils':
+            return 'CL';
+        case 'channels':
+            return 'CH';
+        default:
+            return 'C' + ((bank.coil + 1) % 10);
+    }
+}
+
+function twoDigits(n: number) {
+    return String(Math.floor(n)).padStart(2, '0');
+}
+
+export class XTouchSurface {
+    private readonly mixer: MixerState;
+    private readonly session: AppleMidiSession;
+    private readonly renderTimer: NodeJS.Timeout;
+    private connected = false;
+
+    private bankIndex = 0;
+    private page = 0;
+    private encoderMode: EncoderMode = 'none';
+    // Coil strips: the knobs set the duty cycle only after EQ was pressed (EQ again: knobs off)
+    private coilDutyKnobs = false;
+    private scrub = false;
+    private readonly touched: boolean[] = [];
+    private readonly flashes: Array<{text: string, until: number} | undefined> = [];
+    private programTicks = 0;
+    private scrollTicks = 0;
+    private scrubTicks = 0;
+    private flipUntil = 0;
+    // While Flip is held, the master fader is the master duty (Music mode) instead of the master volume
+    private flipHeld = false;
+    private flipPressedAt = 0;
+    private flipChangedDuty = false;
+    private readonly flipTaps: number[] = [];
+    // Flip changed while the master fader was being touched: its values are ignored until it is let go (they belong
+    // to the other function and would make it jump)
+    private masterIgnoredUntilRelease = false;
+
+    // What the device shows now (undefined: unknown, sent with the next render)
+    private readonly sentFaders: number[] = [];
+    private readonly sentLEDs = new Map<number, LED>();
+    private readonly sentRings: number[] = [];
+    private readonly sentLCD: string[] = [];
+    // Scrolling LCD lines: the text and when it appeared (index: line * STRIPS + strip)
+    private readonly scrolling: Array<{text: string, since: number} | undefined> = [];
+    private sentColors: string = '';
+    private sentTimecode: string = '';
+    private sentTimecodeIsTime = true;
+    // Background refresh: one LCD line (or the colours) is sent again at every render, whether it changed or not, so a
+    // write the device dropped doesn't stay wrong until the text changes
+    private refreshIndex = 0;
+    private sentAssignment: string = '';
+
+    constructor(config: PhysicalMixerConfig, mixer: MixerState) {
+        this.mixer = mixer;
+        this.session = new AppleMidiSession({
+            address: config.ip,
+            log: (text) => console.log('X-Touch: ' + text),
+            name: 'Teslaterm',
+            onConnected: () => {
+                this.connected = true;
+                this.forgetSentState();
+                this.render();
+            },
+            onDisconnected: () => this.connected = false,
+            onMessage: (message) => this.onMessage(message),
+            port: config.port,
+        });
+        this.session.start().catch((e) => console.error('X-Touch: starting the network session', e));
+        this.renderTimer = setInterval(() => this.render(), RENDER_INTERVAL_MS);
+        if (!statusListener) {
+            statusListener = processIPC.on(IPC_CONSTANTS_TO_MAIN.surfaceStatus, (newStatus) => status = newStatus);
+        }
+    }
+
+    public close() {
+        clearInterval(this.renderTimer);
+        if (this.connected) {
+            // Leave the device dark
+            const messages: MidiMessage[] = [colorMessage([])];
+            for (let i = 0; i < STRIPS; ++i) {
+                messages.push(lcdMessage(i, 0, ''), lcdMessage(i, 1, ''));
+            }
+            this.session.send(...messages);
+        }
+        setTimeout(() => this.session.close(), 100);
+    }
+
+    /** Volumes or the song changed: shown with the next render */
+    public refresh() {
+        // Rendering polls everything anyway
+    }
+
+    // ---- State of the surface ----
+
+    private banks(): Bank[] {
+        return [{kind: 'coils'}, {kind: 'channels'}, ...[...getCoils()].map((coil): Bank => ({coil, kind: 'coilChannels'}))];
+    }
+
+    private currentBank(): Bank {
+        const banks = this.banks();
+        this.bankIndex = Math.max(0, Math.min(banks.length - 1, this.bankIndex));
+        return banks[this.bankIndex];
+    }
+
+    private bankFaders(bank: Bank): FaderData[] {
+        if (bank.kind !== 'coils' && media_state.type === MediaFileType.none) {
+            // No song: no tracks (the mixer keeps placeholder channels then)
+            return [];
+        }
+        const layer: MixerLayer = bank.kind === 'coils' ? 'coilMaster' : bank.kind === 'channels' ? 'voiceMaster' :
+            bank.coil;
+        return this.mixer.getFaderStatesFor(layer).specificFaders.filter((f) => f !== undefined);
+    }
+
+    private pageCount(bank: Bank) {
+        return Math.max(1, Math.ceil(this.bankFaders(bank).length / STRIPS));
+    }
+
+    private stripFader(strip: number): FaderData | undefined {
+        const bank = this.currentBank();
+        this.page = Math.max(0, Math.min(this.pageCount(bank) - 1, this.page));
+        return this.bankFaders(bank)[this.page * STRIPS + strip];
+    }
+
+    private stripContent(strip: number): StripContent {
+        const bank = this.currentBank();
+        const fader = this.stripFader(strip);
+        const flash = this.flashes[strip] && this.flashes[strip].until > Date.now() ? this.flashes[strip].text : undefined;
+        if (!fader) {
+            return {bottom: '', color: 'off', mute: false, rec: false, solo: false, top: ''};
+        }
+        const key = fader.key;
+        if (bank.kind === 'coils') {
+            const coil = key.coil;
+            const coilStatus = status.coils[coil];
+            const sliders = ipcs.sliders(coil);
+            const duty = sliders?.dutyFraction ?? 0;
+            return {
+                bottom: flash ?? coilStatus?.state ?? '',
+                color: this.coilDutyKnobs ? COIL_DUTY_COLOR : coilStatus?.color ?? 'white',
+                fader,
+                mute: coilStatus?.muted ?? false,
+                rec: coilStatus?.preview ?? false,
+                ring: this.coilDutyKnobs ? [RingMode.fill, Math.round(duty * 11), false] : undefined,
+                solo: coilStatus?.solo ?? false,
+                top: coilStatus?.name ?? fader.title,
+            };
+        }
+        const channel = key.channel;
+        const track = status.tracks[String(channel)];
+        const content: StripContent = {
+            bottom: flash ?? '',
+            color: ENCODER_COLORS[this.mode()],
+            fader,
+            // Tracks of one coil: Mute = the track does not play on that coil (routing)
+            mute: bank.kind === 'coilChannels' ? fader.volume.muted : track?.muted ?? false,
+            rec: track?.preview ?? false,
+            solo: track?.solo ?? false,
+            top: fader.title,
+        };
+        if (typeof channel !== 'number') {
+            // SID noise
+            content.color = 'white';
+            return content;
+        }
+        if (this.mode() === 'pan') {
+            const pan = this.mixer.getPan(channel);
+            content.bottom = flash ?? panText(pan);
+            content.ring = [RingMode.boostCut, 1 + Math.round((pan / 127) * 10), pan === PAN_CENTRE];
+        } else if (this.mode() === 'program') {
+            const program = this.mixer.getProgramFor(channel);
+            const names = getUIConfig().syncedConfig.midiPrograms;
+            content.bottom = flash ?? (program !== undefined ? names[program] ?? `#${program}` : '');
+            content.ring = program !== undefined ? [RingMode.dot, 1 + (program % 11), false] : [RingMode.dot, 0, false];
+        }
+        return content;
+    }
+
+    // ---- Rendering: send what changed ----
+
+    private forgetSentState() {
+        this.sentFaders.length = 0;
+        this.sentLEDs.clear();
+        this.sentRings.length = 0;
+        this.sentLCD.length = 0;
+        this.sentColors = '';
+        this.sentTimecode = '';
+        this.sentAssignment = '';
+    }
+
+    private render() {
+        if (!this.connected || !this.session.isConnected()) {
+            return;
+        }
+        const out: MidiMessage[] = [];
+        const led = (note: number, value: LED | boolean) => {
+            const v = value === true ? LED.on : value === false ? LED.off : value;
+            if (this.sentLEDs.get(note) !== v) {
+                this.sentLEDs.set(note, v);
+                out.push(buttonMessage(note, v));
+            }
+        };
+        const fader = (index: number, percent: number) => {
+            const value = percentToFader(percent);
+            if (!this.touched[index] && this.sentFaders[index] !== value) {
+                this.sentFaders[index] = value;
+                out.push(faderMessage(index, value));
+            }
+        };
+        const bank = this.currentBank();
+        // 16 LCD lines, then the colours (index 16)
+        const refresh = this.refreshIndex;
+        this.refreshIndex = (this.refreshIndex + 1) % (2 * STRIPS + 1);
+        const colors: SurfaceColor[] = [];
+        for (let strip = 0; strip < STRIPS; ++strip) {
+            const content = this.stripContent(strip);
+            fader(strip, content.fader?.volume.volumePercent ?? 0);
+            led(Note.REC + strip, content.rec);
+            led(Note.SOLO + strip, content.solo);
+            led(Note.MUTE + strip, content.mute);
+            led(Note.SELECT + strip, false);
+            const ring = content.ring ? ringMessage(strip, ...content.ring) : ringMessage(strip, RingMode.dot, 0);
+            if (this.sentRings[strip] !== ring[2]) {
+                this.sentRings[strip] = ring[2];
+                out.push(ring);
+            }
+            for (const [line, text] of [[0, content.top], [1, content.bottom]] as const) {
+                const index = line * STRIPS + strip;
+                const shown = lcdMessage(strip, line, this.scrolled(index, text));
+                const asString = shown.join(',');
+                if (this.sentLCD[index] !== asString || index === refresh) {
+                    this.sentLCD[index] = asString;
+                    out.push(shown);
+                }
+            }
+            colors.push(content.color);
+        }
+        fader(MASTER_FADER, this.flipHeld ? getMasterDuty() * 100 :
+            this.mixer.getFaderStatesFor('coilMaster').masterVolumePercent);
+        if (colors.join() !== this.sentColors || refresh === 2 * STRIPS) {
+            this.sentColors = colors.join();
+            out.push(colorMessage(colors));
+        }
+
+        // Keys
+        const channelBank = bank.kind !== 'coils';
+        // Assign keys: lit = has a function here (the selected one shows as the LCD colours)
+        led(Note.ASSIGN_PAN, channelBank);
+        led(Note.ASSIGN_PLUGIN, channelBank && media_state.type === MediaFileType.midi);
+        led(Note.ASSIGN_EQ, !channelBank);
+        led(Note.BANK_LEFT, this.bankIndex > 0);
+        led(Note.BANK_RIGHT, this.bankIndex < this.banks().length - 1);
+        led(Note.CHANNEL_LEFT, this.page > 0);
+        led(Note.CHANNEL_RIGHT, this.page < this.pageCount(bank) - 1);
+        led(Note.FLIP, this.flipHeld || Date.now() < this.flipUntil);
+        led(Note.SCRUB, this.scrub);
+        const state = media_state.state;
+        led(Note.PLAY, state === PlayerActivity.playing ? LED.on : state === PlayerActivity.paused ? LED.flash : LED.off);
+        led(Note.STOP, state === PlayerActivity.idle && media_state.type !== MediaFileType.none);
+        led(Note.RECORD, media_state.cueMs !== undefined);
+
+        // Displays
+        const assignment = this.flipHeld ? 'DU' : bankID(bank) + (this.page > 0 ? '.' : '');
+        if (assignment !== this.sentAssignment) {
+            this.sentAssignment = assignment;
+            out.push(assignmentDigitMessage(0, assignment[0]), assignmentDigitMessage(1, assignment[1], this.page > 0));
+        }
+        // While Flip is held: the master duty instead of the play time
+        const showsTime = !this.flipHeld;
+        if (showsTime !== this.sentTimecodeIsTime) {
+            // The dots differ between the two
+            this.sentTimecodeIsTime = showsTime;
+            this.sentTimecode = '';
+        }
+        const timecode = showsTime ? this.timecodeText() :
+            'DUTY' + `${(getMasterDuty() * 100).toFixed(1).replace('.', '')}`.padStart(6);
+        for (let digit = 0; digit < 10; ++digit) {
+            if (timecode[digit] !== this.sentTimecode[digit]) {
+                // Dots after minutes and seconds
+                const dot = showsTime ? digit === 4 || digit === 6 : digit === 8;
+                out.push(timecodeDigitMessage(digit, timecode[digit], dot));
+            }
+        }
+        this.sentTimecode = timecode;
+
+        if (out.length > 0) {
+            this.session.send(...out);
+        }
+        this.applyAccumulatedTicks();
+    }
+
+    /** Play time for the ten-digit display: (hours) minutes seconds milliseconds */
+    private timecodeText() {
+        if (media_state.type === MediaFileType.none) {
+            return ' '.repeat(10);
+        }
+        const ms = Math.max(0, media_state.positionMs ?? 0);
+        const hours = Math.floor(ms / 3_600_000);
+        const minutes = Math.floor(ms / 60_000) % 60;
+        const seconds = Math.floor(ms / 1000) % 60;
+        const millis = Math.floor(ms % 1000);
+        return (hours > 0 ? String(hours).padStart(3) : '   ') + twoDigits(minutes) + twoDigits(seconds) +
+            String(millis).padStart(3, '0');
+    }
+
+    // ---- Input ----
+
+    private onMessage(message: MidiMessage) {
+        const [status, data1, data2] = message;
+        switch (status & 0xf0) {
+            case 0xe0:
+                this.onFader(status & 0x0f, data1 | (data2 << 7));
+                break;
+            case 0x90:
+                this.onButton(data1, data2 > 0);
+                break;
+            case 0xb0:
+                if (data1 >= CC_VPOT && data1 < CC_VPOT + STRIPS) {
+                    this.onEncoder(data1 - CC_VPOT, relativeTicks(data2));
+                } else if (data1 === CC_JOG) {
+                    this.onJog(relativeTicks(data2));
+                }
+                break;
+        }
+    }
+
+    private onFader(index: number, value: number) {
+        // The device moved the fader itself: it is where it reports
+        this.sentFaders[index] = value;
+        const volumePercent = faderToPercent(value);
+        if (index === MASTER_FADER) {
+            if (this.masterIgnoredUntilRelease) {
+                return;
+            } else if (this.flipHeld) {
+                this.flipChangedDuty = true;
+                setMasterDuty(volumePercent / 100).catch((e) => console.error('X-Touch: master duty', e));
+            } else {
+                this.mixer.updateVolume({}, {volumePercent}, false);
+            }
+            return;
+        }
+        const fader = this.stripFader(index);
+        if (fader) {
+            this.mixer.updateVolume(fader.key, {volumePercent}, true);
+            this.flash(index, `${Math.round(volumePercent)} %`.padStart(6));
+        }
+    }
+
+    private onButton(note: number, pressed: boolean) {
+        if (note >= Note.FADER_TOUCH && note <= Note.FADER_TOUCH + MASTER_FADER) {
+            const index = note - Note.FADER_TOUCH;
+            this.touched[index] = pressed;
+            if (!pressed) {
+                // Let go: back to the value Teslaterm has (it may have changed meanwhile)
+                this.sentFaders[index] = undefined;
+                if (index === MASTER_FADER) {
+                    this.masterIgnoredUntilRelease = false;
+                }
+            } else if (index < STRIPS) {
+                const fader = this.stripFader(index);
+                if (fader) {
+                    this.flash(index, `${Math.round(fader.volume.volumePercent)} %`.padStart(6));
+                }
+            }
+            return;
+        }
+        if (note === Note.FLIP) {
+            this.onFlip(pressed);
+            return;
+        }
+        if (!pressed) {
+            return;
+        }
+        const strip = note % STRIPS;
+        if (note < Note.SOLO) {
+            this.toggleStrip(strip, 'preview');
+        } else if (note < Note.MUTE) {
+            this.toggleStrip(strip, 'solo');
+        } else if (note < Note.SELECT) {
+            this.toggleStrip(strip, 'mute');
+        } else if (note < Note.VPOT_PUSH) {
+            this.selectStrip(strip);
+        } else if (note < Note.ASSIGN_TRACK) {
+            this.resetEncoder(strip);
+        } else {
+            this.onKey(note).catch((e) => console.error('X-Touch key ' + note, e));
+        }
+    }
+
+    private async onKey(note: number) {
+        const banks = this.banks();
+        switch (note) {
+            // Pressing the selected one again: no function, default colours
+            case Note.ASSIGN_PAN:
+                if (this.currentBank().kind !== 'coils') {
+                    this.encoderMode = this.mode() === 'pan' ? 'none' : 'pan';
+                }
+                break;
+            case Note.ASSIGN_PLUGIN:
+                // The VMS program of the tracks, only for MIDI files
+                if (this.currentBank().kind !== 'coils' && media_state.type === MediaFileType.midi) {
+                    this.encoderMode = this.mode() === 'program' ? 'none' : 'program';
+                }
+                break;
+            case Note.ASSIGN_EQ:
+                // Coil strips: duty cycle on the knobs, on / off
+                if (this.currentBank().kind === 'coils') {
+                    this.coilDutyKnobs = !this.coilDutyKnobs;
+                }
+                break;
+            case Note.BANK_LEFT:
+            case Note.BANK_RIGHT: {
+                const next = this.bankIndex + (note === Note.BANK_RIGHT ? 1 : -1);
+                if (next >= 0 && next < banks.length) {
+                    this.bankIndex = next;
+                    this.page = 0;
+                }
+                break;
+            }
+            case Note.CHANNEL_LEFT:
+                this.page = Math.max(0, this.page - 1);
+                break;
+            case Note.CHANNEL_RIGHT:
+                this.page = Math.min(this.pageCount(this.currentBank()) - 1, this.page + 1);
+                break;
+            case Note.SCRUB:
+                this.scrub = !this.scrub;
+                break;
+            case Note.PLAY:
+                if (media_state.state === PlayerActivity.playing) {
+                    media_state.pausePlaying();
+                } else if (media_state.type !== MediaFileType.none) {
+                    await media_state.startPlaying();
+                }
+                break;
+            case Note.STOP:
+                media_state.stopButton();
+                break;
+            case Note.RECORD: {
+                const position = media_state.positionMs;
+                const cue = media_state.cueMs;
+                if (position !== undefined && media_state.canSeek) {
+                    const atCue = cue !== undefined && Math.abs(position - cue) < 250;
+                    media_state.setCue(atCue ? undefined : position);
+                }
+                break;
+            }
+            case Note.REWIND:
+            case Note.FAST_FORWARD: {
+                const position = media_state.positionMs;
+                if (media_state.canSeek && position !== undefined) {
+                    media_state.seek(position + (note === Note.REWIND ? -SEEK_STEP_MS : SEEK_STEP_MS));
+                }
+                break;
+            }
+            case Note.UP:
+                await this.mixer.stepPlaylist(-1);
+                break;
+            case Note.DOWN:
+                await this.mixer.stepPlaylist(1);
+                break;
+        }
+    }
+
+    /**
+     * Held: the master fader sets the master duty (it moves there, and back to the master volume when Flip is let go).
+     * Tapped five times quickly: the window turns.
+     */
+    private onFlip(pressed: boolean) {
+        const now = Date.now();
+        if (this.flipHeld === pressed) {
+            return;
+        }
+        this.flipHeld = pressed;
+        // The motor goes to the other value
+        this.sentFaders[MASTER_FADER] = undefined;
+        if (this.touched[MASTER_FADER]) {
+            this.masterIgnoredUntilRelease = true;
+        }
+        if (pressed) {
+            this.flipPressedAt = now;
+            this.flipChangedDuty = false;
+            return;
+        }
+        if (now - this.flipPressedAt > FLIP_TAP_MAX_MS || this.flipChangedDuty) {
+            this.flipTaps.length = 0;
+            return;
+        }
+        this.flipTaps.push(now);
+        while (this.flipTaps.length > 0 && now - this.flipTaps[0] > FLIP_TAPS_WINDOW_MS) {
+            this.flipTaps.shift();
+        }
+        if (this.flipTaps.length >= FLIP_TAPS && now >= this.flipUntil) {
+            this.flipTaps.length = 0;
+            this.flipUntil = now + FLIP_MS;
+            this.sendAction({kind: 'flip'});
+        }
+    }
+
+    private toggleStrip(strip: number, what: SurfaceToggle) {
+        const fader = this.stripFader(strip);
+        if (!fader) {
+            return;
+        }
+        const bank = this.currentBank();
+        const key = fader.key;
+        if (bank.kind === 'coils') {
+            this.sendAction({coil: key.coil, kind: 'toggle', what});
+        } else if (bank.kind === 'coilChannels' && what === 'mute') {
+            this.mixer.updateVolume(key, {muted: !fader.volume.muted}, true);
+        } else if (typeof key.channel === 'number') {
+            this.sendAction({kind: 'toggle', track: String(key.channel), what});
+        }
+    }
+
+    /** Select on a coil strip opens the tracks of that coil */
+    private selectStrip(strip: number) {
+        const fader = this.stripFader(strip);
+        if (fader && this.currentBank().kind === 'coils') {
+            const index = this.banks().findIndex((b) => b.kind === 'coilChannels' && b.coil === fader.key.coil);
+            if (index >= 0) {
+                this.bankIndex = index;
+                this.page = 0;
+            }
+        }
+    }
+
+    private resetEncoder(strip: number) {
+        const fader = this.stripFader(strip);
+        if (fader && this.currentBank().kind !== 'coils' && this.mode() === 'pan' &&
+            typeof fader.key.channel === 'number') {
+            this.mixer.setPanForChannel(fader.key.channel, PAN_CENTRE);
+            this.flash(strip, panText(PAN_CENTRE));
+        }
+    }
+
+    private onEncoder(strip: number, ticks: number) {
+        const fader = this.stripFader(strip);
+        if (!fader) {
+            return;
+        }
+        const key: VolumeKey = fader.key;
+        if (this.currentBank().kind === 'coils') {
+            const sliders = ipcs.sliders(key.coil);
+            if (sliders && this.coilDutyKnobs) {
+                const duty = Math.max(0, Math.min(1, sliders.dutyFraction + ticks / 100));
+                sliders.queueDutyFraction(duty);
+                const max = sliders.maxDutyPercent;
+                this.flash(strip, max ? `D${(duty * max).toFixed(1)}%` : `D ${Math.round(duty * 100)}%`);
+            }
+            return;
+        }
+        if (typeof key.channel !== 'number') {
+            return;
+        }
+        if (this.mode() === 'pan') {
+            const pan = Math.max(0, Math.min(127, this.mixer.getPan(key.channel) + ticks));
+            this.mixer.setPanForChannel(key.channel, pan);
+            this.flash(strip, panText(pan));
+        } else if (this.mode() === 'program') {
+            this.programTicks += ticks;
+            const steps = Math.trunc(this.programTicks / PROGRAM_TICKS);
+            if (steps !== 0) {
+                this.programTicks -= steps * PROGRAM_TICKS;
+                const count = getUIConfig().syncedConfig.midiPrograms.length;
+                const current = this.mixer.getProgramFor(key.channel) ?? 0;
+                const next = Math.max(0, Math.min(count - 1, current + steps));
+                if (next !== current) {
+                    this.mixer.setProgramForChannel(key.channel, next);
+                }
+            }
+        }
+    }
+
+    private onJog(ticks: number) {
+        if (this.scrub) {
+            this.scrubTicks += ticks;
+        } else {
+            this.scrollTicks += ticks;
+        }
+    }
+
+    /** Jog wheel movements are collected and applied once per render (seeking and scrolling for every tick is a lot) */
+    private applyAccumulatedTicks() {
+        if (this.scrollTicks !== 0) {
+            this.sendAction({kind: 'scroll', ticks: this.scrollTicks});
+            this.scrollTicks = 0;
+        }
+        if (this.scrubTicks !== 0) {
+            const position = media_state.positionMs;
+            if (media_state.canSeek && position !== undefined) {
+                media_state.seek(position + this.scrubTicks * SCRUB_MS_PER_TICK);
+            }
+            this.scrubTicks = 0;
+        }
+    }
+
+    /** What the knobs of track strips do; programs only while a MIDI file is loaded (otherwise none) */
+    private mode(): EncoderMode {
+        return this.encoderMode === 'program' && media_state.type !== MediaFileType.midi ? 'none' : this.encoderMode;
+    }
+
+    /** The part of a text that fits the LCD now; longer texts scroll through slowly */
+    private scrolled(index: number, text: string) {
+        const ascii = asciiText(text);
+        if (ascii.length <= LCD_WIDTH) {
+            this.scrolling[index] = undefined;
+            return ascii;
+        }
+        let entry = this.scrolling[index];
+        if (!entry || entry.text !== ascii) {
+            entry = this.scrolling[index] = {since: Date.now(), text: ascii};
+        }
+        const padded = ascii + ' '.repeat(SCROLL_TRAILING_SPACES);
+        const steps = padded.length - LCD_WIDTH;
+        const cycle = SCROLL_HOLD_START_MS + steps * SCROLL_STEP_MS + SCROLL_HOLD_END_MS;
+        const t = (Date.now() - entry.since) % cycle;
+        const offset = t < SCROLL_HOLD_START_MS ? 0 :
+            Math.min(steps, Math.floor((t - SCROLL_HOLD_START_MS) / SCROLL_STEP_MS) + 1);
+        return padded.slice(offset, offset + LCD_WIDTH);
+    }
+
+    private flash(strip: number, text: string) {
+        this.flashes[strip] = {text, until: Date.now() + FLASH_MS};
+    }
+
+    private sendAction(action: SurfaceAction) {
+        processIPC.send(IPC_CONSTANTS_TO_RENDERER.surfaceAction, action);
+    }
+}

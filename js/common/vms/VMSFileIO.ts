@@ -1,4 +1,5 @@
 import {parseLegacyVMSFile, VMS_LEGACY_SUFFIX} from "./LegacyVMSParser";
+import {applyLayout} from "./VMSLayout";
 import {
     Block,
     BlockMap,
@@ -18,19 +19,65 @@ const TYPE_KEY = 'file_type';
 const TYPE_VMS = 'UD3-VMS';
 export const VMS_JSON_SUFFIX = '.vms.json';
 
+/*
+ * File formats:
+ * - .tcf (tesla config file): Teslaterm's own format, plain JSON. Holds the VMS programs incl. the block positions of
+ *   the editor; room for more settings later. Saved by Teslaterm.
+ * - .vms.json: the earlier JSON format (only the programs). Loaded, not saved anymore.
+ * - .mcf: legacy MidiStick/UD3 configuration file. Loaded, not saved. Its block positions are ignored (they are often
+ *   outdated); the blocks are arranged automatically.
+ */
+export const TCF_SUFFIX = '.tcf';
+const TCF_TYPE = 'tesla-config-file';
+const TCF_VERSION = 1;
+
+/** Extensions Teslaterm can open as VMS presets */
+export const VMS_OPEN_SUFFIXES = [TCF_SUFFIX, VMS_JSON_SUFFIX, VMS_LEGACY_SUFFIX];
+
+export function isVMSFileName(name: string) {
+    return VMS_OPEN_SUFFIXES.some((suffix) => name.toLowerCase().endsWith(suffix));
+}
+
+/** Name without the extension */
+export function vmsBaseName(fileName: string) {
+    const lower = fileName.toLowerCase();
+    const suffix = VMS_OPEN_SUFFIXES.find((s) => lower.endsWith(s));
+    const base = fileName.replace(/^.*[\/]/, '');
+    return suffix ? base.substring(0, base.length - suffix.length) : base;
+}
+
 export function loadVMSFromFile(fileName: string, fileContent: string): [string, FullVMSData] {
-    for (const {suffix, loadFile} of [
-        {suffix: VMS_JSON_SUFFIX, loadFile: jsonToVMS},
-        {suffix: VMS_LEGACY_SUFFIX, loadFile: parseLegacyVMSFile},
-    ]) {
-        if (fileName.endsWith(suffix)) {
-            const newPrograms = loadFile(fileContent);
-            if (newPrograms) {
-                return [fileName.substring(0, fileName.length - suffix.length), newPrograms];
-            }
-        }
+    const lower = fileName.toLowerCase();
+    let programs: FullVMSData | undefined;
+    if (lower.endsWith(TCF_SUFFIX)) {
+        programs = tcfToVMS(fileContent);
+    } else if (lower.endsWith(VMS_JSON_SUFFIX)) {
+        programs = jsonToVMS(fileContent);
+    } else if (lower.endsWith(VMS_LEGACY_SUFFIX)) {
+        programs = parseLegacyVMSFile(fileContent);
+        programs?.forEach((p) => p.maps.forEach(applyLayout));
     }
-    return undefined;
+    return programs ? [vmsBaseName(fileName), programs] : undefined;
+}
+
+export function tcfToVMS(fileContent: string): FullVMSData | undefined {
+    const json = JSON.parse(fileContent);
+    if (json?.file_type !== TCF_TYPE || !json.vms) {
+        return undefined;
+    }
+    if (json.version > TCF_VERSION) {
+        throw new Error(`The file was saved by a newer Teslaterm (format version ${json.version})`);
+    }
+    return programsFromJson(json.vms.programs);
+}
+
+/** The content of a .tcf file */
+export function vmsToTCF(vms: FullVMSData): string {
+    return JSON.stringify({
+        file_type: TCF_TYPE,
+        version: TCF_VERSION,
+        vms: {programs: (vmsToJSON(vms) as any).programs},
+    }, undefined, 2);
 }
 
 export function jsonToVMS(fileContent: string): FullVMSData {
@@ -76,6 +123,10 @@ export function jsonToVMS(fileContent: string): FullVMSData {
         blocks: mapJson.blocks.map(blockFromJSON),
     });
     return mainJson['programs'].map((p) => ({maps: p.maps.map(mapFromJSON), name: p.name}));
+}
+
+function programsFromJson(programs: any[]): FullVMSData {
+    return jsonToVMS(JSON.stringify({[TYPE_KEY]: TYPE_VMS, programs}));
 }
 
 export function vmsToJSON(vms: FullVMSData): object {

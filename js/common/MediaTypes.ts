@@ -27,6 +27,8 @@ export function synthTypeToString(type: SynthType) {
 export const enum PlayerActivity {
     playing,
     idle,
+    // MIDI only: stopped in the middle, continues from there
+    paused,
 }
 
 export function synthTypeFor(fileType: MediaFileType): SynthType {

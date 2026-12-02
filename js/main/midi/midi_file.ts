@@ -1,27 +1,227 @@
+import {IPC_CONSTANTS_TO_RENDERER} from "../../common/IPCConstantsToRenderer";
+import {SongTimeline} from "../../common/SongTimeline";
+import {TempoMap} from "./TempoMap";
 import fs from "fs";
-import {MidiData, MidiTextEvent, parseMidi, writeMidi} from "midi-file";
+import {MidiData, MidiEvent, parseMidi, writeMidi} from "midi-file";
 import {DroppedFile} from "../../common/IPCConstantsToMain";
 import {ChannelID, ToastSeverity} from "../../common/IPCConstantsToRenderer";
 import {MediaFileType} from "../../common/MediaTypes";
 import {VolumeSetting} from "../../common/MixerTypes";
-import {SavedMixerState} from "../../common/UIConfig";
-import {getMixer, isMulticoil} from "../connection/connection";
-import {ipcs} from "../ipc/IPCProvider";
+import {CoilMixerState, SavedMixerState} from "../../common/UIConfig";
+import {forEachCoil, getMixer, getOptionalUD3Connection, isMulticoil} from "../connection/connection";
+import {ipcs, processIPC} from "../ipc/IPCProvider";
 import {LoadedMixerState, media_state} from "../media/media_player";
 import {getDefaultVolumes, getUIConfig} from "../UIConfigHandler";
-import {startCurrentMidiFile, stopMidiFile} from "./MidiComms";
-import {VOLUME_CC_KEY} from "./MidiMessages";
+import {midiControls, startCurrentMidiFile, stopMidiFile} from "./MidiComms";
+import {PAN_CC_KEY, VOLUME_CC_KEY} from "./MidiMessages";
 
 export let currentMidiFile: MidiData;
 let currentMidiSource: string;
+
+/*
+ * Teslaterm's settings of a song are stored in the MIDI file itself: sound presets, volumes and mutes per track, the
+ * master volume, pans, and which coils play which tracks (with their per-coil volumes).
+ *
+ * Container: a sequencer-specific meta event (FF 7F) at the start of the first track. Players and editors skip those
+ * (unlike SysEx, which would be sent to the instruments). Its data: 0x7D (the MIDI manufacturer ID for non-commercial
+ * use), "TTM", a format version byte, then the settings as UTF-8 JSON. Files written by older Teslaterm versions have
+ * a text event starting with "ud3_teslaterm__" instead; it is read and replaced when the file is saved again.
+ *
+ * Coils are stored with their unique ID (the UD3's PSoC die ID) and their name. On load a stored coil is only matched
+ * by its ID; a coil without an ID (old firmware, connection without MIN) is matched by its name, with a hint to check
+ * the matching. Stored coils that aren't connected stay in the file.
+ */
+interface StoredCoil {
+    uid?: string;
+    name: string;
+    settings: CoilMixerState;
+}
 
 interface MIDIStoredMixerState {
     channelVolumes: Array<Partial<VolumeSetting>>;
     masterVolume: Partial<VolumeSetting>;
     channelPrograms: string[];
+    channelPans?: number[];
+    coils?: StoredCoil[];
 }
 
 const META_PREFIX = 'ud3_teslaterm__';
+const SEQ_MAGIC = [0x7d, 0x54, 0x54, 0x4d];
+const SEQ_VERSION = 2;
+
+function isOurSequencerEvent(event: MidiEvent) {
+    return event.type === 'sequencerSpecific' && SEQ_MAGIC.every((b, i) => event.data[i] === b);
+}
+
+function isOldTextEvent(event: MidiEvent) {
+    return event.type === 'text' && event.text.startsWith(META_PREFIX);
+}
+
+function getStoredMixerData(data: MidiData): MIDIStoredMixerState | undefined {
+    for (const track of data.tracks) {
+        for (const event of track) {
+            try {
+                if (isOurSequencerEvent(event) && event.type === 'sequencerSpecific') {
+                    const json = Buffer.from(Array.from(event.data).slice(SEQ_MAGIC.length + 1)).toString("utf8");
+                    return JSON.parse(json) as MIDIStoredMixerState;
+                } else if (isOldTextEvent(event) && event.type === 'text') {
+                    return JSON.parse(event.text.substring(META_PREFIX.length)) as MIDIStoredMixerState;
+                }
+            } catch (e) {
+                console.error('Parsing the Teslaterm settings in the MIDI file', e);
+            }
+        }
+    }
+    return undefined;
+}
+
+function addStoredMixerData(originalData: MidiData, stateToStore: MIDIStoredMixerState) {
+    const modifiedData = structuredClone(originalData);
+    // Remove what earlier saves left (also the old text events); the delta times of removed events move to the next
+    for (const track of modifiedData.tracks) {
+        for (let i = 0; i < track.length; ++i) {
+            if (isOurSequencerEvent(track[i]) || isOldTextEvent(track[i])) {
+                if (i + 1 < track.length) {
+                    track[i + 1].deltaTime += track[i].deltaTime;
+                }
+                track.splice(i--, 1);
+            }
+        }
+    }
+    const json = [...Buffer.from(JSON.stringify(stateToStore), 'utf8')];
+    modifiedData.tracks[0].unshift({
+        data: [...SEQ_MAGIC, SEQ_VERSION, ...json],
+        deltaTime: 0,
+        meta: true,
+        type: 'sequencerSpecific',
+    });
+    return modifiedData;
+}
+
+/** A connected coil as stored in files */
+interface CoilIdentity {
+    uid?: string;
+    name: string;
+}
+
+function connectedCoilIdentities(): CoilIdentity[] {
+    const result: CoilIdentity[] = [];
+    forEachCoil((coil) => {
+        const connection = getOptionalUD3Connection(coil);
+        const name = connection?.getUDName();
+        if (name) {
+            result.push({name, uid: connection.getUID()});
+        }
+    });
+    return result;
+}
+
+/** The stored coil that belongs to a connected coil: by unique ID; by name only if one of them has no ID */
+function findStoredCoil(stored: StoredCoil[], coil: CoilIdentity): {entry: StoredCoil, byName: boolean} | undefined {
+    if (coil.uid) {
+        const byId = stored.find((s) => s.uid === coil.uid);
+        if (byId) {
+            return {byName: false, entry: byId};
+        }
+    }
+    const byName = stored.find((s) => s.name === coil.name && (!s.uid || !coil.uid));
+    return byName ? {byName: true, entry: byName} : undefined;
+}
+
+// Last stored settings written to / read from the current file, to only write the file when something changed
+let lastStoredJson: string | undefined;
+
+export async function writeMidiWithMixerState() {
+    if (!currentMidiSource || !currentMidiFile) {
+        return;
+    }
+    const mixerData = getDefaultVolumes(media_state.settingsKey);
+    const previous = getStoredMixerData(currentMidiFile);
+    // Coils in the file that aren't connected now keep their entries; connected ones get their current settings
+    const coils: StoredCoil[] = [...(previous?.coils || [])];
+    for (const identity of connectedCoilIdentities()) {
+        const settings = mixerData.coilSettings[identity.name];
+        if (!settings) {
+            continue;
+        }
+        const existing = findStoredCoil(coils, identity);
+        const entry: StoredCoil = {name: identity.name, settings, uid: identity.uid};
+        if (existing) {
+            coils[coils.indexOf(existing.entry)] = entry;
+        } else {
+            coils.push(entry);
+        }
+    }
+    const state: MIDIStoredMixerState = {
+        channelPans: mixerData.channelPans,
+        channelPrograms: mixerData.channelPrograms,
+        channelVolumes: mixerData.masterSettings.channelSettings,
+        coils,
+        masterVolume: mixerData.masterSettings.masterSetting,
+    };
+    const json = JSON.stringify(state);
+    if (json === lastStoredJson) {
+        return;
+    }
+    const withMixer = addStoredMixerData(currentMidiFile, state);
+    const newBytes = Buffer.from(writeMidi(withMixer));
+    // Never write a file that can't be read back
+    parseMidi(newBytes);
+    const temp = currentMidiSource + '.tt-tmp';
+    await fs.promises.writeFile(temp, newBytes);
+    await fs.promises.rename(temp, currentMidiSource);
+    currentMidiFile = withMixer;
+    lastStoredJson = json;
+}
+
+function applyMixerStateFromMIDI(state: SavedMixerState, midi: MidiData) {
+    const midiData = getStoredMixerData(midi);
+    lastStoredJson = midiData ? JSON.stringify(midiData) : undefined;
+    if (!midiData) {
+        return;
+    }
+    (midiData.channelPrograms || []).forEach((program, channel) => {
+        if (program) {
+            state.channelPrograms[channel] = program;
+        }
+    });
+    if (midiData.channelPans) {
+        state.channelPans = [...midiData.channelPans];
+    }
+    const masterState = state.masterSettings;
+    masterState.masterSetting = {
+        ...masterState.masterSetting,
+        ...midiData.masterVolume,
+    };
+    (midiData.channelVolumes || []).forEach((settings, channel) => {
+        if (settings) {
+            masterState.channelSettings[channel] = {
+                ...(masterState.channelSettings[channel] || {}),
+                ...settings,
+            };
+        }
+    });
+    // Coil assignments and per-coil volumes: the file's settings win
+    const matchedByName: string[] = [];
+    for (const identity of connectedCoilIdentities()) {
+        const found = findStoredCoil(midiData.coils || [], identity);
+        if (found) {
+            state.coilSettings[identity.name] = structuredClone(found.entry.settings);
+            if (found.byName) {
+                matchedByName.push(identity.name);
+            }
+        }
+    }
+    if (matchedByName.length > 0) {
+        ipcs.misc.openGenericToast(
+            'Coil assignments',
+            `Matched by name only: ${matchedByName.join(', ')} (no unique coil ID from the firmware). Please check that ` +
+            'the tracks play on the right coils.',
+            ToastSeverity.warning,
+            'coil-match-by-name',
+        );
+    }
+}
 
 export function guessMicrosecondsPerQuarter(data: MidiData) {
     for (const track of data.tracks) {
@@ -32,42 +232,6 @@ export function guessMicrosecondsPerQuarter(data: MidiData) {
         }
     }
     return undefined;
-}
-
-function findStoredMixerData(data: MidiData) {
-    for (const track of data.tracks) {
-        for (const event of track) {
-            if (event.type === 'text' && event.text.startsWith(META_PREFIX)) {
-                return event;
-            }
-        }
-    }
-    return undefined;
-}
-
-function getStoredMixerData(data: MidiData) {
-    const event = findStoredMixerData(data);
-    if (event !== undefined) {
-        try {
-            const json_string = event.text.substring(META_PREFIX.length);
-            const json_data = JSON.parse(json_string);
-            return json_data as MIDIStoredMixerState;
-        } catch (e) {
-            console.error('Parsing TT meta message', e);
-        }
-    }
-    return undefined;
-}
-
-function addStoredMixerData(originalData: MidiData, stateToStore: MIDIStoredMixerState) {
-    const modifiedData = structuredClone(originalData);
-    let storedEvent: MidiTextEvent = findStoredMixerData(modifiedData);
-    if (storedEvent === undefined) {
-        storedEvent = {deltaTime: 0, text: '', type: 'text'};
-        modifiedData.tracks[0].unshift(storedEvent);
-    }
-    storedEvent.text = META_PREFIX + JSON.stringify(stateToStore);
-    return modifiedData;
 }
 
 function addValue<K, T>(map: Map<K, T[]>, key: K, value: T) {
@@ -100,46 +264,6 @@ function warnAndCleanMultivalues<K, T>(map: Map<K, T[]>, message: (key: K, count
         );
     }
     return result;
-}
-
-export async function writeMidiWithMixerState() {
-    if (!currentMidiSource) {
-        return;
-    }
-    const mixerData = getDefaultVolumes(media_state.title);
-    const withMixer = addStoredMixerData(currentMidiFile, {
-        channelPrograms: mixerData.channelPrograms,
-        channelVolumes: mixerData.masterSettings.channelSettings,
-        masterVolume: mixerData.masterSettings.masterSetting,
-    });
-    const newBytes = writeMidi(withMixer);
-    // TODO create backup? Or at least some sort of "parse again" failsafe mechanism?
-    await fs.promises.writeFile(currentMidiSource, Buffer.from(newBytes));
-}
-
-function applyMixerStateFromMIDI(state: SavedMixerState, midi: MidiData) {
-    const midiData = getStoredMixerData(midi);
-    if (!midiData) {
-        return;
-    }
-    midiData.channelPrograms.forEach((program, channel) => {
-        if (program) {
-            state.channelPrograms[channel] = program;
-        }
-    });
-    const masterState = state.masterSettings;
-    masterState.masterSetting = {
-        ...masterState.masterSetting,
-        ...midiData.masterVolume,
-    };
-    midiData.channelVolumes.forEach((settings, channel) => {
-        if (settings) {
-            masterState.channelSettings[channel] = {
-                ...(masterState.channelSettings[channel] || {}),
-                ...settings,
-            };
-        }
-    });
 }
 
 function updateMixerState(mixer: SavedMixerState): LoadedMixerState {
@@ -212,6 +336,9 @@ function updateMixerState(mixer: SavedMixerState): LoadedMixerState {
 export async function loadMidiFile(file: DroppedFile) {
     currentMidiFile = parseMidi(file.bytes);
     currentMidiSource = file.path;
+    currentTempoMap = new TempoMap(currentMidiFile);
+    currentTimeline = currentTempoMap.buildTimeline(currentMidiFile);
+    sendSongTimeline();
     ipcs.misc.updateMediaInfo();
     await media_state.loadFile(
         file,
@@ -220,10 +347,44 @@ export async function loadMidiFile(file: DroppedFile) {
         startCurrentMidiFile,
         stopMidiFile,
         updateMixerState,
+        currentTempoMap.durationMs,
+        midiControls,
     );
+    getMixer()?.setFilePans(findFilePans(currentMidiFile));
+    ipcs.misc.updateMediaInfo();
+}
+
+/** The first pan (CC 10) of every channel in the file */
+function findFilePans(data: MidiData): Map<ChannelID, number> {
+    const pans = new Map<ChannelID, number>();
+    for (const track of data.tracks) {
+        for (const event of track) {
+            if (event.type === 'controller' && event.controllerType === PAN_CC_KEY && !pans.has(event.channel)) {
+                pans.set(event.channel, event.value);
+            }
+        }
+    }
+    return pans;
 }
 
 export function clearMidiFile() {
     currentMidiFile = undefined;
     currentMidiSource = undefined;
+    currentTempoMap = undefined;
+    currentTimeline = undefined;
+    sendSongTimeline();
+}
+
+// Tempo map and note view of the loaded MIDI file
+export let currentTempoMap: TempoMap | undefined;
+let currentTimeline: SongTimeline | undefined;
+
+/** The note view of a song that is not a MIDI file (SID) */
+export function setSongTimeline(timeline: SongTimeline | undefined) {
+    currentTimeline = timeline;
+    sendSongTimeline();
+}
+
+export function sendSongTimeline() {
+    processIPC?.send(IPC_CONSTANTS_TO_RENDERER.centralTab.songTimeline, currentTimeline);
 }

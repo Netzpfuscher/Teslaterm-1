@@ -1,10 +1,14 @@
 import {CoilID, coilSuffix, UD3AlarmLevel} from "./constants";
 import {InitialFRState, ParsedEvent} from "./FlightRecorderTypes";
 import {MediaFileType, PlayerActivity} from './MediaTypes';
-import {AllFaders, MixerLayer} from "./MixerTypes";
-import {SingleConnectionOptions} from "./SingleConnectionOptions";
+import {AllFaders, EndOfSongMode, MixerLayer, MixerSnapshot} from "./MixerTypes";
+import {PreviewSyncState, TwinMessage} from "./PreviewTypes";
+import {SongTimeline} from "./SongTimeline";
 import {TTConfig} from "./TTConfig";
 import {SyncedUIConfig} from "./UIConfig";
+import {FullVMSData} from "./vms/VMS";
+import {StereoSettings} from "./Stereo";
+import {SurfaceAction} from "./SurfaceTypes";
 
 // The type parameter is purely a compile-time safeguard to make sure both sides agree on what data should be sent over
 // this channel
@@ -19,9 +23,12 @@ function makeKey<Type>(channel: string): IPCToRendererKey<Type> {
 export const IPC_CONSTANTS_TO_RENDERER = {
     centralTab: {
         informTelemetryNames: makeKey<string[]>('present-telemetry-names'),
+        mixerSnapshot: makeKey<MixerSnapshot>('mixer-snapshot'),
         setCentralTelemetry: makeKey<[CoilID, CentralTelemetryValue[]]>('central-telemetry'),
         setMixerLayer: makeKey<[MixerLayer, AllFaders]>('set-mixer-layer'),
         setSongList: makeKey<SongListData>('songlist'),
+        // Notes, bars and tempo of the loaded MIDI song (undefined for SID or nothing loaded)
+        songTimeline: makeKey<SongTimeline | undefined>('song-timeline'),
     },
     connect: {
         setSerialSuggestions: makeKey<AvailableSerialPort[]>('suggest-serial'),
@@ -35,7 +42,21 @@ export const IPC_CONSTANTS_TO_RENDERER = {
         setScriptName: makeKey<string>('menu-script-name'),
     },
     openToastOn: makeKey<[ToastData, CoilID?]>('open-toast-coil'),
+    preview: {
+        state: makeKey<PreviewSyncState>('preview-state'),
+        twin: makeKey<TwinMessage>('preview-twin'),
+    },
+    vms: {
+        // The session's VMS presets (what the editor shows, and what the coils are assumed to hold)
+        state: makeKey<VMSSessionState>('vms-state'),
+        // A coil connected that may hold other presets
+        syncQuestion: makeKey<VMSSyncQuestion>('vms-sync-question'),
+        // Coils that don't have the session's presets because an upload didn't happen or failed (banner)
+        uploadProblems: makeKey<VMSUploadProblem[]>('vms-upload-problems'),
+    },
     redrawMedia: makeKey<MediaState>('scope-draw-media'),
+    // Control surface (X-Touch) keys that act on screen state
+    surfaceAction: makeKey<SurfaceAction>('surface-action'),
     registerCoil: makeKey<[coil: CoilID, multicoil: boolean]>('register-coil'),
     script: {
         requestConfirm: makeKey<ConfirmationRequest>('script-request-confirm'),
@@ -66,6 +87,7 @@ export function getToRenderIPCPerCoil(coil: CoilID) {
         },
         terminal: makeCoilKey<string>('terminal'),
         udConfig: makeCoilKey<UD3ConfigOption[]>('ud-config'),
+        quickSettings: makeCoilKey<QuickSettings>('quick-settings'),
         udName: makeCoilKey<string>('ud-name'),
         udState: makeCoilKey<UD3State>('menu-ud3-state'),
         updateConnectionState: makeCoilKey<ConnectionStatus>('update-connection-state'),
@@ -154,6 +176,29 @@ export interface MediaState {
     readonly state: PlayerActivity;
     readonly title: string;
     readonly type: MediaFileType;
+    // Length of the loaded song, if known
+    readonly durationMs?: number;
+    // Song position in ms at the time positionAt (Date.now() of the main process; while playing it advances from there)
+    readonly positionMs?: number;
+    readonly positionAt?: number;
+    // The loaded song can be paused / jumped around in (MIDI)
+    readonly canPause?: boolean;
+    readonly canSeek?: boolean;
+    // Cue point of the song (ms): loading and stopping go there
+    readonly cueMs?: number;
+    // .sid files: composer, release info and subtunes
+    readonly sidInfo?: SidInfo;
+    // The song may go on after durationMs (a SID tune still playing at the end of the preview scan, e.g. a loop)
+    readonly durationOpenEnded?: boolean;
+}
+
+export interface SidInfo {
+    author: string;
+    // "Released" field of the PSID header (year and publisher)
+    released: string;
+    // Number of subtunes and the playing one (0-based)
+    songs: number;
+    subtune: number;
 }
 
 export interface ConfirmationRequest {
@@ -164,7 +209,15 @@ export interface ConfirmationRequest {
 
 export interface ISliderState {
     readonly ontimeAbs: number;
-    readonly ontimeRel: number;
+    // Master ontime limit in µs (same for all coils)
+    readonly masterOntime: number;
+    // Music mode: coil duty fader (0..1 of the coil's max duty), master duty (0..1, same for all coils) and the
+    // coil's max duty (max_tr_duty in %, undefined until its configuration was read)
+    readonly dutyFraction: number;
+    readonly masterDuty: number;
+    readonly maxDutyPercent?: number;
+    // What is sent to the UD3 as "pw" right now (µs)
+    readonly pw: number;
     readonly bps: number;
     readonly burstOntime: number;
     readonly burstOfftime: number;
@@ -192,6 +245,45 @@ export enum UD3ConfigType {
     TYPE_SIGNED,
     TYPE_FLOAT,
     TYPE_STRING,
+}
+
+export interface VMSSessionState {
+    programs: FullVMSData;
+    name: string;
+    // The file the presets came from
+    path?: string;
+    // "Save" can write to `path` (a .tcf file); otherwise only "Save as"
+    canSave: boolean;
+    // Changed since loading / the last save
+    dirty: boolean;
+    // The built-in default presets (not changed yet)
+    builtIn: boolean;
+    // Changes when other presets are loaded (not on edits), so the editor knows to show them
+    loadId: number;
+}
+
+export interface VMSUploadProblem {
+    coil: CoilID;
+    coilName: string;
+    // armed: not sent, the coil was armed (sent once it is disarmed); failed: the coil didn't acknowledge the upload
+    reason: 'armed' | 'failed';
+    detail?: string;
+}
+
+export interface VMSSyncQuestion {
+    coil: CoilID;
+    coilName: string;
+    vmsName: string;
+    // Teslaterm sent presets to this coil before (they differ from the current ones); false: never sent from here
+    known: boolean;
+}
+
+/** The quick settings tab of a coil */
+export interface QuickSettings {
+    // The UD3 options shown there (a subset of its configuration)
+    options: UD3ConfigOption[];
+    // Teslaterm's per-coil stereo placement (position, width, slope; see common/Stereo.ts)
+    stereo: StereoSettings;
 }
 
 export interface UD3ConfigOption {
@@ -230,17 +322,18 @@ export interface UD3Alarm {
     value?: number;
 }
 
-export interface ConnectionPreset {
-    name: string;
-    options: SingleConnectionOptions;
-}
-
 export type ChannelID = number;
 
 export type FaderID = number;
 
 export interface SongListData {
     songs: string[];
+    // -1 if no song from the list is loaded
     current: number;
+    endMode: EndOfSongMode;
+    loop: boolean;
+    shuffle: boolean;
+    // The song loaded after the current one ends (-1: none)
+    next: number;
 }
 

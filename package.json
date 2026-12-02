@@ -3,12 +3,15 @@
   "version": "0.1.0",
   "scripts": {
     "tsc": "tsc --build --incremental",
-    "start": "npm run tsc && electron .",
-    "package-windows": "npm run tsc && electron-builder --windows --dir",
-    "package-linux": "npm run tsc && electron-builder --linux --dir"
+    "start": "npm run tsc && node ud3synth/build.js --if-needed && electron .",
+    "build-preview": "node ud3synth/build.js",
+    "package-windows": "npm run tsc && node ud3synth/build.js --if-needed && node scripts/electron-builder.js --windows --dir",
+    "package-linux": "npm run tsc && node ud3synth/build.js --if-needed && node scripts/electron-builder.js --linux --dir"
   },
   "main": "js/main/main_electron.js",
   "dependencies": {
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.3.0",
     "@headless-tree/core": "^1.7.0",
     "@headless-tree/react": "^1.7.0",
     "@types/webmidi": "^3.0.1",
@@ -17,6 +20,7 @@
     "allotment": "^1.20.5",
     "basic-ftp": "^6.2.1",
     "bootstrap": "^5.3.8",
+    "bootstrap-icons": "^1.11.3",
     "classnames": "^2.5.1",
     "eslint": "^10.10.0",
     "ini": "^7.0.0",
@@ -59,6 +63,21 @@
     },
     "asarUnpack": [
       "js/main/connection/flightrecorder/FlightRecordingWorker.js"
+    ],
+    "files": [
+      "**/*",
+      "!ud3synth/**",
+      "!UD3/**",
+      "!docs/**",
+      "!.vscode/**",
+      "!**/*.ts",
+      "!**/*.tsx",
+      "!**/*.js.map",
+      "!tsconfig*.json",
+      "!tt-ui-config.json",
+      "!config.ini",
+      "!scripts/**",
+      "!dist/**"
     ]
   }
 }

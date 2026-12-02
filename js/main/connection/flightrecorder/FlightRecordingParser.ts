@@ -1,5 +1,5 @@
 import fs from "fs";
-import JSZip from "jszip";
+import {loadZipSafely} from "../../SafeZip";
 import {TelemetryEvent} from "../../../common/constants";
 import {FlightEventType, FRDisplayEventType, InitialFRState, ParsedEvent} from "../../../common/FlightRecorderTypes";
 import {synthTypeToString} from "../../../common/MediaTypes";
@@ -27,7 +27,7 @@ function arrayOrEmpty(objectOrArray) {
 }
 
 export async function parseEventsFromFile(zipData: Buffer): Promise<[FlightRecorderEvent[], InitialFRState]> {
-    const zip = await JSZip.loadAsync(zipData);
+    const zip = await loadZipSafely(zipData);
     const dataFile = zip.file('data.json');
     const jsonString = await dataFile.async('string');
     const jsonData: FlightRecorderJSON = JSON.parse(jsonString);

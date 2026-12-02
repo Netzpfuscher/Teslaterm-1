@@ -22,11 +22,12 @@ export enum KnownValue {
     HyperVoice_Count, HyperVoice_Phase, HyperVoice_Volume,
     volume, volumeCurrent, volumeTarget, volumeFactor,
 }
-export type AffectedValue = KnownValue.onTime | KnownValue.frequency | KnownValue.freqCurrent | KnownValue.noise |
+export type AffectedValue = KnownValue.onTime | KnownValue.volume | KnownValue.frequency | KnownValue.freqCurrent |
+    KnownValue.noise |
     KnownValue.circ1 | KnownValue.circ2 | KnownValue.circ3 | KnownValue.circ4 | KnownValue.HyperVoice_Count |
     KnownValue.HyperVoice_Phase | KnownValue.HyperVoice_Volume;
 export const AFFECTED_VALUES: AffectedValue[] = [
-    KnownValue.onTime, KnownValue.frequency, KnownValue.freqCurrent, KnownValue.noise, KnownValue.circ1,
+    KnownValue.onTime, KnownValue.volume, KnownValue.frequency, KnownValue.freqCurrent, KnownValue.noise, KnownValue.circ1,
     KnownValue.circ2, KnownValue.circ3, KnownValue.circ4, KnownValue.HyperVoice_Count, KnownValue.HyperVoice_Phase,
     KnownValue.HyperVoice_Volume,
 ];
@@ -124,6 +125,9 @@ export interface Block {
     targetFactor: ConstantOrValue;
     // Length of the "cycle" referred to in the modulation descriptions
     periodMS: number;
+    // Sustain block: keeps running after reaching its target, until the key is released
+    // (VMS_FLAG_ISBLOCKPERSISTENT in the firmware)
+    persistent?: boolean;
     // Only for editor, not relevant for actual synth
     visualX: number;
     visualY: number;

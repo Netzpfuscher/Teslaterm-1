@@ -37,5 +37,9 @@ export interface AdvancedOptions {
     netSidOptions: NetSidConfig;
     mixerOptions: PhysicalMixerConfig;
     enableMIDIInput: boolean;
+    // VMS presets loaded at startup (.tcf, .vms.json or .mcf); none = the built-in default
+    vmsFile?: string;
+    // HVSC song length database (Songlengths.md5) for the length of .sid tunes
+    sidSongLengthsFile?: string;
 }
 

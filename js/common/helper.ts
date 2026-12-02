@@ -70,7 +70,7 @@ export async function withTimeout<T>(base: Promise<T>, timeout: number, name?: s
     const message = "Timeout expired" + (name ? ": " + name : "");
     return new Promise<T>((res, rej) => {
         setTimeout(() => rej(message), timeout);
-        base.then(res);
+        base.then(res, rej);
     });
 }
 

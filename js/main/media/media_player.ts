@@ -1,7 +1,7 @@
 import * as path from "path";
 import {CoilID} from "../../common/constants";
 import {DroppedFile} from "../../common/IPCConstantsToMain";
-import {ChannelID, ToastSeverity} from "../../common/IPCConstantsToRenderer";
+import {ChannelID, SidInfo, ToastSeverity} from "../../common/IPCConstantsToRenderer";
 import {MediaFileType, PlayerActivity} from "../../common/MediaTypes";
 import {CoilMixerState, SavedMixerState} from "../../common/UIConfig";
 import {
@@ -18,7 +18,8 @@ import {CommonMenuIPC} from "../ipc/Menu";
 import {clearMidiFile, currentMidiFile, guessMicrosecondsPerQuarter, loadMidiFile} from "../midi/midi_file";
 import * as scripting from "../scripting";
 import {clearSidFile, loadSidFile} from "../sid/sid";
-import {getDefaultVolumes, getUIConfig, overwriteStoredMixerState} from "../UIConfigHandler";
+import {songSettingsKey} from "./SongSettingsKey";
+import {getDefaultVolumes, getUIConfig, overwriteStoredMixerState, setSongCue} from "../UIConfigHandler";
 import {MixerState} from "./mixer/MixerState";
 
 export function isSID(type: MediaFileType): boolean {
@@ -54,6 +55,11 @@ function applyMixerState(state: LoadedMixerState) {
             applyCoilMixerState(mixer, coil, settings);
         }
     }
+    (state.faders.channelPans || []).forEach((pan, channel) => {
+        if (typeof pan === 'number') {
+            mixer.setPanForChannel(channel, pan, false);
+        }
+    });
     state.faders.channelPrograms.forEach((programName, channel) => {
         if (programName !== undefined) {
             const programID = getUIConfig().syncedConfig.midiPrograms.indexOf(programName);
@@ -96,6 +102,15 @@ export interface LoadedMixerState {
     channels: Array<{id: number, name?: string}>;
 }
 
+/** Pause and seek, for players that support them (MIDI) */
+export interface MediaControls {
+    pause: () => any;
+    resume: () => any;
+    seek: (ms: number) => any;
+    // Current position in ms
+    position: () => number;
+}
+
 export class PlayerState {
     public get currentFile(): DroppedFile | undefined {
         return this.currentFileInt;
@@ -114,6 +129,12 @@ export class PlayerState {
     }
 
     public progress: number;
+    // Metadata of a .sid file (set by sid.ts)
+    public sidInfo: SidInfo | undefined;
+    // durationMs is only known to be at least this long (SID tunes that still play at the end of the preview scan)
+    public durationOpenEnded = false;
+    // Length of the loaded song, if known
+    public durationMs: number | undefined;
     private currentFileInt: DroppedFile | undefined;
     private typeInt: MediaFileType;
     private startCallback: (() => Promise<void>) | undefined = undefined;
@@ -121,6 +142,74 @@ export class PlayerState {
     private titleInt: string | undefined;
     private stateInt: PlayerActivity = PlayerActivity.idle;
     private readonly listeners: Array<(state: PlayerActivity) => any> = [];
+    private controls: MediaControls | undefined;
+    // Position chosen while stopped: the next start begins there (MIDI)
+    private startAtMs = 0;
+
+    public get canPause() {
+        return this.controls !== undefined;
+    }
+
+    public get canSeek() {
+        return this.controls !== undefined;
+    }
+
+    /** Song position in ms (estimated from the progress for players without exact positions) */
+    // Key of the loaded song's settings (MixerState, show bundles), see SongSettingsKey.ts
+    public settingsKey: string = '';
+
+    // Position reported by a player without controls (SID: time since the first frame)
+    public externalPositionMs?: number;
+
+    public get positionMs(): number | undefined {
+        if (this.controls && this.state !== PlayerActivity.idle) {
+            return this.controls.position();
+        } else if (this.controls) {
+            return this.startAtMs;
+        }
+        if (this.externalPositionMs !== undefined) {
+            return this.state === PlayerActivity.idle ? 0 : this.externalPositionMs;
+        }
+        return this.durationMs !== undefined ? this.durationMs * this.progress / 100 : undefined;
+    }
+
+    /** Cue point of the loaded song (ms), only for songs that can jump (MIDI). Loading and stopping go there. */
+    public get cueMs(): number | undefined {
+        if (!this.canSeek || !this.settingsKey) {
+            return undefined;
+        }
+        const cue = getDefaultVolumes(this.settingsKey).cueMs;
+        return cue !== undefined && (this.durationMs === undefined || cue < this.durationMs) ? cue : undefined;
+    }
+
+    /** Sets the cue point to the current position, or removes it (undefined) */
+    public setCue(ms: number | undefined) {
+        if (!this.canSeek || !this.settingsKey) {
+            return;
+        }
+        setSongCue(this.settingsKey, ms);
+        ipcs.misc.updateMediaInfo();
+    }
+
+    /**
+     * The Stop button: stops playback and goes back to the cue point (if the song has one). While stopped: to the cue
+     * point from anywhere else, from the cue point itself to the real start of the song.
+     */
+    public stopButton() {
+        if (this.state !== PlayerActivity.idle) {
+            this.stopPlaying();
+        } else if (this.canSeek) {
+            const cue = this.cueMs;
+            this.seek(cue !== undefined && this.startAtMs !== cue ? cue : 0);
+        }
+    }
+
+    /** Where the next start begins (MIDI: a position chosen while stopped) */
+    public takeStartPosition() {
+        const result = this.startAtMs;
+        this.startAtMs = this.cueMs ?? 0;
+        return result;
+    }
 
     public constructor() {
         this.currentFileInt = undefined;
@@ -136,10 +225,17 @@ export class PlayerState {
         startCallback: () => Promise<void>,
         stopCallback: () => void,
         adjustMixerState: (baseState: SavedMixerState) => LoadedMixerState,
+        durationMs?: number,
+        controls?: MediaControls,
     ) {
+        this.durationMs = durationMs;
+        this.controls = controls;
+        this.sidInfo = undefined;
+        this.startAtMs = 0;
         this.titleInt = title;
         this.typeInt = type;
         this.currentFileInt = file;
+        this.settingsKey = songSettingsKey(file);
         this.startCallback = startCallback;
         this.stopCallback = stopCallback;
         this.progress = 0;
@@ -151,10 +247,11 @@ export class PlayerState {
                 await getUD3Connection(coil).setSynthByFiletype(type, false);
             }
         });
-        const mixerBaseState = structuredClone(getDefaultVolumes(title));
+        const mixerBaseState = structuredClone(getDefaultVolumes(this.settingsKey));
         const loadedState = adjustMixerState(mixerBaseState);
         applyMixerState(loadedState);
-        overwriteStoredMixerState(this.title, loadedState.faders);
+        overwriteStoredMixerState(this.settingsKey, loadedState.faders);
+        this.goToCue();
     }
 
     public async startPlaying(): Promise<void> {
@@ -162,6 +259,12 @@ export class PlayerState {
             ipcs.misc.openGenericToast(
                 "Media", "Please select a media file using drag&drop", ToastSeverity.info, "media",
             );
+            return;
+        }
+        if (this.state === PlayerActivity.paused && this.controls) {
+            this.controls.resume();
+            this.setState(PlayerActivity.playing);
+            ipcs.misc.updateMediaInfo();
             return;
         }
         if (this.state !== PlayerActivity.idle) {
@@ -179,14 +282,47 @@ export class PlayerState {
     }
 
     public stopPlaying(): void {
-        if (this.currentFile === null || this.state !== PlayerActivity.playing) {
+        if (this.currentFile === null || this.state === PlayerActivity.idle) {
             ipcs.misc.openGenericToast("Media", "No media file is currently playing", ToastSeverity.info, "media");
             return;
         }
         this.stopCallback();
         this.setState(PlayerActivity.idle);
+        this.goToCue();
         ipcs.misc.updateMediaInfo();
         scripting.onMediaStopped();
+    }
+
+    /** Stops the output but keeps the position; Play continues from there */
+    public pausePlaying(): void {
+        if (this.state === PlayerActivity.playing && this.controls) {
+            this.controls.pause();
+            this.setState(PlayerActivity.paused);
+            ipcs.misc.updateMediaInfo();
+        }
+    }
+
+    /** Jumps to a position: right away while playing or paused, or as the start position while stopped */
+    public seek(ms: number): void {
+        if (!this.controls || this.durationMs === undefined) {
+            return;
+        }
+        const target = Math.max(0, Math.min(this.durationMs, ms));
+        if (this.state === PlayerActivity.idle) {
+            this.startAtMs = target;
+        } else {
+            this.controls.seek(target);
+        }
+        this.progress = this.durationMs > 0 ? 100 * target / this.durationMs : 0;
+        ipcs.misc.updateMediaInfo();
+    }
+
+    /** Called by the players when the song reached its end (as opposed to being stopped by the user) */
+    public finishSong(): void {
+        if (this.state !== PlayerActivity.idle) {
+            this.stopPlaying();
+        }
+        songFinishedHandler?.();
     }
 
     public addUpdateCallback(mediaUpdateCallback: (state: PlayerActivity) => any) {
@@ -200,6 +336,13 @@ export class PlayerState {
         this.listeners.pop();
     }
 
+    // Stopped: the next start begins at the cue point (or the start)
+    private goToCue() {
+        const cue = this.cueMs ?? 0;
+        this.startAtMs = cue;
+        this.progress = this.durationMs ? 100 * cue / this.durationMs : 0;
+    }
+
     private setState(state: PlayerActivity) {
         this.stateInt = state;
         this.listeners.forEach((cb) => cb(state));
@@ -208,6 +351,13 @@ export class PlayerState {
 
 
 export let media_state = new PlayerState();
+
+let songFinishedHandler: (() => any) | undefined;
+
+/** The playlist uses this to load or play the next song */
+export function setSongFinishedHandler(handler: (() => any) | undefined) {
+    songFinishedHandler = handler;
+}
 
 export function resetMediaPlayer() {
     media_state = new PlayerState();
@@ -243,6 +393,8 @@ export async function loadMediaFile(file: DroppedFile): Promise<void> {
     const extension = path.extname(file.name).substring(1).toLowerCase();
     clearSidFile();
     clearMidiFile();
+    media_state.externalPositionMs = undefined;
+    media_state.durationOpenEnded = false;
     if (extension === "mid") {
         await loadMidiFile(file);
     } else if (extension === "dmp" || extension === "sid") {

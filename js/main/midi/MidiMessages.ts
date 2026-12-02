@@ -1,6 +1,9 @@
 import {MidiEvent} from "midi-file";
 
 export const VOLUME_CC_KEY = 7;
+export const PAN_CC_KEY = 10;
+// Pan value of a channel without any CC 10
+export const PAN_CENTRE = 64;
 export const ALL_SOUND_OFF_CC_KEY = 0x78;
 export const PITCH_BEND_BIAS = 0x2000;
 

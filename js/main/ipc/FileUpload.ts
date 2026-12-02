@@ -1,11 +1,13 @@
 import JSZip from "jszip";
+import {loadZipSafely} from "../SafeZip";
 import {DroppedFile, IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
-import {VMS_LEGACY_SUFFIX} from "../../common/vms/LegacyVMSParser";
-import {VMS_JSON_SUFFIX} from "../../common/vms/VMSFileIO";
-import {getMixer, isMulticoil} from "../connection/connection";
+import {ToastSeverity} from "../../common/IPCConstantsToRenderer";
+import {isVMSFileName} from "../../common/vms/VMSFileIO";
+import {getMixer} from "../connection/connection";
 import {FirmwareFiletype, handleBootloaderFileDrop} from "../connection/state/Bootloading";
 import {isMediaFile} from "../media/media_player";
 import * as media_player from "../media/media_player";
+import {readShowBundle} from "../media/mixer/ShowBundle";
 import {loadVMS} from "./block";
 import {ipcs, MainIPC} from "./IPCProvider";
 
@@ -13,22 +15,34 @@ export class FileUploadIPC {
     private static async loadSingleFile(file: DroppedFile) {
         const extension = file.name.substring(file.name.lastIndexOf(".") + 1);
         if (extension === "zip") {
-            const loadedZip: JSZip = await JSZip.loadAsync(file.bytes);
+            const loadedZip: JSZip = await loadZipSafely(file.bytes);
             const fileNames = Object.keys(loadedZip.files);
             const scriptName = FileUploadIPC.findScriptName(fileNames);
             if (scriptName !== undefined) {
                 await ipcs.scripting.loadScript(loadedZip, scriptName);
             }
+            // A show bundle (playlist + songs + settings) or any zip with MIDI/SID files
+            const show = await readShowBundle(loadedZip);
+            if (show && getMixer()) {
+                await getMixer().loadShow(show);
+            } else if (scriptName === undefined) {
+                ipcs.misc.openGenericToast('Open', `${file.name} contains no songs and no script`, ToastSeverity.warning);
+            }
         } else if (extension === FirmwareFiletype.ud3 || extension === FirmwareFiletype.fibernet) {
             await handleBootloaderFileDrop(extension, file);
-        } else if (file.name.endsWith(VMS_LEGACY_SUFFIX) || file.name.endsWith(VMS_JSON_SUFFIX)) {
+        } else if (isVMSFileName(file.name)) {
             loadVMS(file);
         } else {
             await media_player.loadMediaFile(file);
         }
     }
 
-    private static async loadFiles(files: DroppedFile[]) {
+    private static async loadFiles(files: DroppedFile[], load = false) {
+        // MIDI and SID files go to the playlist of the playback tab
+        if (FileUploadIPC.isMediaCollection(files.map((f) => f.name)) && getMixer()) {
+            await getMixer().addToPlaylist(files, load);
+            return;
+        }
         if (files.length === 1) {
             await FileUploadIPC.loadSingleFile(files[0]);
             return;
@@ -42,8 +56,6 @@ export class FileUploadIPC {
             }
             const zipContent = await zip.generateAsync({type: 'array'});
             await FileUploadIPC.loadSingleFile({name: 'multiple-files.zip', bytes: zipContent});
-        } else if (isMulticoil() && FileUploadIPC.isMediaCollection(fileNames)) {
-            await getMixer()?.loadPlaylist(files);
         }
     }
 
@@ -61,6 +73,13 @@ export class FileUploadIPC {
     }
 
     constructor(processIPC: MainIPC) {
-        processIPC.onAsync(IPC_CONSTANTS_TO_MAIN.loadFile, FileUploadIPC.loadFiles);
+        const load = (files: DroppedFile[], loadNow: boolean) => FileUploadIPC.loadFiles(files, loadNow).catch((e) => {
+            console.error('Opening files', e);
+            ipcs.misc.openGenericToast(
+                'Could not open the file', e instanceof Error ? e.message : String(e), ToastSeverity.error,
+            );
+        });
+        processIPC.onAsync(IPC_CONSTANTS_TO_MAIN.loadFile, (files) => load(files, false));
+        processIPC.onAsync(IPC_CONSTANTS_TO_MAIN.dropFiles, (files) => load(files, true));
     }
 }

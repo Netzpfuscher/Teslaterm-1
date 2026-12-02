@@ -1,10 +1,38 @@
 import {CanvasComponent} from "./CanvasComponent";
-import {NUM_VERTICAL_DIVS, OscilloscopeTrace, TraceConfig} from "./Trace";
+import {cssColor, NUM_VERTICAL_DIVS, OscilloscopeTrace, TraceConfig} from "./Trace";
 
 const PIXELS_PER_HORIZONTAL_DIV = 100;
 
 export interface TraceProps {
     traces: OscilloscopeTrace[];
+    // Trigger point of a held picture, in samples (pixels) from the right edge
+    markerFromRight?: number;
+    // Trigger level, drawn as a dashed line in the channel's colour
+    level?: {config: TraceConfig, value: number};
+}
+
+function drawTriggerMarks(ctx: CanvasRenderingContext2D, width: number, height: number, props: TraceProps) {
+    ctx.save();
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1;
+    if (props.level) {
+        const {config, value} = props.level;
+        const y = height - (value - config.visualOffset) / config.perDiv * height / NUM_VERTICAL_DIVS;
+        ctx.strokeStyle = config.wavecolor;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
+    }
+    if (props.markerFromRight !== undefined) {
+        const x = width - props.markerFromRight;
+        ctx.strokeStyle = cssColor('--tt-accent', '#ff7000');
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+        ctx.stroke();
+    }
+    ctx.restore();
 }
 
 export type Interval = [number, number];
@@ -36,7 +64,7 @@ export function drawGrid(
     ctx.lineCap = 'round';
 
     // Fine grid between the labelled divisions.
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.09)';
+    ctx.strokeStyle = cssColor('--tt-scope-grid-fine', '#191b1f');
     ctx.lineWidth = 1;
     for (let i = 1; i < verticalLines.length; ++i) {
         const x = (verticalLines[i - 1] + verticalLines[i]) * 0.5 * width;
@@ -54,7 +82,7 @@ export function drawGrid(
     }
 
     // Major divisions.
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.20)';
+    ctx.strokeStyle = cssColor('--tt-scope-grid', '#22252a');
     ctx.lineWidth = 1;
     verticalLines.forEach((line, i) => {
         if (i === 0 || i === verticalLines.length - 1) {
@@ -77,18 +105,18 @@ export function drawGrid(
 
     // Zero / centre line.
     const centre = horizontalLines[Math.floor(horizontalLines.length / 2)] * height;
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+    ctx.strokeStyle = cssColor('--tt-scope-border-strong', '#3a3f47');
+    ctx.setLineDash([2, 4]);
     ctx.beginPath();
     ctx.moveTo(xMin, centre);
     ctx.lineTo(xMax, centre);
     ctx.stroke();
 
-    // The critical edge is the most recent sample; make it the visual anchor.
+    ctx.setLineDash([]);
+    // The critical edge is the most recent sample
     const critical = rightIsCritical ? verticalLines[verticalLines.length - 1] : verticalLines[0];
     ctx.save();
-    ctx.strokeStyle = 'rgba(34, 211, 238, 0.85)';
-    ctx.shadowColor = 'rgba(34, 211, 238, 0.5)';
-    ctx.shadowBlur = 8;
+    ctx.strokeStyle = cssColor('--tt-scope-border-strong', '#3a3f47');
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(critical * width, yMin);
@@ -127,20 +155,7 @@ function drawTrace(
     ctx.lineJoin = 'round';
     ctx.strokeStyle = config.wavecolor;
 
-    // A soft glow for smaller traces; skip it for very long buffers to keep
-    // the panel responsive.
-    if (data.length < 4000) {
-        ctx.save();
-        ctx.globalAlpha = 0.35;
-        ctx.lineWidth = 3;
-        ctx.shadowColor = config.wavecolor;
-        ctx.shadowBlur = 10;
-        path();
-        ctx.stroke();
-        ctx.restore();
-    }
-
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 2;
     path();
     ctx.stroke();
 
@@ -149,8 +164,6 @@ function drawTrace(
     const lastValue = (last - config.visualOffset) / config.perDiv;
     const lastY = height - lastValue * height / NUM_VERTICAL_DIVS;
     ctx.fillStyle = config.wavecolor;
-    ctx.shadowColor = config.wavecolor;
-    ctx.shadowBlur = 8;
     ctx.beginPath();
     ctx.arc(width, lastY, 2.5, 0, Math.PI * 2);
     ctx.fill();
@@ -171,6 +184,7 @@ export function Traces(props: TraceProps) {
             for (const trace of props.traces) {
                 drawTrace(trace.config, trace.data, ctx, width, height);
             }
+            drawTriggerMarks(ctx, width, height, props);
         }}
         renderDeps={[props]}
     />;

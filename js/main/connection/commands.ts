@@ -1,5 +1,6 @@
 import {CoilID} from "../../common/constants";
 import {UD3_MAX_VOLUME} from "../media/mixer/MixerState";
+import {routeCommandForPreview} from "../preview/PreviewState";
 import {getOptionalUD3Connection} from "./connection";
 import {TerminalHandle} from "./types/UD3Connection";
 
@@ -87,8 +88,13 @@ export class CommandInterface {
     }
 
     public async sendCommand(c: string) {
+        // The simulated twin of the coil gets a copy; a coil in preview doesn't get "tr start" and oneshots
+        const toCoil = routeCommandForPreview(this.coil, c);
+        if (toCoil === '') {
+            return;
+        }
         try {
-            await getOptionalUD3Connection(this.coil)?.sendTelnet(Buffer.from(c), TerminalHandle.automatic);
+            await getOptionalUD3Connection(this.coil)?.sendTelnet(Buffer.from(toCoil), TerminalHandle.automatic);
         } catch (x) {
             console.log("Error while sending: ", x);
         }

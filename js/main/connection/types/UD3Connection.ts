@@ -89,6 +89,14 @@ export abstract class UD3Connection {
         return config.defaultUDFeatures.get(feature);
     }
 
+    /**
+     * The UD3's unique ID (the PSoC's die ID, sent in its info event), as 16 hex digits. Undefined if the connection
+     * doesn't report one (no MIN, or firmware that leaves it empty).
+     */
+    public getUID(): string | undefined {
+        return undefined;
+    }
+
     public getProtocolVersion() {
         return Number.parseFloat(this.getFeatureValue(FEATURE_PROTOCOL_VERSION));
     }

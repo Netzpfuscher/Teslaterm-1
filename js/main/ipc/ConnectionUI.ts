@@ -6,7 +6,7 @@ import {
     IUDPConnectionSuggestion,
     ToastSeverity,
 } from "../../common/IPCConstantsToRenderer";
-import {clearCoils, multiConnect, singleConnect} from "../connection/connection";
+import {clearCoils, connectToCoils} from "../connection/connection";
 import {sendConnectionSuggestions} from "../connection/types/Suggestions";
 import {ipcs, MainIPC} from "./IPCProvider";
 
@@ -17,11 +17,7 @@ export class ConnectionUIIPC {
         this.processIPC = processIPC;
         this.processIPC.onAsync(
             IPC_CONSTANTS_TO_MAIN.connect.connect,
-            async (args) => await singleConnect(args),
-        );
-        this.processIPC.onAsync(
-            IPC_CONSTANTS_TO_MAIN.connect.multiconnect,
-            async (args) => await multiConnect(args),
+            async (args) => await connectToCoils(args),
         );
         this.processIPC.on(IPC_CONSTANTS_TO_MAIN.connect.requestSuggestions, sendConnectionSuggestions);
         this.processIPC.on(IPC_CONSTANTS_TO_MAIN.clearCoils, clearCoils);

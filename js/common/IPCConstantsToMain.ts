@@ -1,8 +1,11 @@
-import {MixerLayer, VolumeKey, VolumeUpdate} from "./MixerTypes";
-import {MultiConnectionOptions, SingleConnectionOptions} from './SingleConnectionOptions';
+import {EndOfSongMode, MixerLayer, VolumeKey, VolumeUpdate} from "./MixerTypes";
 import {CoilID, coilSuffix} from "./constants";
-import {ConnectionPreset, FaderID} from "./IPCConstantsToRenderer";
+import {FullVMSData} from "./vms/VMS";
+import {StereoSettings} from "./Stereo";
+import {ConnectRequest} from "./ConnectionConfig";
+import {ChannelID, FaderID} from "./IPCConstantsToRenderer";
 import {SyncedUIConfig} from "./UIConfig";
+import {SurfaceStatus} from "./SurfaceTypes";
 
 // The type parameter is purely a compile-time safeguard to make sure both sides agree on what data should be sent over
 // this channel
@@ -25,23 +28,79 @@ export const IPC_CONSTANTS_TO_MAIN = {
     },
     clearCoils: makeKey<undefined>('clear-coils'),
     commands: {
+        // Kill bit on every coil, disarm, stop TR and playback
+        emergencyStop: makeKey<undefined>('emergency-stop'),
         setAllKillState: makeKey<boolean>('set-kill-state'),
         setBusState: makeKey<boolean>('set-bus-state'),
         setTRState: makeKey<boolean>('set-tr-state'),
     },
     connect: {
-        connect: makeKey<SingleConnectionOptions>('connect-to-ud3'),
-        multiconnect: makeKey<MultiConnectionOptions>('connect-to-multiple-ud3'),
+        // Connect to every coil in the list; more than one coil starts show (multicoil) mode
+        connect: makeKey<ConnectRequest>('connect-to-coils'),
         requestSuggestions: makeKey<undefined>('request-connect-suggestions'),
     },
     loadFile: makeKey<DroppedFile[]>('load-file'),
+    // Files dropped onto the window: songs are added to the playlist and the first one is loaded right away
+    dropFiles: makeKey<DroppedFile[]>('drop-files'),
     loadFlightRecording: makeKey<number[]>('load-flight-recording'),
     menu: {
         startMedia: makeKey<undefined>('start-media'),
         stopMedia: makeKey<undefined>('stop-media'),
+        pauseMedia: makeKey<undefined>('pause-media'),
+        // Jump to a song position in ms (MIDI)
+        seekMedia: makeKey<number>('seek-media'),
+        // Cue point of the loaded song at this position (ms), undefined removes it
+        setCue: makeKey<number | undefined>('set-media-cue'),
     },
     midiMessage: makeKey<Uint8Array>('midi-message'),
+    playback: {
+        loadIndex: makeKey<number>('playlist-load-index'),
+        move: makeKey<[from: number, to: number]>('playlist-move'),
+        remove: makeKey<number>('playlist-remove'),
+        setEndMode: makeKey<EndOfSongMode>('playlist-end-mode'),
+        setLoop: makeKey<boolean>('playlist-loop'),
+        setShuffle: makeKey<boolean>('playlist-shuffle'),
+        setProgram: makeKey<[ChannelID, number]>('track-set-program'),
+        // Track pan as CC 10 value, 0..127
+        setPan: makeKey<[ChannelID, number]>('track-set-pan'),
+        // .sid files: play another subtune (0-based)
+        setSidSubtune: makeKey<number>('sid-set-subtune'),
+        // Save the playlist as a show bundle (.zip); main asks for the file name
+        saveShow: makeKey<undefined>('playlist-save-show'),
+        // Standard view: one program for all tracks; undefined = use the tracks' own programs again
+        setForcedProgram: makeKey<number | undefined>('set-forced-program'),
+        // Volume change that is not saved as the song's setting (e.g. "Ignore them" in the standard view)
+        setVolumeTemporary: makeKey<[VolumeKey, VolumeUpdate]>('set-volume-temporary'),
+    },
+    vms: {
+        requestState: makeKey<undefined>('vms-request-state'),
+        // The editor changed the presets (no upload)
+        edit: makeKey<FullVMSData>('vms-edit'),
+        // The editor was closed: these are the presets now, send changes to the coils
+        apply: makeKey<FullVMSData>('vms-apply'),
+        // Save (false) or save as (true)
+        save: makeKey<[FullVMSData, boolean]>('vms-save'),
+        // Open a preset file (asks for it)
+        open: makeKey<undefined>('vms-open'),
+        // A preset file dropped on the editor
+        loadFile: makeKey<DroppedFile>('vms-load-file'),
+        syncAnswer: makeKey<[CoilID, boolean]>('vms-sync-answer'),
+        // "Retry now" on the upload banner (disarms an armed coil first)
+        retryUpload: makeKey<CoilID>('vms-retry-upload'),
+    },
+    preview: {
+        // All coils in preview back to firing
+        allBackToCoils: makeKey<undefined>('preview-all-back'),
+        // Coil plays on the PC instead of firing
+        setCoil: makeKey<[CoilID, boolean]>('preview-set-coil'),
+        // Track (MIDI channel) plays on the PC through the twins of the coils it is routed to
+        setListen: makeKey<[number, boolean]>('preview-set-listen'),
+        // Offline coil simulated from its cached settings (or back to the real coil)
+        setSimulated: makeKey<[CoilID, boolean]>('preview-set-simulated'),
+    },
     requestFullSync: makeKey<undefined>('request-full-sync'),
+    // Mute, solo and preview of the coils and tracks for the control surface (X-Touch)
+    surfaceStatus: makeKey<SurfaceStatus>('surface-status'),
     script: {
         confirmOrDeny: makeKey<ConfirmReply>('script-confirm'),
         startScript: makeKey<undefined>('start-script'),
@@ -52,7 +111,12 @@ export const IPC_CONSTANTS_TO_MAIN = {
         setBPS: makeKey<number>('slider-set-bps'),
         setBurstOfftime: makeKey<number>('slider-set-burst-offtime'),
         setBurstOntime: makeKey<number>('slider-set-burst-ontime'),
-        setOntimeRelative: makeKey<number>('slider-set-ontime-rel'),
+        // Master ontime limit in µs: the real ontime of each coil is min(coil ontime, master limit)
+        setMasterOntime: makeKey<number>('slider-set-master-ontime'),
+        // Music mode: master duty, 0..1 of each coil's max duty
+        setMasterDuty: makeKey<number>('slider-set-master-duty'),
+        // Music or TR: decides whether the coils' "pw" follows the duty or the ontime faders
+        setPlayMode: makeKey<'music' | 'tr'>('slider-set-play-mode'),
     },
 };
 
@@ -75,6 +139,10 @@ export function getToMainIPCPerCoil(coil: CoilID) {
             reconnect: makeCoilKey<undefined>('reconnect-if-idle'),
             requestAlarmList: makeCoilKey<undefined>('request-alarms'),
             requestUDConfig: makeCoilKey<undefined>('request-ud-config'),
+            // Quick settings tab: a few UD3 limits plus Teslaterm's own per-coil settings
+            requestQuickSettings: makeCoilKey<undefined>('request-quick-settings'),
+            // Stereo placement of the coil (any of position, width, slope); saved per coil (UD3 name)
+            setStereo: makeCoilKey<Partial<StereoSettings>>('set-stereo'),
         },
         qcw: {
             configurePulseFull: makeCoilKey<QCWPulse>('qcw-configure-pulse-full'),
@@ -89,6 +157,8 @@ export function getToMainIPCPerCoil(coil: CoilID) {
             setBurstOfftime: makeCoilKey<number>('slider-set-burst-offtime'),
             setBurstOntime: makeCoilKey<number>('slider-set-burst-ontime'),
             setOntimeAbsolute: makeCoilKey<number>('slider-set-ontime-abs'),
+            // Music mode: coil duty fader, 0..1 of the coil's max duty
+            setDutyFraction: makeCoilKey<number>('slider-set-duty-fraction'),
             setVolumeFraction: makeKey<number>('slider-volume-fraction'),
         },
     };

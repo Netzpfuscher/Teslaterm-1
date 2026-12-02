@@ -180,8 +180,21 @@ function parseBlocksFromStructure(mapData: VMSDataMap, keyPrefix: string): Block
             visualY: blockMap.getAsInt('y'),
         };
         newBlock.outputBlocks = newBlock.outputBlocks.filter((b) => b !== undefined && b !== -1);
+        // The firmware marks sustain blocks with the magic next block VMS_DIE (0xdeadbeef, VMS.c)
+        const isDie = (b: number) => b === 0xdeadbeef || b === (0xdeadbeef | 0);
+        if (newBlock.outputBlocks.some(isDie)) {
+            newBlock.persistent = true;
+            newBlock.outputBlocks = newBlock.outputBlocks.filter((b) => !isDie(b));
+        }
         if (newBlock.offBlock === -1) {
             newBlock.offBlock = undefined;
+        }
+        // Older editors had no sustain flag: a block that is held (normal) with no next block but with an off block
+        // waited for the release. On the current firmware such a block ends and the note gets stuck, so it becomes a
+        // sustain block.
+        if (!newBlock.persistent && newBlock.outputBlocks.length === 0 && newBlock.offBlock !== undefined &&
+            newBlock.offBehavior === NoteOffBehavior.NORMAL) {
+            newBlock.persistent = true;
         }
 
         // "block -1" is used as the start block, and does not contain any useful data

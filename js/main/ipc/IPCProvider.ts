@@ -5,11 +5,14 @@ import {IPC_CONSTANTS_TO_RENDERER, IPCToRendererKey} from "../../common/IPCConst
 import {forEachCoil, isMulticoil} from "../connection/connection";
 import {initAlarms} from "../connection/telemetry/Alarms";
 import {mainWindow} from "../main_electron";
+import {previewRouter} from "../preview/PreviewRouter";
 import {CommandIPC, registerCommonCommandsIPC} from "./Commands";
 import {ConnectionUIIPC} from "./ConnectionUI";
 import {FileUploadIPC} from "./FileUpload";
 import {FlightRecorderIPC} from "./FlightRecorderIPC";
 import {CommonMenuIPC, PerCoilMenuIPC} from "./Menu";
+import {registerVMSIPC} from "./block";
+import {initSessionVMS} from "../vms/SessionVMS";
 import {MetersIPC} from "./Meters";
 import {ByCoilMiscIPC, CommonMiscIPC, sendCoilSync} from "./Misc";
 import {MixerIPC} from "./MixerIPC";
@@ -167,7 +170,11 @@ export class IPCCollection {
 
     public tick100() {
         this.metersByCoil.forEach((ipc) => ipc.tick());
-        this.slidersByCoil.forEach((ipc) => ipc.tick100());
+    }
+
+    /** Slider values (ontime, duty, BPS, burst) go to the coils about 30 times a second while they are dragged */
+    public tickSliders() {
+        this.slidersByCoil.forEach((ipc) => ipc.sendWaiting());
     }
 }
 
@@ -179,4 +186,7 @@ export function init() {
     ipcs = new IPCCollection(processIPC);
     registerCommonCommandsIPC(processIPC);
     registerCommonSliderIPC(processIPC);
+    previewRouter.init(processIPC);
+    registerVMSIPC(processIPC);
+    initSessionVMS();
 }

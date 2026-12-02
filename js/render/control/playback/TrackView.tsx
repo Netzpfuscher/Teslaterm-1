@@ -1,0 +1,360 @@
+import React, {useEffect, useLayoutEffect, useRef, useState} from "react";
+import {MediaState} from "../../../common/IPCConstantsToRenderer";
+import {barAt, barStartMs, NOTE_FIELDS, SongTimeline} from "../../../common/SongTimeline";
+import {Hint, Icon} from "../../TTWidgets";
+import {actions} from "../Actions";
+import {isPlaying, positionNow} from "../ScreenModel";
+
+/*
+ * DAW-style track view (docs 02, "Track list"): a note lane next to each track, a bar ruler above, a playhead, and a
+ * zoom bar below. The visible part of the song pages along with the playhead during playback.
+ */
+
+export interface TrackViewWindow {
+    startMs: number;
+    lengthMs: number;
+}
+
+// Bars shown when a song is loaded (or the whole song if it is shorter)
+const DEFAULT_BARS = 16;
+const MIN_LENGTH_MS = 500;
+
+export function defaultWindow(timeline: SongTimeline | undefined): TrackViewWindow {
+    if (!timeline || timeline.durationMs <= 0) {
+        return {lengthMs: 10_000, startMs: 0};
+    }
+    const end = timeline.bars.length > DEFAULT_BARS ? timeline.bars[DEFAULT_BARS] : timeline.durationMs;
+    return {lengthMs: end, startMs: 0};
+}
+
+function clampWindow(timeline: SongTimeline, view: TrackViewWindow): TrackViewWindow {
+    const lengthMs = Math.max(MIN_LENGTH_MS, Math.min(timeline.durationMs, view.lengthMs));
+    const startMs = Math.max(0, Math.min(timeline.durationMs - lengthMs, view.startMs));
+    return {lengthMs, startMs};
+}
+
+/** Zooms by `factor` (> 1: show more), keeping the song position `centerMs` at the same place on screen */
+export function zoomWindow(timeline: SongTimeline, view: TrackViewWindow, factor: number, centerMs?: number) {
+    const center = centerMs ?? view.startMs + view.lengthMs / 2;
+    const lengthMs = Math.max(MIN_LENGTH_MS, Math.min(timeline.durationMs, view.lengthMs * factor));
+    const actualFactor = lengthMs / view.lengthMs;
+    return clampWindow(timeline, {lengthMs, startMs: center - (center - view.startMs) * actualFactor});
+}
+
+/** CSS colour value of a token like "var(--tt-coil-1)" (canvas can't use CSS variables) */
+export function resolveColor(element: Element, value: string) {
+    const match = /^var\((--[\w-]+)\)$/.exec(value.trim());
+    return match ? getComputedStyle(element).getPropertyValue(match[1]).trim() : value;
+}
+
+/** Re-renders when dark/light mode changes (the canvases read the colour tokens) */
+function useThemeKey() {
+    const [theme, setTheme] = useState(() => document.documentElement.getAttribute('data-bs-theme'));
+    useEffect(() => {
+        const observer = new MutationObserver(() => setTheme(document.documentElement.getAttribute('data-bs-theme')));
+        observer.observe(document.documentElement, {attributeFilter: ['data-bs-theme', 'data-theme']});
+        return () => observer.disconnect();
+    }, []);
+    return theme;
+}
+
+/** A canvas that matches its element size (incl. device pixel ratio) and redraws when the size or deps change */
+function useCanvas(draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => any, deps: any[]) {
+    const ref = useRef<HTMLCanvasElement>(null);
+    const [size, setSize] = useState({height: 0, width: 0});
+    useLayoutEffect(() => {
+        const canvas = ref.current;
+        if (!canvas) {
+            return;
+        }
+        const observer = new ResizeObserver(() => setSize({height: canvas.clientHeight, width: canvas.clientWidth}));
+        observer.observe(canvas);
+        return () => observer.disconnect();
+    }, []);
+    useEffect(() => {
+        const canvas = ref.current;
+        if (!canvas || size.width === 0 || size.height === 0) {
+            return;
+        }
+        const ratio = window.devicePixelRatio || 1;
+        canvas.width = Math.round(size.width * ratio);
+        canvas.height = Math.round(size.height * ratio);
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+        ctx.clearRect(0, 0, size.width, size.height);
+        draw(ctx, size.width, size.height);
+    }, [size, ...deps]);
+    return ref;
+}
+
+function drawBarLines(ctx: CanvasRenderingContext2D, timeline: SongTimeline, view: TrackViewWindow,
+                      width: number, height: number, color: string) {
+    ctx.fillStyle = color;
+    for (const bar of timeline.bars) {
+        if (bar < view.startMs || bar > view.startMs + view.lengthMs) {
+            continue;
+        }
+        ctx.fillRect(Math.round((bar - view.startMs) / view.lengthMs * width), 0, 1, height);
+    }
+}
+
+export interface NoteLaneProps {
+    timeline: SongTimeline;
+    channel: number;
+    view: TrackViewWindow;
+    // CSS colours: the first routed coil (note colour) and the second one (underline); none = not routed
+    colors: string[];
+}
+
+/** The notes of one MIDI channel in the visible part of the song */
+export function NoteLane(props: NoteLaneProps) {
+    const theme = useThemeKey();
+    const {timeline, channel, view, colors} = props;
+    const notes = timeline.notes[channel] || [];
+    const ref = useCanvas((ctx, width, height) => {
+        const element = ref.current;
+        drawBarLines(ctx, timeline, view, width, height, resolveColor(element, 'var(--tt-border)'));
+        if (notes.length === 0) {
+            return;
+        }
+        let low = 127;
+        let high = 0;
+        for (let i = 0; i < notes.length; i += NOTE_FIELDS) {
+            low = Math.min(low, notes[i + 2]);
+            high = Math.max(high, notes[i + 2]);
+        }
+        const span = high - low + 1;
+        const noteHeight = Math.max(2, Math.min(6, (height - 6) / span));
+        const yOf = (note: number) => span === 1 ? (height - noteHeight) / 2 :
+            3 + (high - note) / (span - 1) * (height - 6 - noteHeight);
+        const main = colors.length > 0 ? resolveColor(element, colors[0]) : resolveColor(element, 'var(--tt-muted)');
+        const second = colors.length > 1 ? resolveColor(element, colors[1]) : undefined;
+        const end = view.startMs + view.lengthMs;
+        ctx.globalAlpha = colors.length > 0 ? 1 : 0.5;
+        for (let i = 0; i < notes.length; i += NOTE_FIELDS) {
+            const start = notes[i];
+            if (start > end) {
+                break;
+            }
+            const stop = start + notes[i + 1];
+            if (stop < view.startMs) {
+                continue;
+            }
+            const x = (start - view.startMs) / view.lengthMs * width;
+            const w = Math.max(1.5, notes[i + 1] / view.lengthMs * width - 0.5);
+            const y = yOf(notes[i + 2]);
+            ctx.fillStyle = main;
+            ctx.fillRect(x, y, w, noteHeight);
+            if (second) {
+                ctx.fillStyle = second;
+                ctx.fillRect(x, y + noteHeight, w, Math.min(2, noteHeight / 2 + 0.5));
+            }
+        }
+    }, [timeline, channel, view.startMs, view.lengthMs, colors.join(), theme]);
+    return <canvas ref={ref} className={'tt-lane'} aria-hidden={true}/>;
+}
+
+/** "1:05" */
+function formatSeconds(seconds: number) {
+    return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+}
+
+/** Bar numbers (or times, for SID songs) above the lanes; click to jump there */
+export function BarRuler(props: {timeline: SongTimeline, view: TrackViewWindow, media: MediaState}) {
+    const {timeline, view} = props;
+    const theme = useThemeKey();
+    const ref = useCanvas((ctx, width, height) => {
+        const element = ref.current;
+        const text = resolveColor(element, 'var(--tt-muted)');
+        const line = resolveColor(element, 'var(--tt-border-strong)');
+        ctx.font = `11px ${getComputedStyle(element).fontFamily}`;
+        ctx.textBaseline = 'middle';
+        // Label every nth bar so the numbers don't overlap
+        const visibleBars = timeline.bars.filter((b) => b >= view.startMs && b <= view.startMs + view.lengthMs);
+        const pxPerBar = visibleBars.length > 1 ? width / visibleBars.length : width;
+        // SID songs: the "bars" are seconds, labelled as times
+        const steps = timeline.timeBased ? [1, 2, 5, 10, 15, 30, 60, 120, 300] : [1, 2, 4, 8, 16, 32, 64, 128];
+        const every = steps.find((n) => n * pxPerBar >= (timeline.timeBased ? 36 : 28)) || 600;
+        timeline.bars.forEach((bar, index) => {
+            if (bar < view.startMs || bar > view.startMs + view.lengthMs) {
+                return;
+            }
+            const x = Math.round((bar - view.startMs) / view.lengthMs * width);
+            const labelled = index % every === 0;
+            ctx.fillStyle = line;
+            ctx.fillRect(x, labelled ? height * 0.35 : height * 0.65, 1, height);
+            if (labelled) {
+                ctx.fillStyle = text;
+                ctx.fillText(timeline.timeBased ? formatSeconds(index) : String(index + 1), x + 3, height * 0.4);
+            }
+        });
+    }, [timeline, view.startMs, view.lengthMs, theme]);
+    const canSeek = !!props.media.canSeek;
+    const what = timeline.timeBased ? 'Time in the song' : 'Bars of the song';
+    return <Hint hint={canSeek ? what + '. Click to jump there.' : what} className={'tt-block'}>
+        <canvas
+            ref={ref}
+            className={'tt-ruler' + (canSeek ? ' tt-ruler-seek' : '')}
+            onClick={(ev) => {
+                if (canSeek) {
+                    const rect = ev.currentTarget.getBoundingClientRect();
+                    actions.seekMedia(view.startMs + (ev.clientX - rect.left) / rect.width * view.lengthMs);
+                }
+            }}
+        />
+    </Hint>;
+}
+
+/**
+ * The playhead over the lanes (positioned by animation frames, no re-render) and the paging: while playing, a
+ * playhead past the visible part moves the view to the bar it is in.
+ */
+export function Playhead(props: {
+    media: MediaState, timeline: SongTimeline, view: TrackViewWindow, lanes: React.RefObject<HTMLElement>,
+    onPage: (startMs: number) => any,
+    // While dragging over the lanes: the position under the pointer
+    scrubMs?: number,
+}) {
+    const line = useRef<HTMLDivElement>(null);
+    const latest = useRef(props);
+    latest.current = props;
+    useEffect(() => {
+        let frame = 0;
+        const update = () => {
+            frame = requestAnimationFrame(update);
+            const {media, view, lanes, timeline, onPage, scrubMs} = latest.current;
+            const element = line.current;
+            const area = lanes.current;
+            const position = scrubMs ?? positionNow(media);
+            if (!element || !area || position === undefined) {
+                return;
+            }
+            const playing = isPlaying(media);
+            if (playing && (position >= view.startMs + view.lengthMs || position < view.startMs)) {
+                onPage(barStartMs(timeline, barAt(timeline, position)));
+            }
+            const fraction = (position - view.startMs) / view.lengthMs;
+            const visible = fraction >= 0 && fraction <= 1 && (playing || position > 0 || scrubMs !== undefined);
+            element.style.display = visible ? '' : 'none';
+            element.style.left = `${area.offsetLeft + fraction * area.offsetWidth}px`;
+            element.style.top = `${area.offsetTop}px`;
+        };
+        frame = requestAnimationFrame(update);
+        return () => cancelAnimationFrame(frame);
+    }, []);
+    return <div ref={line} className={'tt-playhead'} aria-hidden={true}/>;
+}
+
+/** The cue point as a red line over the lanes (hidden while it is outside the visible part) */
+export function CueLine(props: {media: MediaState, view: TrackViewWindow, lanes: React.RefObject<HTMLElement>}) {
+    const line = useRef<HTMLDivElement>(null);
+    const latest = useRef(props);
+    latest.current = props;
+    useEffect(() => {
+        let frame = 0;
+        const update = () => {
+            frame = requestAnimationFrame(update);
+            const {media, view, lanes} = latest.current;
+            const element = line.current;
+            const area = lanes.current;
+            if (!element || !area) {
+                return;
+            }
+            const cue = media.cueMs;
+            const fraction = cue === undefined ? -1 : (cue - view.startMs) / view.lengthMs;
+            element.style.display = fraction >= 0 && fraction <= 1 ? '' : 'none';
+            element.style.left = `${area.offsetLeft + fraction * area.offsetWidth}px`;
+            element.style.top = `${area.offsetTop}px`;
+        };
+        frame = requestAnimationFrame(update);
+        return () => cancelAnimationFrame(frame);
+    }, []);
+    return <div ref={line} className={'tt-cueline'} aria-hidden={true}/>;
+}
+
+/** −, +, Fit song, the visible bars, and an overview of the whole song with the visible part outlined */
+export function ZoomBar(props: {
+    timeline: SongTimeline, view: TrackViewWindow, setView: (view: TrackViewWindow) => any, media: MediaState,
+}) {
+    const {timeline, view, setView} = props;
+    const theme = useThemeKey();
+    const zoom = (factor: number) => setView(zoomWindow(timeline, view, factor));
+    const firstBar = barAt(timeline, view.startMs);
+    const lastBar = barAt(timeline, Math.max(view.startMs, view.startMs + view.lengthMs - 1));
+    const overview = useCanvas((ctx, width, height) => {
+        const element = overview.current;
+        ctx.fillStyle = resolveColor(element, 'var(--tt-muted)');
+        ctx.globalAlpha = 0.6;
+        // Every note of every channel, one pixel high per pitch band
+        for (const notes of Object.values(timeline.notes)) {
+            for (let i = 0; i < notes.length; i += NOTE_FIELDS) {
+                const x = notes[i] / timeline.durationMs * width;
+                const w = Math.max(1, notes[i + 1] / timeline.durationMs * width);
+                const y = (127 - notes[i + 2]) / 127 * (height - 2);
+                ctx.fillRect(x, y, w, 1.5);
+            }
+        }
+    }, [timeline, theme]);
+    const dragging = useRef(false);
+    const moveTo = (clientX: number) => {
+        const rect = overview.current.getBoundingClientRect();
+        const center = (clientX - rect.left) / rect.width * timeline.durationMs;
+        setView(clampWindow(timeline, {lengthMs: view.lengthMs, startMs: center - view.lengthMs / 2}));
+    };
+    const left = view.startMs / timeline.durationMs * 100;
+    const width = view.lengthMs / timeline.durationMs * 100;
+    return <div className={'tt-zoombar'}>
+        <Hint hint={'Zoom out: show more bars (− key, or Ctrl + mouse wheel over the notes)'}>
+            <button type={'button'} className={'tt-chip-btn'} aria-label={'Zoom out'}
+                disabled={view.lengthMs >= timeline.durationMs} onClick={() => zoom(2)}>
+                <Icon name={'dash-lg'}/>
+            </button>
+        </Hint>
+        <Hint hint={'Zoom in: show fewer bars (+ key, or Ctrl + mouse wheel over the notes)'}>
+            <button type={'button'} className={'tt-chip-btn'} aria-label={'Zoom in'}
+                disabled={view.lengthMs <= MIN_LENGTH_MS} onClick={() => zoom(0.5)}>
+                <Icon name={'plus-lg'}/>
+            </button>
+        </Hint>
+        <Hint hint={'Show the whole song'}>
+            <button type={'button'} className={'tt-chip-btn'}
+                onClick={() => setView({lengthMs: timeline.durationMs, startMs: 0})}>Fit song</button>
+        </Hint>
+        <span className={'tt-zoom-label'}>{timeline.timeBased ?
+            `${formatSeconds(view.startMs / 1000)}–${formatSeconds((view.startMs + view.lengthMs) / 1000)}` :
+            firstBar === lastBar ? `Bar ${firstBar}` : `Bars ${firstBar}–${lastBar}`}</span>
+        <Hint hint={'Whole song: the outlined part is shown above. Click or drag to move it.'} className={'tt-overview-wrap'}>
+            <div
+                className={'tt-overview'}
+                onPointerDown={(ev) => {
+                    if (ev.button !== 0) {
+                        return;
+                    }
+                    ev.preventDefault();
+                    ev.currentTarget.setPointerCapture(ev.pointerId);
+                    dragging.current = true;
+                    moveTo(ev.clientX);
+                }}
+                onPointerMove={(ev) => {
+                    if (dragging.current && !(ev.buttons & 1)) {
+                        dragging.current = false;
+                    } else if (dragging.current) {
+                        moveTo(ev.clientX);
+                    }
+                }}
+                onPointerUp={() => dragging.current = false}
+                onPointerCancel={() => dragging.current = false}
+                onLostPointerCapture={() => dragging.current = false}
+            >
+                <canvas ref={overview} className={'tt-overview-notes'} aria-hidden={true}/>
+                <span className={'tt-overview-window'} style={{left: `${left}%`, width: `${width}%`}}/>
+                {props.media.cueMs !== undefined && timeline.durationMs > 0 && <span
+                    className={'tt-overview-cue'}
+                    style={{left: `${Math.min(1, props.media.cueMs / timeline.durationMs) * 100}%`}}
+                />}
+            </div>
+        </Hint>
+    </div>;
+}
+
+export {clampWindow};

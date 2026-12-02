@@ -14,6 +14,8 @@ export interface UD3ConfigProps {
     close: () => any;
     ttConfig: TTConfig;
     coil: CoilID;
+    // Called after the changes were sent; saved = also saved to EEPROM
+    onSent?: (saved: boolean) => any;
 }
 
 interface UD3ConfigState {
@@ -52,7 +54,6 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
                         {changed > 0 && <span className={'tt-settings-changed-count'}>{changed} changed</span>}
                     </div>
                 </div>
-                <Button size={'sm'} variant={'secondary'} onClick={this.props.close}>Close</Button>
             </header>
 
             <div className={'tt-settings-search'}>
@@ -82,13 +83,21 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
                     </Button>
                 </div>
                 <div className={'tt-settings-actions-primary'}>
-                    <Button variant={'secondary'} onClick={this.props.close}>Discard</Button>
-                    <Button variant={'primary'} disabled={changed === 0} onClick={() => this.sendAndClose()}>
-                        Send to UD3
+                    <Button variant={'link'} onClick={this.props.close}>
+                        {changed > 0 ? 'Close without applying' : 'Close'}
                     </Button>
-                    <Button variant={'success'} disabled={changed === 0} onClick={() => this.sendAndSave()}>
-                        Send &amp; save to EEPROM
-                    </Button>
+                    <Button
+                        variant={'secondary'}
+                        disabled={changed === 0}
+                        title={'Send the changes to the UD3. They are lost when it is switched off, until saved to EEPROM.'}
+                        onClick={() => this.sendAndClose()}
+                    >Apply</Button>
+                    <Button
+                        variant={'primary'}
+                        disabled={changed === 0}
+                        title={'Send the changes and store them permanently in the UD3'}
+                        onClick={() => this.sendAndSave()}
+                    >Apply and save to EEPROM</Button>
                 </div>
             </footer>
         </div>;
@@ -210,12 +219,14 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
 
     private sendAndClose() {
         this.sendChanges();
+        this.props.onSent?.(false);
         this.props.close();
     }
 
     private sendAndSave() {
         this.sendChanges();
         commands(this.props.coil).saveEEPROM();
+        this.props.onSent?.(true);
         this.props.close();
     }
 

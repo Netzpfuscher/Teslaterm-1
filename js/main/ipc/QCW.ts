@@ -7,6 +7,7 @@ import {
 } from "../../common/IPCConstantsToMain";
 import {getToRenderIPCPerCoil, PerCoilRenderIPCs} from "../../common/IPCConstantsToRenderer";
 import {getCoilCommands} from "../connection/connection";
+import {SendThrottle} from "../SendThrottle";
 import {TemporaryIPC} from "./TemporaryIPC";
 
 export class QCWIPC {
@@ -28,11 +29,16 @@ export class QCWIPC {
         };
         processIPC.onAsync(coilIPCs.stop, async () => await getCoilCommands(coil).stopQCW());
         processIPC.onAsync(coilIPCs.start, async (start) => await startWithRepeat(start.repeat));
-        processIPC.onAsync(coilIPCs.setRepeat, async (value) => await getCoilCommands(coil).setQCWRepeat(value));
+        // Sliders: at most every 20 ms per parameter, the last value always goes out
+        const throttle = new SendThrottle<string>();
+        const logError = (e: any) => console.error('Setting a QCW parameter', e);
+        processIPC.on(coilIPCs.setRepeat, (value) => throttle.run(
+            'repeat', () => getCoilCommands(coil).setQCWRepeat(value).catch(logError),
+        ));
         processIPC.onAsync(coilIPCs.singleShot, async () => await startWithRepeat(0));
-        processIPC.onAsync(coilIPCs.setSimplePulseProp, async ({key, value}) => {
+        processIPC.on(coilIPCs.setSimplePulseProp, ({key, value}) => {
             this.simplePulse[key] = value;
-            await this.setParameterFromMap(key);
+            throttle.run(key, () => this.setParameterFromMap(key).catch(logError));
         });
     }
 

@@ -290,7 +290,12 @@ export class MINTransceiver {
         // must not be cleared afterwards.
         this.transport_fifo.reset();
         this.nextReceiveSeq = 0;
-        this.sendBuffer = [];
+        // sendBuffer only exists while tick() runs: then drop the frames queued so far in this tick. Outside of tick()
+        // (e.g. a reset due to sequence mismatches while receiving) it must stay undefined, so that the RESET below is
+        // sent immediately. Creating a buffer here would hide the RESET until the next tick(), which discards it.
+        if (this.sendBuffer) {
+            this.sendBuffer = [];
+        }
 
         if (inform_other_side) {
             // Tell the other end we have gone away

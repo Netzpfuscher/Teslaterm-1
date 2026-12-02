@@ -1,127 +1,223 @@
+import {AsyncLocalStorage} from "async_hooks";
 import {MidiData, MidiEvent} from "midi-file";
-import {guessMicrosecondsPerQuarter} from "./midi_file";
+import {TempoMap} from "./TempoMap";
 
-class PlayerTrack {
-    private readonly events: MidiEvent[];
-    private lastEventTick: number;
-    private nextEventIndex: number;
-
-    public constructor(events: MidiEvent[]) {
-        this.events = events;
-        this.lastEventTick = 0;
-        this.nextEventIndex = 0;
-    }
-
-    public ticksToNextEvent(currentTick: number) {
-        if (this.nextEventIndex >= this.events.length) {
-            return undefined;
-        } else {
-            const nextEventTime = this.lastEventTick + this.events[this.nextEventIndex].deltaTime;
-            return nextEventTime - currentTick;
-        }
-    }
-
-    public pollEvent() {
-        const event = this.events[this.nextEventIndex];
-        ++this.nextEventIndex;
-        this.lastEventTick += event.deltaTime;
-        return event;
-    }
-
-    public getTotalTicks() {
-        let tick = 0;
-        for (const event of this.events) {
-            tick += event.deltaTime;
-        }
-        return tick;
-    }
-
+/** Exact length of a MIDI file in ms, following all tempo changes */
+export function computeMidiDurationMs(data: MidiData): number {
+    return new TempoMap(data).durationMs;
 }
 
-export class MidiPlayer {
-    private readonly tracks: PlayerTrack[];
-    private readonly playCallback: (ev: MidiEvent) => any;
-    private readonly stopCallback: () => any;
-    private readonly skipStartSilence: boolean;
-    private readonly lengthInTicks: number;
-    // Aka "division"
-    private readonly ticksPerQuarter: number;
-    // Aka "tempo"
-    private microsecondsPerQuarter: number;
-    private currentWait: NodeJS.Timeout;
-    private currentTick: number;
-    private foundNoteOn: boolean;
-    private nextEventTime: number;
+interface TimedEvent {
+    ms: number;
+    event: MidiEvent;
+}
 
+// Events within this time of each other are sent together
+const SCHEDULE_SLACK_MS = 1;
+
+// While a song event is being played (also across the awaits on its way to the coils): when it should have happened
+// (Date.now() time). The timer that plays it fires a bit late and unevenly; the PC preview uses this time instead, so
+// its notes keep the song's exact timing.
+const eventTime = new AsyncLocalStorage<number>();
+
+export function playingEventTime(): number | undefined {
+    return eventTime.getStore();
+}
+
+/**
+ * Plays a MIDI file in real time: every event is due at its absolute time from the tempo map, so timing doesn't drift.
+ * Supports pause, resume and seek; after a seek the state of every channel (programs, controllers, pitch bend) is
+ * sent again ("chased") so the song continues with the right sounds. Notes that started before the new position and
+ * are still held there start again when playback continues from it (e.g. from a cue point in the middle of a note).
+ */
+export class MidiPlayer {
+    public readonly tempo: TempoMap;
+    private readonly events: TimedEvent[];
+    private readonly playCallback: (ev: MidiEvent) => any;
+    private readonly endCallback: () => any;
+    private readonly startMs: number;
+    private nextIndex = 0;
+    // Date.now() at song position 0 (while playing)
+    private wallAtZero = 0;
+    private timer: NodeJS.Timeout | undefined;
+    private pausedAt: number | undefined;
+    // Playing (not stopped or paused); checked after every event, which may stop or pause the player
+    private active = false;
+
+    /**
+     * @param skipStartSilence start at the first note instead of at 0
+     * @param endCallback called when the song reached its end (not when it is stopped)
+     */
     public constructor(
-        data: MidiData, skipStartSilence: boolean, playCallback: (ev: MidiEvent) => any, stopCallback: () => any,
+        data: MidiData, tempo: TempoMap, skipStartSilence: boolean, playCallback: (ev: MidiEvent) => any,
+        endCallback: () => any,
     ) {
-        this.tracks = data.tracks.map((track) => new PlayerTrack(track));
+        this.tempo = tempo;
         this.playCallback = playCallback;
-        this.stopCallback = stopCallback;
-        this.skipStartSilence = skipStartSilence;
-        this.ticksPerQuarter = data.header.ticksPerBeat || 120;
-        this.lengthInTicks = Math.max(...this.tracks.map((track) => track.getTotalTicks()));
-        this.microsecondsPerQuarter = guessMicrosecondsPerQuarter(data) ?? 500_000;
-        this.currentTick = 0;
-        this.foundNoteOn = false;
+        this.endCallback = endCallback;
+        const events: Array<TimedEvent & {tick: number, order: number}> = [];
+        let order = 0;
+        for (const track of data.tracks) {
+            let tick = 0;
+            for (const event of track) {
+                tick += event.deltaTime;
+                // Tempo is handled by the tempo map
+                if (event.type !== 'setTempo') {
+                    events.push({event, ms: 0, order: order++, tick});
+                }
+            }
+        }
+        // Stable: events at the same tick keep the order of the tracks
+        events.sort((a, b) => a.tick - b.tick || a.order - b.order);
+        events.forEach((e) => e.ms = tempo.tickToMs(e.tick));
+        this.events = events;
+        this.startMs = skipStartSilence ? tempo.tickToMs(tempo.firstNoteTick) : 0;
+    }
+
+    public get durationMs() {
+        return this.tempo.durationMs;
     }
 
     public start() {
-        this.nextEventTime = Date.now();
-        this.runScheduler();
+        this.seekInternal(this.startMs);
+        this.wallAtZero = Date.now() - this.startMs;
+        this.pausedAt = undefined;
+        this.active = true;
+        this.schedule();
     }
 
     public stop() {
-        if (this.currentWait) {
-            clearTimeout(this.currentWait);
-            this.currentWait = undefined;
-            this.stopCallback();
+        this.active = false;
+        this.clearTimer();
+        this.pausedAt = undefined;
+    }
+
+    public pause() {
+        if (this.active) {
+            this.pausedAt = this.positionMs();
+            this.active = false;
+            this.clearTimer();
+        }
+    }
+
+    public resume() {
+        if (this.pausedAt !== undefined) {
+            const position = this.pausedAt;
+            this.wallAtZero = Date.now() - position;
+            this.pausedAt = undefined;
+            this.active = true;
+            // Pausing silenced the notes that were on
+            this.playHeldNotes(position);
+            this.schedule();
+        }
+    }
+
+    /** Jumps to a position; keeps playing if it was playing, stays paused if it was paused */
+    public seek(ms: number) {
+        const target = Math.max(0, Math.min(this.durationMs, ms));
+        const playing = this.active;
+        this.clearTimer();
+        this.seekInternal(target);
+        if (playing) {
+            this.wallAtZero = Date.now() - target;
+            this.playHeldNotes(target);
+            this.schedule();
+        } else {
+            this.pausedAt = target;
         }
     }
 
     public isPlaying() {
-        return this.currentWait !== undefined;
+        return this.active;
+    }
+
+    public isPaused() {
+        return this.pausedAt !== undefined;
+    }
+
+    /** Current song position in ms */
+    public positionMs() {
+        if (this.pausedAt !== undefined) {
+            return this.pausedAt;
+        }
+        return Math.min(this.durationMs, Math.max(0, Date.now() - this.wallAtZero));
     }
 
     public estimatePlayedFraction() {
-        return this.currentTick / this.lengthInTicks;
+        return this.durationMs > 0 ? this.positionMs() / this.durationMs : 0;
     }
 
-    private runScheduler() {
-        this.currentWait = undefined;
-        let ticksToNext: number;
-        do {
-            ticksToNext = Infinity;
-            for (const track of this.tracks) {
-                const trackDelay = track.ticksToNextEvent(this.currentTick);
-                if (trackDelay <= 0) {
-                    this.processEvent(track.pollEvent());
-                }
-                if (trackDelay < ticksToNext) {
-                    ticksToNext = trackDelay;
-                }
+    /** Moves to the first event at or after the target and sends the channel state of everything before it */
+    private seekInternal(target: number) {
+        const programs = new Map<number, MidiEvent>();
+        const controllers = new Map<string, MidiEvent>();
+        const bends = new Map<number, MidiEvent>();
+        let index = 0;
+        for (; index < this.events.length && this.events[index].ms < target; index++) {
+            const event = this.events[index].event;
+            if (event.type === 'programChange') {
+                programs.set(event.channel, event);
+            } else if (event.type === 'controller') {
+                controllers.set(`${event.channel}:${event.controllerType}`, event);
+            } else if (event.type === 'pitchBend') {
+                bends.set(event.channel, event);
             }
-            this.currentTick += ticksToNext;
-        } while (ticksToNext <= 0 || (this.skipStartSilence && !this.foundNoteOn));
-        if (ticksToNext < Infinity) {
-            this.nextEventTime += ticksToNext * this.millisecondsPerTick();
-            this.currentWait = setTimeout(() => this.runScheduler(), this.nextEventTime - Date.now());
-        } else {
-            this.stopCallback();
         }
-    }
-
-    private processEvent(event: MidiEvent) {
-        this.foundNoteOn ||= event.type === 'noteOn';
-        if (event.type === 'setTempo') {
-            this.microsecondsPerQuarter = event.microsecondsPerBeat;
-        } else {
+        this.nextIndex = index;
+        for (const event of [...programs.values(), ...controllers.values(), ...bends.values()]) {
             this.playCallback(event);
         }
     }
 
-    private millisecondsPerTick() {
-        return (this.microsecondsPerQuarter / 1000) / this.ticksPerQuarter;
+    /** Note on for every note that started before `position` and is still held there */
+    private playHeldNotes(position: number) {
+        const held = new Map<string, MidiEvent>();
+        for (let i = 0; i < this.events.length && this.events[i].ms < position; i++) {
+            const event = this.events[i].event;
+            if (event.type === 'noteOn' && event.velocity > 0) {
+                held.set(`${event.channel}:${event.noteNumber}`, event);
+            } else if (event.type === 'noteOff' || event.type === 'noteOn') {
+                held.delete(`${event.channel}:${event.noteNumber}`);
+            }
+        }
+        const due = this.wallAtZero + position;
+        for (const event of held.values()) {
+            eventTime.run(due, () => this.playCallback(event));
+        }
+    }
+
+    private schedule() {
+        this.clearTimer();
+        if (this.nextIndex >= this.events.length) {
+            this.timer = setTimeout(() => this.finish(), Math.max(0, this.durationMs - this.positionMs()));
+            return;
+        }
+        const due = this.wallAtZero + this.events[this.nextIndex].ms;
+        this.timer = setTimeout(() => this.runDue(), Math.max(0, due - Date.now()));
+    }
+
+    private runDue() {
+        this.timer = undefined;
+        const now = Date.now() - this.wallAtZero + SCHEDULE_SLACK_MS;
+        while (this.active && this.nextIndex < this.events.length && this.events[this.nextIndex].ms <= now) {
+            const next = this.events[this.nextIndex++];
+            eventTime.run(this.wallAtZero + next.ms, () => this.playCallback(next.event));
+        }
+        if (this.active) {
+            this.schedule();
+        }
+    }
+
+    private finish() {
+        this.timer = undefined;
+        this.active = false;
+        this.endCallback();
+    }
+
+    private clearTimer() {
+        if (this.timer !== undefined) {
+            clearTimeout(this.timer);
+            this.timer = undefined;
+        }
     }
 }

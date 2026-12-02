@@ -5,14 +5,23 @@ import {
     getToRenderIPCPerCoil,
     IPC_CONSTANTS_TO_RENDERER,
     PerCoilRenderIPCs,
+    UD3ConfigOption,
     UD3State, ud3StateEquals,
 } from "../../common/IPCConstantsToRenderer";
-import {disconnectFrom, getConnectionState} from "../connection/connection";
+import {disconnectFrom, getConnectionState, getOptionalUD3Connection} from "../connection/connection";
+import {getCoilSettings, setCoilSettings} from "../UIConfigHandler";
+import {withStereoDefaults} from "../../common/Stereo";
+import {previewRouter} from "../preview/PreviewRouter";
 import {Idle} from "../connection/state/Idle";
 import {requestConfig} from "../connection/telemetry/TelemetryFrame";
 import {media_state} from "../media/media_player";
 import {ipcs, MainIPC} from "./IPCProvider";
 import {TemporaryIPC} from "./TemporaryIPC";
+
+// UD3 options on the quick settings tab of a coil, in this order (only those the coil has)
+const QUICK_SETTINGS = [
+    'max_tr_pw', 'max_tr_prf', 'max_tr_duty', 'max_tr_current', 'min_tr_current', 'max_fb_errors', 'temp1_max',
+];
 
 export class PerCoilMenuIPC {
     private lastUD3State: UD3State = DEFAULT_UD3_STATE;
@@ -27,6 +36,27 @@ export class PerCoilMenuIPC {
         const mainIPCs = getToMainIPCPerCoil(coil);
         processIPC.on(mainIPCs.menu.requestUDConfig, async () => {
             requestConfig(this.coil, (cfg) => ipcs.coilMisc(coil).openUDConfig(cfg));
+        });
+        const coilName = () => getOptionalUD3Connection(coil)?.getUDName();
+        const sendQuick = (options: UD3ConfigOption[]) => this.processIPC.send(this.ipcsToRender.quickSettings, {
+            options: options.filter((o) => QUICK_SETTINGS.includes(o.name))
+                .sort((a, b) => QUICK_SETTINGS.indexOf(a.name) - QUICK_SETTINGS.indexOf(b.name)),
+            stereo: withStereoDefaults(getCoilSettings(coilName() || '').stereo),
+        });
+        processIPC.on(mainIPCs.menu.requestQuickSettings, () => requestConfig(this.coil, sendQuick));
+        processIPC.on(mainIPCs.menu.setStereo, (patch) => {
+            const name = coilName();
+            if (!name) {
+                return;
+            }
+            const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(v)));
+            const stereo = {...withStereoDefaults(getCoilSettings(name).stereo), ...patch};
+            setCoilSettings(name, {stereo: {
+                position: clamp(stereo.position, 0, 127),
+                slope: clamp(stereo.slope, 1, 255),
+                width: clamp(stereo.width, 0, 127),
+            }});
+            previewRouter.stereoChanged(coil);
         });
         processIPC.on(mainIPCs.menu.disconnect, () => disconnectFrom(coil));
         processIPC.on(mainIPCs.menu.reconnect, () => {
@@ -59,7 +89,10 @@ export class CommonMenuIPC {
     constructor(processIPC: MainIPC) {
         this.processIPC = processIPC;
         processIPC.on(IPC_CONSTANTS_TO_MAIN.menu.startMedia, () => media_state.startPlaying());
-        processIPC.on(IPC_CONSTANTS_TO_MAIN.menu.stopMedia, () => media_state.stopPlaying());
+        processIPC.on(IPC_CONSTANTS_TO_MAIN.menu.stopMedia, () => media_state.stopButton());
+        processIPC.on(IPC_CONSTANTS_TO_MAIN.menu.setCue, (ms) => media_state.setCue(ms));
+        processIPC.on(IPC_CONSTANTS_TO_MAIN.menu.pauseMedia, () => media_state.pausePlaying());
+        processIPC.on(IPC_CONSTANTS_TO_MAIN.menu.seekMedia, (ms) => media_state.seek(ms));
     }
 
     public setScriptName(scriptName: string) {

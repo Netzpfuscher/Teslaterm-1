@@ -1,34 +1,45 @@
-import {DroppedFile} from "../../common/IPCConstantsToMain";
-import {ChannelID, ToastSeverity} from "../../common/IPCConstantsToRenderer";
-import {loadVMSFromFile} from "../../common/vms/VMSFileIO";
-import {forEachCoil, getMixer, getOptionalUD3Connection} from "../connection/connection";
-import {setUIConfig} from "../UIConfigHandler";
-import {sendBlocks} from "../vms/VMSWireSerializer";
-import {ipcs} from "./IPCProvider";
+import {dialog} from "electron";
+import * as fs from "fs";
+import {DroppedFile, IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
+import {VMS_OPEN_SUFFIXES} from "../../common/vms/VMSFileIO";
+import {mainWindow} from "../main_electron";
+import {
+    answerVMSSync, editSessionVMS, loadDroppedVMS, retryUpload, saveSessionVMS, sendSessionState, sendUploadProblems,
+    uploadToCoils,
+} from "../vms/SessionVMS";
+import {MainIPC} from "./IPCProvider";
 
+/** A preset file dropped on the main window: becomes the session presets and is sent to the coils */
 export function loadVMS(file: DroppedFile) {
-    try {
-        ipcs.misc.openGenericToast('VMS', "Load VMS file: " + file.name, ToastSeverity.info);
-        const [_, programs] = loadVMSFromFile(file.name, Buffer.from(file.bytes).toString());
-        const totalBlocks = programs.map(
-            p => p.maps.map(map => map.blocks.length).reduce((a, b) => a + b),
-        ).reduce((a, b) => a + b);
-        ipcs.misc.openGenericToast('VMS', "Found " + totalBlocks + " blocks", ToastSeverity.info);
-        forEachCoil((coil) => {
-            const connection = getOptionalUD3Connection(coil);
-            if (!connection) { return; }
-            if (connection.getProtocolVersion() >= 3.0) {
-                sendBlocks(programs, connection);
-            } else {
-                ipcs.coilMisc(connection.getCoil()).openToast(
-                    'VMS', 'Please update UD3 firmware to upload VMS', ToastSeverity.error,
-                );
-            }
+    loadDroppedVMS(file, true);
+}
+
+export function registerVMSIPC(processIPC: MainIPC) {
+    const channels = IPC_CONSTANTS_TO_MAIN.vms;
+    processIPC.on(channels.requestState, () => {
+        sendSessionState();
+        sendUploadProblems();
+    });
+    processIPC.on(channels.edit, editSessionVMS);
+    processIPC.on(channels.apply, (programs) => {
+        editSessionVMS(programs);
+        uploadToCoils();
+    });
+    processIPC.onAsync(channels.save, ([programs, saveAs]) => saveSessionVMS(programs, saveAs));
+    processIPC.on(channels.loadFile, (file) => loadDroppedVMS(file, false));
+    processIPC.onAsync(channels.open, async () => {
+        const result = await dialog.showOpenDialog(mainWindow, {
+            filters: [{extensions: VMS_OPEN_SUFFIXES.map((s) => s.substring(s.lastIndexOf('.') + 1)),
+                name: 'VMS presets (.tcf, .vms.json, legacy .mcf)'}],
+            properties: ['openFile'],
+            title: 'Open VMS presets',
         });
-        getMixer()?.setProgramsByVoice(new Map<ChannelID, number>());
-        setUIConfig({midiPrograms: programs.map((p) => p.name)});
-    } catch (e) {
-        ipcs.misc.openGenericToast('VMS', "Failed to load blocks: " + e, ToastSeverity.error);
-        console.error(e);
-    }
+        const path = result.filePaths?.[0];
+        if (!result.canceled && path) {
+            const bytes = [...await fs.promises.readFile(path)];
+            loadDroppedVMS({bytes, name: path.replace(/^.*[\\/]/, ''), path}, false);
+        }
+    });
+    processIPC.onAsync(channels.syncAnswer, ([coil, send]) => answerVMSSync(coil, send));
+    processIPC.onAsync(channels.retryUpload, retryUpload);
 }

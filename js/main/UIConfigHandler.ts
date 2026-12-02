@@ -1,47 +1,31 @@
 import * as fs from "fs";
 import {UD3ConnectionType} from "../common/constants";
-import {ChannelID, ConnectionPreset} from "../common/IPCConstantsToRenderer";
+import {
+    ConnectionTarget,
+    describeTarget,
+    Favourite,
+    fixTarget,
+    fromUD3Options,
+    makeDefaultTarget,
+    makeId,
+} from "../common/ConnectionConfig";
+import {ChannelID} from "../common/IPCConstantsToRenderer";
 import {VolumeChannel, VolumeKey, VolumeUpdate} from "../common/MixerTypes";
 import {AdvancedOptions, PhysicalMixerType} from "../common/Options";
-import {FullConnectionOptions, UD3ConnectionOptions} from "../common/SingleConnectionOptions";
-import {CoilMixerState, FullUIConfig, SavedMixerState, SyncedUIConfig} from "../common/UIConfig";
-import {getOptionalUD3Connection, isMulticoil} from "./connection/connection";
 import {
-    DEFAULT_SERIAL_PRODUCT,
-    DEFAULT_SERIAL_VENDOR,
-    getDefaultSerialPortForConfig,
-} from "./connection/types/SerialCommon";
+    SerialConnectionOptions,
+    UD3ConnectionOptions,
+    UDPConnectionOptions,
+} from "../common/SingleConnectionOptions";
+import {CachedCoil, CoilMixerState, CoilSettings, FullUIConfig, SavedMixerState, SyncedUIConfig} from "../common/UIConfig";
+import {getOptionalUD3Connection} from "./connection/connection";
+import {getDefaultSerialPortForConfig} from "./connection/types/SerialCommon";
 import {ipcs} from "./ipc/IPCProvider";
 import {writeMidiWithMixerState} from "./midi/midi_file";
 
 
 let uiConfig: FullUIConfig | undefined;
 const FILENAME = 'tt-ui-config.json';
-
-function fixConnectionOptions(options: Partial<FullConnectionOptions>): FullConnectionOptions {
-    if (!options) {
-        options = {};
-    }
-    if (options.type === undefined) {
-        options.type = UD3ConnectionType.serial_min;
-    }
-    options.serialOptions = {
-        autoProductID: DEFAULT_SERIAL_PRODUCT,
-        autoVendorID: DEFAULT_SERIAL_VENDOR,
-        autoconnect: false,
-        baudrate: 460_800,
-        serialPort: getDefaultSerialPortForConfig(),
-        ...options.serialOptions,
-    };
-    options.udpOptions = {
-        remoteDesc: 'None',
-        remoteIP: "localhost",
-        udpMinPort: 1337,
-        useDesc: false,
-        ...options.udpOptions,
-    };
-    return options as FullConnectionOptions;
-}
 
 function makeDefaultAdvancedOptions(): AdvancedOptions {
     return {
@@ -52,18 +36,41 @@ function makeDefaultAdvancedOptions(): AdvancedOptions {
     };
 }
 
-function fixConnectionPreset(
-    preset: Partial<ConnectionPreset>, fallback: FullConnectionOptions, advanced: AdvancedOptions,
-) {
-    if (!preset.options.advanced) {
-        preset.options.advanced = advanced;
+/** Format used by older versions: a named single connection incl. its own advanced options */
+interface LegacyConnectionPreset {
+    name: string;
+    options: UD3ConnectionOptions;
+}
+
+interface LegacyFullConnectionOptions {
+    type?: UD3ConnectionType;
+    serialOptions?: Partial<SerialConnectionOptions>;
+    udpOptions?: Partial<UDPConnectionOptions>;
+}
+
+/** Converts the pre-favourites connection settings (presets, last connection) to the current format, in place. */
+function migrateLegacyConnectionConfig(object: any) {
+    const serialPort = getDefaultSerialPortForConfig();
+    if (object.favourites === undefined && Array.isArray(object.connectionPresets)) {
+        object.favourites = (object.connectionPresets as LegacyConnectionPreset[])
+            .filter((preset) => preset?.options)
+            .map((preset): Favourite => ({
+                id: makeId(),
+                name: preset.name,
+                target: fixTarget(fromUD3Options(preset.options), serialPort),
+            }));
     }
-    preset.options.advanced = {...advanced, ...preset.options.advanced};
-    preset.options = {
-        ...fallback,
-        ...preset.options,
-        advanced: preset.options.advanced,
-    };
+    if (object.connectionList === undefined && object.lastConnectOptions) {
+        const last: LegacyFullConnectionOptions = object.lastConnectOptions;
+        // Older versions defaulted to these placeholders
+        const udpOptions = {...last.udpOptions};
+        if (udpOptions.remoteDesc === 'None') {
+            udpOptions.remoteDesc = '';
+        }
+        object.connectionList = [fixTarget({...last, udpOptions} as Partial<ConnectionTarget>, serialPort)];
+    }
+    delete object.connectionPresets;
+    delete object.lastConnectOptions;
 }
 
 function fixAdvancedOptions(config: Partial<AdvancedOptions>): AdvancedOptions {
@@ -76,16 +83,29 @@ function fixAdvancedOptions(config: Partial<AdvancedOptions>): AdvancedOptions {
 }
 
 function fixSyncedConfig(object: Partial<SyncedUIConfig>) {
-    if (object.connectionPresets === undefined) {
-        object.connectionPresets = [];
-    }
+    migrateLegacyConnectionConfig(object);
     object.advancedOptions = fixAdvancedOptions(object.advancedOptions);
-    object.lastConnectOptions = fixConnectionOptions(object.lastConnectOptions);
-    for (const preset of object.connectionPresets) {
-        fixConnectionPreset(preset, object.lastConnectOptions, object.advancedOptions);
+    const serialPort = getDefaultSerialPortForConfig();
+    object.favourites = (object.favourites || []).map((fav) => ({
+        id: fav.id || makeId(),
+        name: fav.name || describeTarget(fixTarget(fav.target, serialPort)),
+        target: fixTarget(fav.target, serialPort),
+    }));
+    object.setups = (object.setups || []).map((setup) => ({
+        advanced: fixAdvancedOptions(setup.advanced),
+        id: setup.id || makeId(),
+        name: setup.name || 'Setup',
+        targets: (setup.targets || []).map((target) => fixTarget(target, serialPort)),
+    }));
+    object.connectionList = (object.connectionList || []).map((target) => fixTarget(target, serialPort));
+    if (object.connectionList.length === 0) {
+        object.connectionList = [makeDefaultTarget(serialPort)];
     }
     if (object.darkMode === undefined) {
         object.darkMode = false;
+    }
+    if (object.mainView !== 'standard' && object.mainView !== 'advanced') {
+        object.mainView = 'standard';
     }
     if (object.centralTelemetry === undefined) {
         object.centralTelemetry = [];
@@ -147,15 +167,21 @@ function getFileData() {
 }
 
 let configDirty: boolean = false;
+// What the file holds: loading a song marks the settings as changed even if they are the same, and rewriting an
+// unchanged file every song keeps file sync tools (cloud folders) busy
+let lastWritten: string | undefined;
 
 export function saveUIConfigNow() {
     if (configDirty) {
-        fs.writeFile(FILENAME, JSON.stringify(getUIConfig(), undefined, 2), () => {});
-        configDirty = false;
-        if (getUIConfig().syncedConfig.showmodeOptions.saveMixerToMIDI) {
-            writeMidiWithMixerState()
-                .catch((e) => console.error('Failed to save mixer settings to MIDI', e));
+        const content = JSON.stringify(getUIConfig(), undefined, 2);
+        if (content !== lastWritten) {
+            lastWritten = content;
+            fs.writeFile(FILENAME, content, () => {});
         }
+        configDirty = false;
+        // The song's settings always go into the MIDI file too (only written if they changed)
+        writeMidiWithMixerState()
+            .catch((e) => console.error('Failed to save mixer settings to MIDI', e));
     }
 }
 
@@ -167,21 +193,40 @@ export function getUIConfig() {
     return uiConfig;
 }
 
+export function getCoilSettings(name: string): CoilSettings {
+    return getUIConfig().coilSettings?.[name] || {};
+}
+
+export function setCoilSettings(name: string, patch: Partial<CoilSettings>) {
+    const config = getUIConfig();
+    config.coilSettings = {...(config.coilSettings || {}), [name]: {...getCoilSettings(name), ...patch}};
+    configDirty = true;
+}
+
+export function getCoilCache(name: string): CachedCoil | undefined {
+    return getUIConfig().coilCache?.[name];
+}
+
+export function setCoilCache(name: string, entry: CachedCoil) {
+    const config = getUIConfig();
+    config.coilCache = {...(config.coilCache || {}), [name]: entry};
+    configDirty = true;
+}
+
+export function getVMSSentHash(coilName: string): string | undefined {
+    return getUIConfig().vmsSentHash?.[coilName];
+}
+
+export function setVMSSentHash(coilName: string, hash: string) {
+    const config = getUIConfig();
+    config.vmsSentHash = {...(config.vmsSentHash || {}), [coilName]: hash};
+    configDirty = true;
+}
+
 export function setUIConfig(newConfig: Partial<SyncedUIConfig>) {
     uiConfig.syncedConfig = {...uiConfig.syncedConfig, ...newConfig};
     configDirty = true;
     ipcs.misc.syncUIConfig();
-}
-
-export function setLastConnectionOptions(options: UD3ConnectionOptions) {
-    const newOptions: FullConnectionOptions = {...getUIConfig().syncedConfig.lastConnectOptions};
-    newOptions.type = options.connectionType;
-    if (options.connectionType === UD3ConnectionType.udp_min) {
-        newOptions.udpOptions = options.options;
-    } else {
-        newOptions.serialOptions = options.options;
-    }
-    setUIConfig({lastConnectOptions: newOptions});
 }
 
 export function getDefaultVolumes(mediaFile: string): SavedMixerState {
@@ -194,11 +239,7 @@ export function getDefaultVolumes(mediaFile: string): SavedMixerState {
             sidSpecialSettings: {},
         },
     };
-    if (isMulticoil()) {
-        return getUIConfig().mixerStateBySong[mediaFile] || emptyVolumes;
-    } else {
-        return emptyVolumes;
-    }
+    return getUIConfig().mixerStateBySong[mediaFile] || emptyVolumes;
 }
 
 function updateVolume(
@@ -249,6 +290,32 @@ export function updateDefaultVolumes(mediaFile: string, key: VolumeKey, update: 
 
 export function overwriteStoredMixerState(mediaFile: string, data: SavedMixerState) {
     uiConfig.mixerStateBySong[mediaFile] = data;
+    configDirty = true;
+}
+
+export function updateDefaultPan(mediaFile: string, channel: ChannelID, pan: number) {
+    if (!mediaFile) {
+        return;
+    }
+    const newDefaults: SavedMixerState = {...getDefaultVolumes(mediaFile)};
+    newDefaults.channelPans = [...(newDefaults.channelPans || [])];
+    newDefaults.channelPans[channel] = pan;
+    uiConfig.mixerStateBySong[mediaFile] = newDefaults;
+    configDirty = true;
+}
+
+/** Cue point of a song (undefined: none) */
+export function setSongCue(mediaFile: string, cueMs: number | undefined) {
+    if (!mediaFile) {
+        return;
+    }
+    const newDefaults: SavedMixerState = {...getDefaultVolumes(mediaFile)};
+    if (cueMs === undefined) {
+        delete newDefaults.cueMs;
+    } else {
+        newDefaults.cueMs = Math.max(0, Math.round(cueMs));
+    }
+    uiConfig.mixerStateBySong[mediaFile] = newDefaults;
     configDirty = true;
 }
 
