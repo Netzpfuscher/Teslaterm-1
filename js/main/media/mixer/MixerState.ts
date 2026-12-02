@@ -448,7 +448,7 @@ export class MixerState {
             }
         } else {
             const volumeFraction = this.volumes.getCoilVoiceMultiplier(coil, channel);
-            if (media_state.type === MediaFileType.midi) {
+            if (media_state.midiLike) {
                 await sendVolume(coil, channel, volumeFraction * 100);
             } else {
                 await getActiveSIDConnection(coil)?.sendCommand(

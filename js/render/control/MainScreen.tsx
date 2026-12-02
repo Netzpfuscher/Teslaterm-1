@@ -228,16 +228,21 @@ export function MainScreen(props: MainScreenProps) {
     // Track mute/solo, reset for every song; seeded from the stored mute state of the song
     const [trackUI, setTrackUIState] = useState(new Map<string, TrackUIState>());
     const seededSong = useRef<string>(undefined);
+    // What was sent per track: the effective mute (mute or solo of another track, not saved) and the user's own mute
+    // (saved as the song's setting). Solo never ends up in the saved settings.
     const sentTrackMute = useRef(new Map<string, boolean>());
+    const sentUserMute = useRef(new Map<string, boolean>());
     useEffect(() => {
         if (seededSong.current !== media.title && mixer.tracks.length > 0) {
             seededSong.current = media.title;
             const seeded = new Map<string, TrackUIState>();
             sentTrackMute.current.clear();
+            sentUserMute.current.clear();
             for (const track of mixer.tracks) {
                 if (track.id !== 'sidSpecial') {
                     seeded.set(String(track.id), {muted: track.volume.muted, solo: false});
                     sentTrackMute.current.set(String(track.id), track.volume.muted);
+                    sentUserMute.current.set(String(track.id), track.volume.muted);
                 }
             }
             setTrackUIState(seeded);
@@ -268,10 +273,16 @@ export function MainScreen(props: MainScreenProps) {
             if (track.id === 'sidSpecial' || !state) {
                 continue;
             }
+            // The user's mute is the song's setting; the effective one (with solo) only applies now
+            if (sentUserMute.current.get(key) !== state.muted) {
+                sentUserMute.current.set(key, state.muted);
+                sentTrackMute.current.set(key, state.muted);
+                actions.setVolume({channel: track.id}, {muted: state.muted});
+            }
             const muted = state.muted || (anySolo && !state.solo);
             if (sentTrackMute.current.get(key) !== muted) {
                 sentTrackMute.current.set(key, muted);
-                actions.setVolume({channel: track.id}, {muted});
+                actions.setVolumeTemporary({channel: track.id}, {muted});
             }
         }
     }, [trackUI]);

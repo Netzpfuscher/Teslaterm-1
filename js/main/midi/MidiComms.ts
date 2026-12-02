@@ -233,13 +233,25 @@ export async function sendMidiToRealCoil(coil: CoilID, data: number[] | Uint8Arr
 
 export async function playMidiMessage(message: MidiEvent, coil?: CoilID) {
     const data = eventToWireBytes(message);
-    if (data !== undefined) {
-        if (coil !== undefined) {
-            await playMidiDataOn(coil, data);
-        } else {
-            await playMidiData(data);
-        }
+    if (data === undefined) {
+        return;
     }
+    if (coil !== undefined) {
+        await playMidiDataOn(coil, data);
+        return;
+    }
+    const mixer = getMixer();
+    if (message.type === 'noteOn' && message.velocity > 0 && mixer) {
+        // A muted track (mute, solo, not routed to the coil, volume 0) doesn't start notes on that coil at all: its
+        // volume 0 alone doesn't silence it with every firmware version and VMS note range ("Volume" option)
+        await forEachCoilAsync(async (target) => {
+            if (mixer.getVolumeMultiplier(target, message.channel) > 0) {
+                await playMidiDataOn(target, data);
+            }
+        });
+        return;
+    }
+    await playMidiData(data);
 }
 
 export async function playMidiData(data: number[] | Uint8Array) {
