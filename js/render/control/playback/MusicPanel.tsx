@@ -20,7 +20,7 @@ import {
 } from "./TrackView";
 import {isTyping} from "../MainScreen";
 import {setSurfaceScrubStep, useSurfaceScroll, useSurfaceZoom} from "../SurfaceBridge";
-import {MidiSourceSelect} from "../sliders/MidiSourceSelect";
+import {LiveInputBar} from "./LivePanel";
 
 /** Track mute/solo, kept in the UI; the effective mute is sent to the mixer */
 export interface TrackUIState {
@@ -629,7 +629,9 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
     const noise = track.id === 'sidSpecial';
     const routedCoils = noise ? [] : model.coils.filter((c) => !(track.perCoil[c.id] || DEFAULT_VOLUME).muted);
     const programs = config?.midiPrograms || [];
-    const midiChannel = !props.isSid && typeof track.id === 'number' ? track.id : undefined;
+    const live = model.mode === 'live';
+    // Track tools and program changes: MIDI songs only
+    const midiChannel = !props.isSid && !live && typeof track.id === 'number' ? track.id : undefined;
     // Track tools menu (right-click), and the program at the play position (program changes after the start)
     const [menu, setMenu] = useState<TrackMenuPosition>();
     const stopped = !isPlaying(model.media) && !isPaused(model.media);
@@ -646,7 +648,9 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
             model.flash('Stop the song first to change a program change of the file');
         }
     };
-    const programHint = programChanges === 0 ? 'Sound preset (VMS program) for this track' :
+    const programHint = live ? 'Sound preset (VMS program) for this channel: "Externally selected" plays the ' +
+        'program the MIDI input chooses, a preset replaces the input\'s program changes' :
+        programChanges === 0 ? 'Sound preset (VMS program) for this track' :
         `Sound preset (VMS program). This track also changes its program ${programChanges} time` +
         `${programChanges === 1 ? '' : 's'} in the file (marked P… on its lane): the list shows and changes the ` +
         (activeChange ? `program change at ${formatTime(activeChange.ms)}, the one at the play position.` :
@@ -705,7 +709,7 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
         <div className={'tt-track-info'}>
             <div className={'tt-track-line'}>
                 <span className={'tt-track-name'} title={track.name}>{track.name}</span>
-                {!noise && <span className={'tt-track-sub'}>
+                {!noise && !live && <span className={'tt-track-sub'}>
                     {props.isSid ? 'SID voice' : `Channel ${(track.id as number) + 1}`}
                 </span>}
                 {noise && <span className={'tt-track-sub'}>not a real channel, applies to all voices</span>}
@@ -714,9 +718,11 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
                         className={'form-select form-select-sm tt-program' + (activeChange ? ' tt-program-changed' : '')}
                         aria-label={'Sound preset'}
                         value={shownProgram ?? ''}
-                        onChange={(ev) => pickProgram(Number(ev.target.value))}
+                        onChange={(ev) => ev.target.value === '' ? actions.setProgram(track.id as number, -1) :
+                            pickProgram(Number(ev.target.value))}
                     >
-                        {shownProgram === undefined && <option value={''}>Default</option>}
+                        {(live || shownProgram === undefined) &&
+                            <option value={''}>{live ? 'Externally selected' : 'Default'}</option>}
                         {programs.map((name, i) => <option key={i} value={i}>{i + 1} · {name}</option>)}
                     </select>
                 </Hint>}
@@ -849,7 +855,10 @@ function useElementWidth(ref: React.RefObject<HTMLElement>) {
 
 function TrackList(props: MusicPanelProps) {
     const {model} = props;
-    const isSid = model.media.type === MediaFileType.sid_dmp || model.media.type === MediaFileType.sid_emulated;
+    // Live mode: the input's 16 MIDI channels, without note lanes
+    const live = model.mode === 'live';
+    const isSid = !live && (model.media.type === MediaFileType.sid_dmp ||
+        model.media.type === MediaFileType.sid_emulated);
     const sidSettings = model.mixer.tracks.find((t) => t.id === 'sidSpecial')?.volume;
     const sidInfo = model.media.sidInfo;
     const container = useRef<HTMLDivElement>(null);
@@ -859,7 +868,7 @@ function TrackList(props: MusicPanelProps) {
     const timeline = model.timeline;
     const [view, setView] = useState<TrackViewWindow>(() => defaultWindow(timeline));
     useEffect(() => setView(defaultWindow(timeline)), [timeline]);
-    const lanes = !!timeline && timeline.durationMs > 0 && width >= MIN_WIDTH_FOR_LANES;
+    const lanes = !live && !!timeline && timeline.durationMs > 0 && width >= MIN_WIDTH_FOR_LANES;
     // X-Touch jog wheel (Scrub off): scrolls the lanes, 1/32 of the visible part per tick
     useSurfaceScroll((ticks) => setView((old) => clampWindow(timeline, {
         lengthMs: old.lengthMs, startMs: old.startMs + ticks * old.lengthMs / 32,
@@ -1104,16 +1113,13 @@ export function MusicPanel(props: MusicPanelProps) {
                 </div>
             </div>}
         </div>
-        {(!overlayList || listOpen) &&
+        {(!overlayList || listOpen) && model.mode !== 'live' &&
             <Playlist model={model} openFiles={openFiles} overlay={overlayList} layout={layout}/>}
         <div className={'tt-music-main'}>
-            {config?.advancedOptions.enableMIDIInput && <div className={'tt-midi-input'}>
-                <Hint hint={'Play live from a MIDI keyboard or program connected to this computer'}>
-                    <span className={'tt-field-label'}>MIDI input from this computer</span>
-                </Hint>
-                <MidiSourceSelect/>
-            </div>}
-            {hasSong ? <>
+            {model.mode === 'live' ? <>
+                <LiveInputBar/>
+                <TrackList {...props}/>
+            </> : hasSong ? <>
                 <Transport model={model}/>
                 {model.media.type === MediaFileType.midi && <MidiFileBar/>}
                 <TrackList {...props}/>

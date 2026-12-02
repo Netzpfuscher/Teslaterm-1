@@ -272,7 +272,7 @@ function CoilStrip(props: {model: ScreenModel, coil: CoilInfo}) {
                     actions.setVolume({coil: coil.id}, {volumePercent: v});
                 }}
             />
-            {model.mode === 'music' ? <VFader
+            {model.mode !== 'tr' ? <VFader
                 allowReset={model.allowReset}
                 label={'Duty'}
                 value={duty}
@@ -389,7 +389,7 @@ function MasterStrip(props: {model: ScreenModel}) {
                     actions.setVolume({}, {volumePercent: v});
                 }}
             />
-            {model.mode === 'music' ? <VFader
+            {model.mode !== 'tr' ? <VFader
                 allowReset={model.allowReset}
                 label={'Duty'}
                 value={model.masterDuty * 100}

@@ -1,8 +1,6 @@
 import {manager, Session} from "rtpmidi";
-import {PlayerActivity} from "../../common/MediaTypes";
 import {MidiConfig} from "../../common/Options";
-import {media_state} from "../media/media_player";
-import {playMidiData} from "./MidiComms";
+import {playLiveMidi} from "./MidiComms";
 
 export class MidiServer {
     private readonly session: Session;
@@ -13,11 +11,9 @@ export class MidiServer {
             localName: config.localName,
             port: config.port,
         });
+        // Network MIDI is an input like the ones on this computer: it plays in Live mode only
         this.session.on("message", async (delta, data) => {
-            if (media_state.state === PlayerActivity.playing) {
-                media_state.stopPlaying();
-            }
-            await playMidiData(data);
+            await playLiveMidi(data);
         });
     }
 

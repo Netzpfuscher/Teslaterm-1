@@ -1,7 +1,8 @@
 import {MidiEvent} from "midi-file";
 import {ChannelID} from "../../common/IPCConstantsToRenderer";
 import {forEachCoilAsync, getMixer} from "../connection/connection";
-import {sendPan, sendProgramChange, sendVolume} from "./MidiComms";
+import {media_state} from "../media/media_player";
+import {sendPan, sendProgramChange, sendVolume, setExternalVolume} from "./MidiComms";
 import {PAN_CC_KEY, VOLUME_CC_KEY} from "./MidiMessages";
 import {isStartProgramChange} from "./MidiPlayer";
 
@@ -10,7 +11,8 @@ import {isStartProgramChange} from "./MidiPlayer";
  * they are (they show on the track's lane and can be edited with the track tools).
  */
 async function maybeRedirectProgramChange(event: MidiEvent & {type: 'programChange'}): Promise<boolean> {
-    if (!isStartProgramChange(event)) {
+    // Live mode: a program chosen for the channel replaces the input's ("externally selected": the input's plays)
+    if (!media_state.live && !isStartProgramChange(event)) {
         return false;
     }
     const channel = event.channel;
@@ -24,7 +26,11 @@ async function maybeRedirectProgramChange(event: MidiEvent & {type: 'programChan
 }
 
 // TODO always send volume at start of song?
-async function redirectVolumeChange(channel: ChannelID): Promise<boolean> {
+async function redirectVolumeChange(channel: ChannelID, value: number): Promise<boolean> {
+    if (media_state.live) {
+        // Live mode: the input's volume, scaled by the channel's faders
+        setExternalVolume(channel, value / 127);
+    }
     const mixer = getMixer();
     if (mixer) {
         await forEachCoilAsync(async (coil) => {
@@ -53,7 +59,7 @@ export async function maybeRedirectEvent(event: MidiEvent): Promise<boolean> {
     } else if (event.type === 'controller' && event.controllerType === PAN_CC_KEY) {
         return maybeRedirectPan(event.channel);
     } else if (event.type === 'controller' && event.controllerType === VOLUME_CC_KEY) {
-        return redirectVolumeChange(event.channel);
+        return redirectVolumeChange(event.channel, event.value);
     } else {
         return false;
     }

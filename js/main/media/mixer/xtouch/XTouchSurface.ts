@@ -237,8 +237,8 @@ export class XTouchSurface {
     }
 
     private bankFaders(bank: Bank): FaderData[] {
-        if (bank.kind !== 'coils' && media_state.type === MediaFileType.none) {
-            // No song: no tracks (the mixer keeps placeholder channels then)
+        if (bank.kind !== 'coils' && media_state.type === MediaFileType.none && !media_state.live) {
+            // No song (and not Live mode): no tracks (the mixer keeps placeholder channels then)
             return [];
         }
         const layer: MixerLayer = bank.kind === 'coils' ? 'coilMaster' : bank.kind === 'channels' ? 'voiceMaster' :
@@ -429,7 +429,7 @@ export class XTouchSurface {
         const channelBank = bank.kind !== 'coils';
         // Assign keys: lit = has a function here (the selected one shows as the LCD colours)
         led(Note.ASSIGN_PAN, channelBank);
-        led(Note.ASSIGN_PLUGIN, channelBank && media_state.type === MediaFileType.midi);
+        led(Note.ASSIGN_PLUGIN, channelBank && media_state.midiLike);
         led(Note.ASSIGN_EQ, !channelBank);
         led(Note.BANK_LEFT, this.bankIndex > 0);
         led(Note.BANK_RIGHT, this.bankIndex < this.banks().length - 1);
@@ -635,7 +635,7 @@ export class XTouchSurface {
                 break;
             case Note.ASSIGN_PLUGIN:
                 // The VMS program of the tracks, only for MIDI files
-                if (this.currentBank().kind !== 'coils' && media_state.type === MediaFileType.midi) {
+                if (this.currentBank().kind !== 'coils' && media_state.midiLike) {
                     this.encoderMode = this.mode() === 'program' ? 'none' : 'program';
                 }
                 break;
@@ -876,7 +876,7 @@ export class XTouchSurface {
 
     /** What the knobs of track strips do; programs only while a MIDI file is loaded (otherwise none) */
     private mode(): EncoderMode {
-        return this.encoderMode === 'program' && media_state.type !== MediaFileType.midi ? 'none' : this.encoderMode;
+        return this.encoderMode === 'program' && !media_state.midiLike ? 'none' : this.encoderMode;
     }
 
     /** The part of a text that fits the LCD now; longer texts scroll through slowly */

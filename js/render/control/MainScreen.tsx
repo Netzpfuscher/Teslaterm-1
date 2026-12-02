@@ -97,7 +97,11 @@ export function MainScreen(props: MainScreenProps) {
     });
 
     const [mode, setMode] = useState<PlayMode>('music');
-    useEffect(() => actions.setPlayMode(mode), [mode]);
+    useEffect(() => {
+        // Live mode plays like Music mode (duty faders)
+        actions.setPlayMode(mode === 'tr' ? 'tr' : 'music');
+        actions.setLiveMode(mode === 'live');
+    }, [mode]);
     const [tab, setTab] = useState<TabKey>('play');
     const [media, setMedia] = useState<MediaState>(EMPTY_MEDIA);
     const [mixer, setMixer] = useState<MixerSnapshot>(EMPTY_MIXER);
@@ -540,7 +544,7 @@ export function MainScreen(props: MainScreenProps) {
             {standard && <StandardView model={model} trRunning={trRunning} ignoreCustomSettings={ignoreCustomSettings}/>}
             {!standard && <CoilTabs model={model} tab={tab}/>}
             <div className={'tt-tab-content'} hidden={standard}>
-                {tab === 'play' && (mode === 'music' ?
+                {tab === 'play' && (mode !== 'tr' ?
                     <MusicPanel
                         model={model}
                         trackUI={trackUI}

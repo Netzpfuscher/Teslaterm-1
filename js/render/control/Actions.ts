@@ -38,6 +38,7 @@ export const actions = {
     // Music mode: master duty, 0..1 (scales every coil's duty)
     setMasterDuty: (fraction: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.sliders.setMasterDuty, fraction),
     setPlayMode: (mode: 'music' | 'tr') => processIPC.send(IPC_CONSTANTS_TO_MAIN.sliders.setPlayMode, mode),
+    setLiveMode: (on: boolean) => processIPC.send(IPC_CONSTANTS_TO_MAIN.setLiveMode, on),
     setForcedProgram: (program: number | undefined) =>
         processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.setForcedProgram, program),
     setVolumeTemporary: (key: VolumeKey, update: VolumeUpdate) =>

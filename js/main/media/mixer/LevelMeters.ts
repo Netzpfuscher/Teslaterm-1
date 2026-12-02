@@ -62,6 +62,9 @@ export function coilLevel(coil: CoilID) {
 
 /** How loud a track of the song plays now (0 unless playing) */
 export function trackLevel(channel: VolumeChannel) {
+    if (media_state.live) {
+        return channelLevel(channel, false);
+    }
     return media_state.state === PlayerActivity.playing ? channelLevel(channel, isSID(media_state.type)) : 0;
 }
 
@@ -74,8 +77,8 @@ function sendToScreen() {
             state.coils[coil] = level;
         }
     }
-    if (media_state.state === PlayerActivity.playing) {
-        const tracks = isSID(media_state.type) ? SID_TRACKS : [...Array(MIDI_CHANNELS).keys()];
+    if (media_state.state === PlayerActivity.playing || media_state.live) {
+        const tracks = isSID(media_state.type) && !media_state.live ? SID_TRACKS : [...Array(MIDI_CHANNELS).keys()];
         for (const track of tracks) {
             const level = round(trackLevel(track));
             if (level > 0) {

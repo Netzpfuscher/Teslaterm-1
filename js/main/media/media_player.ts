@@ -16,6 +16,7 @@ import {sleep} from "../../common/helper";
 import {IPCCollection, ipcs, processIPC} from "../ipc/IPCProvider";
 import {CommonMenuIPC} from "../ipc/Menu";
 import {askAboutUnsavedSongSettings} from "../midi/MidiSettingsPrompt";
+import {liveInputStopped} from "../midi/MidiComms";
 import {clearMidiFile, currentMidiFile, guessMicrosecondsPerQuarter, loadMidiFile} from "../midi/midi_file";
 import * as scripting from "../scripting";
 import {clearSidFile, loadSidFile} from "../sid/sid";
@@ -33,6 +34,18 @@ function applyCoilMixerState(mixer: MixerState, coil: CoilID | undefined, state:
     state.channelSettings.forEach((settings, channel) => {
         if (settings !== undefined) {
             mixer.updateVolume({coil, channel}, settings, false);
+        }
+    });
+}
+
+// Live mode (MIDI input): its mixer settings are stored like a song's under this key; MIDI has 16 channels
+export const LIVE_SETTINGS_KEY = 'live-midi-input';
+const LIVE_CHANNELS = 16;
+
+async function setSynthForAllCoils(type: MediaFileType) {
+    await forEachCoilAsync(async (coil) => {
+        if (hasUD3Connection(coil)) {
+            await getUD3Connection(coil).setSynthByFiletype(type, false);
         }
     });
 }
@@ -121,6 +134,16 @@ export class PlayerState {
         return this.typeInt;
     }
 
+    /** Live mode: MIDI from an input of this computer plays, songs don't (see setLive) */
+    public get live(): boolean {
+        return this.liveInt;
+    }
+
+    /** MIDI is what plays: a MIDI song is loaded, or Live mode */
+    public get midiLike(): boolean {
+        return this.typeInt === MediaFileType.midi || this.liveInt;
+    }
+
     public get state(): PlayerActivity {
         return this.stateInt;
     }
@@ -137,6 +160,10 @@ export class PlayerState {
     // Length of the loaded song, if known
     public durationMs: number | undefined;
     private currentFileInt: DroppedFile | undefined;
+    private liveInt = false;
+    // The loaded song's tracks and settings key, while Live mode has the mixer
+    private songChannels: LoadedMixerState['channels'] = [];
+    private songKey = '';
     private typeInt: MediaFileType;
     private startCallback: (() => Promise<void>) | undefined = undefined;
     private stopCallback: (() => void) | undefined = undefined;
@@ -246,6 +273,39 @@ export class PlayerState {
         this.titleInt = undefined;
     }
 
+    /**
+     * Live mode on or off. On: the song stops and the mixer gets the 16 MIDI channels of the input, with their own
+     * saved settings (volume, routing, pan, forced programs); songs can't start. Off: the loaded song's mixer again.
+     */
+    public async setLive(on: boolean) {
+        if (on === this.liveInt) {
+            return;
+        }
+        if (on) {
+            if (this.state !== PlayerActivity.idle) {
+                this.stopPlaying();
+            }
+            this.liveInt = true;
+            this.songKey = this.settingsKey;
+            this.settingsKey = LIVE_SETTINGS_KEY;
+            await setSynthForAllCoils(MediaFileType.midi);
+            const channels = [...Array(LIVE_CHANNELS).keys()].map((id) => ({id, name: `Channel ${id + 1}`}));
+            applyMixerState({channels, faders: structuredClone(getDefaultVolumes(LIVE_SETTINGS_KEY))});
+            await getMixer()?.resendChannelState();
+        } else {
+            this.liveInt = false;
+            this.settingsKey = this.songKey;
+            liveInputStopped();
+            if (this.typeInt !== undefined && this.typeInt !== MediaFileType.none) {
+                await setSynthForAllCoils(this.typeInt);
+                applyMixerState({channels: this.songChannels, faders: structuredClone(getDefaultVolumes(this.songKey))});
+            } else {
+                getMixer()?.resetBeforeSongLoad();
+            }
+        }
+        ipcs.misc.updateMediaInfo();
+    }
+
     public async loadFile(
         file: DroppedFile,
         type: MediaFileType,
@@ -264,6 +324,7 @@ export class PlayerState {
         this.typeInt = type;
         this.currentFileInt = file;
         this.settingsKey = songSettingsKey(file);
+        this.songKey = this.settingsKey;
         this.startCallback = startCallback;
         this.stopCallback = stopCallback;
         this.progress = 0;
@@ -277,12 +338,25 @@ export class PlayerState {
         });
         const mixerBaseState = structuredClone(getDefaultVolumes(this.settingsKey));
         const loadedState = adjustMixerState(mixerBaseState);
+        this.songChannels = loadedState.channels;
+        if (this.liveInt) {
+            // Live mode keeps the mixer; the song's settings apply when Live mode ends
+            this.settingsKey = LIVE_SETTINGS_KEY;
+            overwriteStoredMixerState(this.songKey, loadedState.faders);
+            ipcs.misc.updateMediaInfo();
+            return;
+        }
         applyMixerState(loadedState);
         overwriteStoredMixerState(this.settingsKey, loadedState.faders);
         this.goToCue();
     }
 
     public async startPlaying(): Promise<void> {
+        if (this.liveInt) {
+            ipcs.misc.openGenericToast('Media', 'Live mode: switch to Music mode to play songs', ToastSeverity.info,
+                'media');
+            return;
+        }
         if (this.currentFile === null) {
             ipcs.misc.openGenericToast(
                 "Media", "Please select a media file using drag&drop", ToastSeverity.info, "media",

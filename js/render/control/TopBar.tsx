@@ -188,6 +188,8 @@ export function TopBar(props: TopBarProps) {
         <div className={'tt-seg'} role={'group'} aria-label={'Mode'}>
             {modeButton('music', 'music-note-beamed', 'Music', 'Music mode: play MIDI and SID files')}
             {modeButton('tr', 'activity', 'TR', 'TR mode: the coils fire at a fixed frequency (transient mode)')}
+            {modeButton('live', 'keyboard', 'Live', 'Live mode: play from a MIDI keyboard or program on this ' +
+                'computer, mixed per channel; songs don\'t play meanwhile')}
         </div>
         {modeMessage && <span className={'tt-inline-msg'}>Stop playback/TR before switching mode</span>}
         <div className={'tt-spacer'}/>

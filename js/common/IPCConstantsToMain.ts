@@ -63,6 +63,8 @@ export const IPC_CONSTANTS_TO_MAIN = {
         setStopPoint: makeKey<number | undefined>('set-media-stop-point'),
     },
     midiMessage: makeKey<Uint8Array>('midi-message'),
+    // Live mode (MIDI input) on / off
+    setLiveMode: makeKey<boolean>('set-live-mode'),
     playback: {
         loadIndex: makeKey<number>('playlist-load-index'),
         // Moves the "next" marker up (-1) / down (+1) (arrow keys)

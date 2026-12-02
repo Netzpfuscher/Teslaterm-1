@@ -19,6 +19,7 @@ import {Playlist, useFilePicker} from "./playback/MusicPanel";
 import {coilDuty, formatTime, isPaused, isPlaying, positionNow, ScreenModel, useOptimistic, useTicker} from "./ScreenModel";
 import {PlayPauseButton} from "./playback/MusicPanel";
 import {SeekBar} from "./playback/SeekBar";
+import {LiveInputBar} from "./playback/LivePanel";
 import {PreviewToggle} from "./FaderBank";
 import {BurstControls} from "./playback/TRPanel";
 
@@ -36,7 +37,7 @@ export interface StandardViewProps {
 const SINGLE_ARM_MS = 600;
 
 function powerLabel(model: ScreenModel) {
-    return model.mode === 'music' ? 'Power (duty cycle)' : 'Ontime limit';
+    return model.mode !== 'tr' ? 'Power (duty cycle)' : 'Ontime limit';
 }
 
 /** Music mode: duty cycle of one coil. With one coil it sets the coil and the master together (master at 100 %). */
@@ -73,7 +74,7 @@ function DutyPower(props: {model: ScreenModel, coil: CoilInfo, single: boolean})
 /** With one coil, the power fader sets coil ontime and master limit together, so it is the real ontime */
 function SingleCoilPower(props: {model: ScreenModel, coil: CoilInfo, label: string}) {
     const {model, coil} = props;
-    if (model.mode === 'music') {
+    if (model.mode !== 'tr') {
         return <DutyPower model={model} coil={coil} single={true}/>;
     }
     const max = coil.sliders?.maxOntime || 0;
@@ -102,7 +103,7 @@ function SingleCoilPower(props: {model: ScreenModel, coil: CoilInfo, label: stri
 
 function CoilPower(props: {model: ScreenModel, coil: CoilInfo}) {
     const {model, coil} = props;
-    if (model.mode === 'music') {
+    if (model.mode !== 'tr') {
         return <DutyPower model={model} coil={coil} single={false}/>;
     }
     const max = coil.sliders?.maxOntime || 0;
@@ -183,7 +184,7 @@ function MasterCard(props: {model: ScreenModel}) {
     return <div className={'tt-std-card tt-std-master'}>
         <div className={'tt-std-card-name'}><div className={'tt-std-card-title tt-text-accent'}>Master</div></div>
         <div className={'tt-grow'}>
-            {model.mode === 'music' ? <HFader
+            {model.mode !== 'tr' ? <HFader
                 label={'Power, all coils'}
                 unit={'%'}
                 value={model.masterDuty * 100}
@@ -229,7 +230,7 @@ function GaugeGroup(props: {model: ScreenModel, coil: CoilInfo}) {
                 value={temp?.value || 0} min={0} max={temp?.config.max || 100}/>
             <ArcGauge name={'Primary current'} unit={'A'} color={color} value={primary?.value || 0}
                 min={0} max={primary?.config.max || 1000}/>
-            {model.mode === 'music' ?
+            {model.mode !== 'tr' ?
                 <ArcGauge name={'Power'} unit={'W'} color={color} value={power?.value || 0} min={0}
                     max={power?.config.max || 1000}/> :
                 <ArcGauge name={'Ontime'} unit={'µs'} color={color} value={realOntime} min={0}
@@ -397,7 +398,7 @@ export function StandardView(props: StandardViewProps) {
         <div className={'tt-std-top'}>
             {model.mode === 'music' && <Playlist model={model} openFiles={openFiles}/>}
             <div className={'tt-std-main'}>
-                {model.mode === 'music' ? <>
+                {model.mode === 'live' ? <LiveInputBar/> : model.mode === 'music' ? <>
                     <Transport model={model}/>
                     {model.media.type === MediaFileType.none ?
                         <div className={'tt-load-card'}>
@@ -415,11 +416,11 @@ export function StandardView(props: StandardViewProps) {
         </div>
         <div className={'tt-std-row'}>
             {model.coils.map((coil) => <CoilCard key={coil.id} model={model} coil={coil}/>)}
-            {!model.single && model.mode === 'music' && <MasterCard model={model}/>}
+            {!model.single && model.mode !== 'tr' && <MasterCard model={model}/>}
         </div>
         <div className={'tt-std-row'}>
             {model.coils.map((coil) => <GaugeGroup key={coil.id} model={model} coil={coil}/>)}
-            {!model.single && model.mode === 'music' && <div className={'tt-std-spacer'}/>}
+            {!model.single && model.mode !== 'tr' && <div className={'tt-std-spacer'}/>}
         </div>
     </div>;
 }

@@ -12,7 +12,7 @@ import {getForcedProgram, sendPan, sendProgramChange, sendVolume, setForcedProgr
 import {PAN_CENTRE} from "../../midi/MidiMessages";
 import {notifyPreviewSongChanged, notifyPreviewVolumesChanged} from "../../preview/PreviewState";
 import {getActiveSIDConnection, SidCommand} from "../../sid/ISidConnection";
-import {updateDefaultPan, updateDefaultProgram, updateDefaultVolumes} from "../../UIConfigHandler";
+import {clearDefaultProgram, updateDefaultPan, updateDefaultProgram, updateDefaultVolumes} from "../../UIConfigHandler";
 import {isSID, media_state, setSongFinishedHandler} from "../media_player";
 import {NUM_SPECIFIC_FADERS, VolumeMap} from "../VolumeMap";
 import {makeMixer, PhysicalMixer} from "./PhysicalMixer";
@@ -56,7 +56,14 @@ export class MixerState {
         this.volumes.setChannelMap(channelIDs);
     }
 
+    /** A track's sound preset; a negative program: none (Live mode: the program the input selects) */
     public setProgramForChannel(channel: ChannelID, program: number) {
+        if (program < 0) {
+            this.programByVoice.delete(channel);
+            clearDefaultProgram(media_state.settingsKey, channel);
+            this.syncFaderStatesToRenderer();
+            return;
+        }
         this.programByVoice.set(channel, program);
         updateDefaultProgram(media_state.settingsKey, channel, program);
         sendProgramChange(channel, getForcedProgram() ?? program)
@@ -158,7 +165,7 @@ export class MixerState {
      * this runs before MIDI playback starts, continues or jumps.
      */
     public async resendChannelState() {
-        if (media_state.type !== MediaFileType.midi) {
+        if (!media_state.midiLike) {
             return;
         }
         const sends: Array<Promise<any>> = [];
@@ -380,8 +387,9 @@ export class MixerState {
             return {id, name, pan, perCoil, program, volume: this.volumes.getVolumeSetting({channel: id})};
         };
         const tracks: TrackInfo[] = [];
-        if (media_state.type !== MediaFileType.none) {
-            const sid = isSID(media_state.type);
+        if (media_state.type !== MediaFileType.none || media_state.live) {
+            // Live mode: the input's MIDI channels
+            const sid = isSID(media_state.type) && !media_state.live;
             for (const channel of this.volumes.getChannelMap()) {
                 const name = this.nameByVoice.get(channel) || (sid ? `Voice ${channel + 1}` : `Channel ${channel + 1}`);
                 tracks.push(trackFor(

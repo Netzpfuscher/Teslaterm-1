@@ -7,7 +7,8 @@ import {SongTimeline} from "../../common/SongTimeline";
 import {PreviewUIState} from "../preview/TwinHost";
 import {CoilInfo, CoilStatus, CoilUIState} from "./CoilModel";
 
-export type PlayMode = 'music' | 'tr';
+// Live: MIDI from an input of this computer instead of songs
+export type PlayMode = 'music' | 'tr' | 'live';
 
 export type TabKey = 'play' | CoilID;
 

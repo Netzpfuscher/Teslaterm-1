@@ -128,10 +128,65 @@ export function sendPan(voice: ChannelID, pan: number) {
     return playMidiMessage(buildControllerMessage(PAN_CC_KEY, Math.round(pan), voice));
 }
 
+// Live mode: the volume (CC 7) the input sent last per channel, 0..1; the faders scale it
+const externalVolumes = new Map<ChannelID, number>();
+
+export function setExternalVolume(channel: ChannelID, fraction: number) {
+    externalVolumes.set(channel, Math.max(0, Math.min(1, fraction)));
+}
+
 export function sendVolume(coil: CoilID, voice: ChannelID, volumePercent: number) {
+    const external = media_state.live ? externalVolumes.get(voice) ?? 1 : 1;
     return playMidiMessage(
-        buildControllerMessage(VOLUME_CC_KEY, volumePercent * 127 / 100, voice), coil,
+        buildControllerMessage(VOLUME_CC_KEY, volumePercent * external * 127 / 100, voice), coil,
     );
+}
+
+/** Live mode ended: silence, and the input's volumes are forgotten */
+export function liveInputStopped() {
+    externalVolumes.clear();
+    stopMidiOutput();
+}
+
+/**
+ * MIDI from an input of this computer (renderer, Web MIDI): played in Live mode only, like a song's events (volume
+ * scaled by the faders, forced programs, sustain off, level meters). System messages (clock, sysex ...) are dropped.
+ */
+export async function playLiveMidi(bytes: number[] | Uint8Array) {
+    if (!media_state.live || bytes.length === 0) {
+        return;
+    }
+    const status = bytes[0];
+    const channel = status & 0x0f;
+    const data1 = bytes[1] ?? 0;
+    const data2 = bytes[2] ?? 0;
+    let event: MidiEvent | undefined;
+    switch (status & 0xf0) {
+        case 0x80:
+            event = {channel, deltaTime: 0, noteNumber: data1, type: 'noteOff', velocity: data2};
+            break;
+        case 0x90:
+            event = {channel, deltaTime: 0, noteNumber: data1, type: 'noteOn', velocity: data2};
+            break;
+        case 0xa0:
+            event = {amount: data2, channel, deltaTime: 0, noteNumber: data1, type: 'noteAftertouch'};
+            break;
+        case 0xb0:
+            event = {channel, controllerType: data1, deltaTime: 0, type: 'controller', value: data2};
+            break;
+        case 0xc0:
+            event = {channel, deltaTime: 0, programNumber: data1, type: 'programChange'};
+            break;
+        case 0xd0:
+            event = {amount: data1, channel, deltaTime: 0, type: 'channelAftertouch'};
+            break;
+        case 0xe0:
+            event = {channel, deltaTime: 0, type: 'pitchBend', value: ((data2 << 7) | data1) - 0x2000};
+            break;
+    }
+    if (event) {
+        await playMidiEvent(event);
+    }
 }
 
 // Standard view: every track plays this VMS program, program changes from the file are ignored

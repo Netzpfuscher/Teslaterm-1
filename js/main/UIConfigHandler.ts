@@ -364,6 +364,19 @@ export function setSongCue(mediaFile: string, cueMs: number | undefined) {
     configDirty = true;
 }
 
+/** No sound preset for a channel any more (Live mode: the input's own program changes apply) */
+export function clearDefaultProgram(mediaFile: string, channel: ChannelID) {
+    if (!mediaFile) {
+        return;
+    }
+    ++songSettingsEdits;
+    const newDefaults: SavedMixerState = {...getDefaultVolumes(mediaFile)};
+    newDefaults.channelPrograms = [...newDefaults.channelPrograms];
+    delete newDefaults.channelPrograms[channel];
+    uiConfig.mixerStateBySong[mediaFile] = newDefaults;
+    configDirty = true;
+}
+
 export function updateDefaultProgram(mediaFile: string, channel: ChannelID, programID: number) {
     if (!mediaFile) {
         return;

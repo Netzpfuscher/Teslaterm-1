@@ -14,7 +14,7 @@ import {forEachCoil, getMixer} from "../connection/connection";
 import {getFlightRecorder} from "../connection/flightrecorder/FlightRecorder";
 import {config} from "../init";
 import {media_state} from "../media/media_player";
-import {playMidiData} from "../midi/MidiComms";
+import {playLiveMidi} from "../midi/MidiComms";
 import {sendSongTimeline} from "../midi/midi_file";
 import {getUIConfig, setUIConfig} from "../UIConfigHandler";
 import {sendSessionState} from "../vms/SessionVMS";
@@ -90,9 +90,11 @@ export class CommonMiscIPC {
             sendSongTimeline();
             this.updateMediaInfo();
         });
+        // MIDI input of this computer: plays in Live mode only (songs and the input don't mix)
         this.processIPC.on(IPC_CONSTANTS_TO_MAIN.midiMessage, (msg) => {
-            playMidiData(msg).catch((e) => console.error('Playing MIDI from renderer', e));
+            playLiveMidi(msg).catch((e) => console.error('Playing MIDI from the input', e));
         });
+        this.processIPC.onAsync(IPC_CONSTANTS_TO_MAIN.setLiveMode, (on) => media_state.setLive(on));
         this.processIPC.on(IPC_CONSTANTS_TO_MAIN.setUIConfig, setUIConfig);
         this.processIPC.on(
             IPC_CONSTANTS_TO_MAIN.centralTab.requestCentralTelemetrySync,
