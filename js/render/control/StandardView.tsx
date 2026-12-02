@@ -20,6 +20,7 @@ import {coilDuty, formatTime, isPaused, isPlaying, positionNow, ScreenModel, use
 import {PlayPauseButton} from "./playback/MusicPanel";
 import {SeekBar} from "./playback/SeekBar";
 import {LiveInputBar} from "./playback/LivePanel";
+import {useMidiEditState} from "./playback/TrackTools";
 import {PreviewToggle} from "./FaderBank";
 import {BurstControls} from "./playback/TRPanel";
 
@@ -276,7 +277,8 @@ function WhoPlaysWhat(props: {model: ScreenModel}) {
     return <div className={'tt-std-panel'}>
         <div className={'tt-section-row'}>
             <span className={'tt-panel-title'}>{model.single ? 'Tracks to play' : 'Who plays what'}</span>
-            <span className={'tt-note'}>All tracks play as a plain square wave</span>
+            <span className={'tt-note'}>{model.media.type === MediaFileType.midi && !model.media.presetProblem ?
+                'Tracks play their VMS presets' : 'All tracks play as a plain square wave'}</span>
         </div>
         {tracks.length === 0 && <div className={'tt-empty-note'}>This song has no tracks.</div>}
         {tracks.map((track) => <div className={'tt-std-track'} key={String(track.id)}>
@@ -380,20 +382,30 @@ function TRControls(props: {model: ScreenModel, trRunning: boolean}) {
 export function StandardView(props: StandardViewProps) {
     const {model} = props;
     const [picker, openFiles] = useFilePicker();
-    // Track mutes only exist in the advanced view (track volumes usually come from the file itself)
-    const custom = model.media.type !== MediaFileType.none && model.mixer.tracks.some(
-        (t) => t.id !== 'sidSpecial' && t.volume.muted,
-    );
+    // Song settings only the Advanced view can change (track volumes usually come from the file itself): named in a
+    // banner, since they still apply here
+    const editState = useMidiEditState();
+    const tracks = model.media.type !== MediaFileType.none ? model.mixer.tracks.filter((t) => t.id !== 'sidSpecial') : [];
+    const mutedTracks = tracks.filter((t) => t.volume.muted).length;
+    const perCoilVolumes = tracks.some((t) => Object.values(t.perCoil).some((v) => !v.muted && v.volumePercent !== 100));
+    const sustainOff = model.media.type === MediaFileType.midi ? editState.sustainOff.length : 0;
+    const customParts = [
+        mutedTracks > 0 ? `${mutedTracks} muted track${mutedTracks === 1 ? '' : 's'}` : undefined,
+        perCoilVolumes ? 'track volumes per coil' : undefined,
+        sustainOff > 0 ? `sustain pedal ignored on ${sustainOff} track${sustainOff === 1 ? '' : 's'}` : undefined,
+    ].filter((p) => p !== undefined);
+    const custom = customParts.length > 0;
     return <div className={'tt-standard'}>
         {picker}
         {model.mode === 'music' && custom && <div className={'tt-log-prompt'}>
-            This song has custom settings from the Advanced view (muted tracks). They still apply here.
+            This song has settings from the Advanced view that still apply here: {customParts.join(', ')}.
             <span className={'tt-spacer'}/>
-            <Hint hint={'Let all tracks play for now. The saved settings of the song stay as they are.'}>
+            {mutedTracks > 0 && <Hint hint={'Let all tracks play for now. The saved settings of the song stay as ' +
+                'they are.'}>
                 <button type={'button'} className={'btn btn-outline-primary btn-sm'} onClick={props.ignoreCustomSettings}>
-                    Ignore them
+                    Unmute for now
                 </button>
-            </Hint>
+            </Hint>}
         </div>}
         {model.mode === 'music' && model.media.type === MediaFileType.midi && model.media.presetProblem &&
             <div className={'tt-log-prompt'}>
