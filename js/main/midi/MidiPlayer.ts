@@ -1,5 +1,6 @@
 import {AsyncLocalStorage} from "async_hooks";
 import {MidiData, MidiEvent} from "midi-file";
+import {setBendRangesFrom} from "./BendRange";
 import {TempoMap} from "./TempoMap";
 
 /** Exact length of a MIDI file in ms, following all tempo changes */
@@ -14,6 +15,9 @@ interface TimedEvent {
 
 // Events within this time of each other are sent together
 const SCHEDULE_SLACK_MS = 1;
+// Not sent again when jumping: the panic CCs (they would reset the channel again) and the (N)RPN selection and
+// data entry (the UD3 only knows the bend range from them, which BendRange.ts handles)
+const NOT_CHASED_CCS = new Set([6, 38, 98, 99, 100, 101, 120, 121, 123]);
 
 // While a song event is being played (also across the awaits on its way to the coils): when it should have happened
 // (Date.now() time). The timer that plays it fires a bit late and unevenly; the PC preview uses this time instead, so
@@ -106,7 +110,10 @@ export class MidiPlayer {
             this.wallAtZero = Date.now() - position;
             this.pausedAt = undefined;
             this.active = true;
-            // Pausing silenced the notes that were on
+            // Pausing silenced the notes that were on, and the panic reset the bends
+            for (const bend of this.bendsBefore(position)) {
+                this.playCallback(bend);
+            }
             this.playHeldNotes(position);
             this.schedule();
         }
@@ -151,22 +158,33 @@ export class MidiPlayer {
     private seekInternal(target: number) {
         const programs = new Map<number, MidiEvent>();
         const controllers = new Map<string, MidiEvent>();
-        const bends = new Map<number, MidiEvent>();
         let index = 0;
         for (; index < this.events.length && this.events[index].ms < target; index++) {
             const event = this.events[index].event;
             if (event.type === 'programChange') {
                 programs.set(event.channel, event);
-            } else if (event.type === 'controller') {
+            } else if (event.type === 'controller' && !NOT_CHASED_CCS.has(event.controllerType)) {
                 controllers.set(`${event.channel}:${event.controllerType}`, event);
-            } else if (event.type === 'pitchBend') {
-                bends.set(event.channel, event);
             }
         }
         this.nextIndex = index;
-        for (const event of [...programs.values(), ...controllers.values(), ...bends.values()]) {
+        // The bend ranges there (BendRange.ts), before the bends are sent
+        setBendRangesFrom(this.events.slice(0, index).map((e) => e.event));
+        for (const event of [...programs.values(), ...controllers.values(), ...this.bendsBefore(target)]) {
             this.playCallback(event);
         }
+    }
+
+    /** The last pitch bend of every channel before a position */
+    private bendsBefore(position: number) {
+        const bends = new Map<number, MidiEvent>();
+        for (let i = 0; i < this.events.length && this.events[i].ms < position; i++) {
+            const event = this.events[i].event;
+            if (event.type === 'pitchBend') {
+                bends.set(event.channel, event);
+            }
+        }
+        return [...bends.values()];
     }
 
     /** Note on for every note that started before `position` and is still held there */
