@@ -611,6 +611,10 @@
 
 .tt-song-tag-current { color: var(--tt-accent-text); }
 
+/* The song Enter / skip loads next: dashed accent outline, tag in the accent colour */
+.tt-song.tt-song-next { border-style: dashed; border-color: var(--tt-accent); }
+.tt-song-next .tt-song-tag { color: var(--tt-accent-text); }
+
 /* Over the end of the row, so showing it doesn't move the name or the tags */
 .tt-song-delete-wrap {
     position: absolute;

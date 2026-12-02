@@ -155,6 +155,13 @@ export function Playlist(props: {model: ScreenModel, openFiles: () => any, overl
             return () => clearTimeout(timeout);
         }
     }, [drag?.settling]);
+    // The song marked as next (up / down keys, X-Touch) scrolls into view when the marker moves
+    const rows = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (songs.next >= 0) {
+            rows.current?.querySelector(`[data-song="${songs.next}"]`)?.scrollIntoView({block: 'nearest'});
+        }
+    }, [songs.next]);
     const rowShift = (i: number) => {
         if (!drag?.active) {
             return 0;
@@ -219,19 +226,22 @@ export function Playlist(props: {model: ScreenModel, openFiles: () => any, overl
                 ><Icon name={layout.pinned ? 'pin-angle-fill' : 'pin-angle'}/></button>
             </Hint>}
         </div>
-        <div className={'tt-playlist-rows' + (drag?.active ? ' tt-playlist-dragging' : '')}>
+        <div ref={rows} className={'tt-playlist-rows' + (drag?.active ? ' tt-playlist-dragging' : '')}>
             {songs.songs.length === 0 && <div className={'tt-empty-note'}>
                 The playlist is empty.<br/>Use the open icon or the Open button.
             </div>}
             {songs.songs.map((name, i) => {
                 const current = i === songs.current;
-                const next = i === songs.next && songs.endMode !== 'none' && !songs.loop;
+                // What Enter / skip loads (and the end of the song, depending on the setting below)
+                const next = i === songs.next && !current;
                 const dragged = drag?.active && drag.from === i;
                 const showTools = hover === i && !drag?.active;
                 const shift = rowShift(i);
                 return <div
                     key={i + name}
-                    className={'tt-song' + (current ? ' tt-song-current' : '') + (dragged ? ' tt-song-dragged' : '')}
+                    data-song={i}
+                    className={'tt-song' + (current ? ' tt-song-current' : '') + (next ? ' tt-song-next' : '') +
+                        (dragged ? ' tt-song-dragged' : '')}
                     style={shift ? {transform: `translateY(${shift}px)`} : undefined}
                     onMouseEnter={() => setHover(i)}
                     onMouseLeave={() => setHover(-1)}
