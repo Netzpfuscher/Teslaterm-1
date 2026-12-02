@@ -2,7 +2,7 @@ import {MidiEvent} from "midi-file";
 import {CoilID} from "../../common/constants";
 import {ChannelID} from "../../common/IPCConstantsToRenderer";
 import {PlayerActivity} from "../../common/MediaTypes";
-import {forEachCoilAsync, getConnectionState, getMixer, isMulticoil} from "../connection/connection";
+import {forEachCoil, forEachCoilAsync, getConnectionState, getMixer, isMulticoil} from "../connection/connection";
 import {Connected} from "../connection/state/Connected";
 import {ipcs} from "../ipc/IPCProvider";
 import {checkTransientDisabled, media_state} from "../media/media_player";
@@ -186,6 +186,13 @@ export async function playLiveMidi(bytes: number[] | Uint8Array) {
     }
     if (event) {
         await playMidiEvent(event);
+        // Not waiting for the next tick (up to ~16 ms on Windows)
+        forEachCoil((coil) => {
+            const state = getConnectionState(coil);
+            if (state instanceof Connected) {
+                state.flushMIDI();
+            }
+        });
     }
 }
 

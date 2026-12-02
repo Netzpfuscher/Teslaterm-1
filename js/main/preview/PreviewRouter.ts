@@ -16,6 +16,7 @@ import {getCoilCache, getCoilSettings, setCoilCache} from "../UIConfigHandler";
 import {withStereoDefaults} from "../../common/Stereo";
 import {PreviewHooks, setPreviewHooks} from "./PreviewState";
 import {playingEventTime} from "../midi/MidiPlayer";
+import {media_state} from "../media/media_player";
 import * as microtime from "../microtime";
 
 /*
@@ -561,8 +562,10 @@ class PreviewRouter implements PreviewHooks {
         // Like Connected.sendMIDI: the synth is switched to MIDI whenever MIDI is sent
         this.switchTwinSynth(coil, twin, SynthType.MIDI);
         trackNotes(twin.notes, bytes);
-        // The time the message belongs to: song events keep their exact timing, anything else is "now"
-        this.send({at: playingEventTime() ?? Date.now(), bytes, coil, type: 'midi'});
+        // The time the message belongs to: song events keep their exact timing, anything else is "now". Live mode:
+        // played at once (the fixed delay that keeps a song's notes evenly spaced would only add latency)
+        const at = media_state.live ? undefined : playingEventTime() ?? Date.now();
+        this.send({at, bytes, coil, type: 'midi'});
     }
 
     private sendCommandToTwin(coil: CoilID, line: string) {

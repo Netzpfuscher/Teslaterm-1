@@ -351,6 +351,14 @@ export abstract class MinConnection extends BootloadableConnection {
         }
     }
 
+    /** Sends the MIDI collected so far right away instead of with the next tick (Live mode: less latency) */
+    public flushMedia() {
+        if (this.min_wrapper) {
+            this.batchFrames(this.mediaFramesForBatching, 200, false, UD3MinIDs.MEDIA);
+            this.min_wrapper.tick();
+        }
+    }
+
     public async flushSynth(): Promise<void> {
         if (this.min_wrapper) {
             await this.min_wrapper.enqueueFrame(UD3MinIDs.SYNTH, [SYNTH_CMD_FLUSH]);

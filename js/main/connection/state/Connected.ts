@@ -113,6 +113,12 @@ export class Connected implements IConnectionState {
         }
     }
 
+    /** Live mode: the MIDI waiting for the next tick goes out now */
+    public flushMIDI() {
+        const connection = this.activeConnection as {flushMedia?: () => void};
+        connection.flushMedia?.();
+    }
+
     public async sendMIDI(data: Buffer) {
         await this.activeConnection.sendMidi(data);
         await this.activeConnection.setSynth(SynthType.MIDI, true);
