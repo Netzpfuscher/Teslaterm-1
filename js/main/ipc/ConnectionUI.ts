@@ -31,6 +31,11 @@ export class ConnectionUIIPC {
         this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.connect.setSerialSuggestions, ports);
     }
 
+    /** Opening the coils failed before any was set up: the connect screen shows why (and can try again) */
+    public connectFailed(error: string) {
+        this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.connect.connectFailed, error);
+    }
+
     public sendConnectionError(coil: CoilID, error: string) {
         ipcs.coilMisc(coil).openToast('Connection Error', error, ToastSeverity.error, 'connect-error');
     }

@@ -79,6 +79,7 @@ export function clearCoils() {
         extraConnections = undefined;
     }
     nextCoilID = 0;
+    connectLocked = false;
     resetAllAlarms();
     clearMidiFile();
     clearSidFile();
@@ -215,10 +216,34 @@ export function hasUD3Connection(coil: CoilID): boolean {
  * Entry point of the connect screen. A single coil is connected "normally", more than one starts show (multicoil) mode
  * with central controls and the mixer. The list is remembered so the connect screen shows it again next time.
  */
+// Coils are being opened or are open: another connect request (the button clicked again, Enter) is ignored until the
+// coils are closed again (clearCoils). Two connections to one UD3 keep resetting each other
+let connectLocked = false;
+
 export async function connectToCoils(request: ConnectRequest) {
+    if (connectLocked) {
+        console.warn('Connect request ignored: coils are already being opened or are open');
+        return;
+    }
+    connectLocked = true;
+    try {
+        await openCoils(request);
+    } catch (e) {
+        console.error('Opening the coils', e);
+        const message = String(e?.message || e);
+        if (nextCoilID === 0) {
+            // Nothing was set up: the connect screen stays, it can be tried again
+            connectLocked = false;
+        }
+        ipcs.connectionUI.connectFailed(message);
+    }
+}
+
+async function openCoils(request: ConnectRequest) {
     resetMasterOntime();
     startupFileChanged(request.advanced?.vmsFile);
     if (request.targets.length === 0) {
+        connectLocked = false;
         return;
     }
     setUIConfig({advancedOptions: request.advanced, connectionList: request.targets});
