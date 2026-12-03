@@ -657,7 +657,7 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
     const activeChange = midiChannel !== undefined ?
         programChangeAt(model.timeline, midiChannel, positionNow(model.media) ?? 0) : undefined;
     const programChanges = midiChannel !== undefined ? model.timeline?.programs?.[midiChannel]?.length ?? 0 : 0;
-    // The file changes this track's pan during the song (strip under its notes); the knob replaces those changes
+    // The file changes this track's pan during the song (bar under its notes); the knob replaces those changes
     const panChanges = midiChannel !== undefined ? (model.timeline?.pans?.[midiChannel]?.length ?? 1) - 1 : 0;
     const [panConfirm, askPan] = useConfirm();
     // Drawing the pan on the lane; "Record pan" armed (the knob's movements go into the file while playing)
@@ -672,7 +672,7 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
             askPan({
                 body: <>
                     <p>{track.name} changes its pan {panChanges} time{panChanges === 1 ? '' : 's'} in the file (the
-                        coloured strip under its notes: blue left, orange right).</p>
+                        coloured bar under its notes: blue left, orange right).</p>
                     <p>Turning the knob replaces all of them with one fixed pan for the whole song.</p>
                 </>,
                 confirmLabel: 'Overwrite the pan changes',
