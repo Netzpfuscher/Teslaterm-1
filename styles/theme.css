@@ -2157,3 +2157,51 @@ body {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+/* ── Scope source picker (right-click a channel) ───────────────────────── */
+.tt-scope-source-menu {
+    position: fixed;
+    z-index: 1200;
+    display: flex;
+    flex-direction: column;
+    min-width: 210px;
+    max-height: 420px;
+    overflow: auto;
+    padding: 6px;
+    border: 1px solid var(--tt-border);
+    border-radius: 10px;
+    background: var(--tt-surface);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+
+.tt-scope-source-heading {
+    padding: 5px 8px 7px;
+    color: var(--tt-muted);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.tt-scope-source-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 8px;
+    border: 0;
+    border-radius: 6px;
+    color: var(--tt-text);
+    background: transparent;
+    text-align: left;
+}
+
+.tt-scope-source-item:hover,
+.tt-scope-source-item.active {
+    background: var(--tt-hover);
+}
+
+.tt-scope-source-unit {
+    color: var(--tt-muted);
+    font-size: 11px;
+}

@@ -31,8 +31,8 @@ export class MetersIPC {
         this.rawValues[id] = value;
     }
 
-    public configure(meterId: number, min: number, max: number, scale: number, name: string) {
-        const config: MeterConfig = {meterId, min, max, scale, name};
+    public configure(meterId: number, min: number, max: number, scale: number, name: string, unit?: string) {
+        const config: MeterConfig = {meterId, min, max, scale, name, unit};
         this.processIPC.send(this.renderIPCs.meters.configure, config);
         this.configs[meterId] =  config;
     }

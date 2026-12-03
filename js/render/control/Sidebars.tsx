@@ -277,7 +277,7 @@ function MeterGauge(props: {coil: CoilInfo, meter: MeterValue, showCoil: boolean
         value={meter.value}
         min={meter.config.min}
         max={meter.config.max}
-        unit={unitFor(meter.config.name)}
+        unit={meter.config.unit ?? unitFor(meter.config.name)}
         color={coilColor(coil.index)}
         arcColor={hot ? 'var(--tt-warn-strong)' : undefined}
         coilName={props.showCoil ? coilName(coil) : undefined}

@@ -25,12 +25,50 @@ import {
     parseEventInfo,
     SIGNAL_CMD,
     SIGNAL_RSP,
+    TELEMETRY_CMD,
+    TELEMETRY_RSP,
+    TELEMETRY_TYPE,
     SYNTH_CMD_FLUSH,
     UD3MinIDs,
 } from "./UD3MINConstants";
 
+function readInt32(data: number[], offset: number) {
+    return (data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16) | (data[offset + 3] << 24)) | 0;
+}
+
+function readTelemetryNumber(data: number[], offset: number, type: number): number | null {
+    const buffer = Buffer.from(data);
+    switch (type) {
+        case TELEMETRY_TYPE.U8: return buffer.readUInt8(offset);
+        case TELEMETRY_TYPE.U16: return buffer.readUInt16LE(offset);
+        case TELEMETRY_TYPE.U32: return buffer.readUInt32LE(offset);
+        case TELEMETRY_TYPE.I8: return buffer.readInt8(offset);
+        case TELEMETRY_TYPE.I16: return buffer.readInt16LE(offset);
+        case TELEMETRY_TYPE.I32: return buffer.readInt32LE(offset);
+        case TELEMETRY_TYPE.FLOAT: return buffer.readFloatLE(offset);
+        default: return null;
+    }
+}
+
 const VMS_READBACK_COMMAND = 0x10;
 const VMS_READBACK_TIMEOUT_MS = 30000;
+
+export interface NewTelemetryMetadata {
+    id: number;
+    frameId: number;
+    offset: number;
+    type: number;
+    size: number;
+    divider: number;
+    name: string;
+    unit: string;
+}
+
+export interface NewTelemetryState {
+    metadata: NewTelemetryMetadata[];
+    values: Map<number, number>;
+    revision: number;
+}
 
 // MIN handshake (new UD3 firmware): tries and time per try. Older firmware never answers, so this is also how long
 // connecting to it takes longer.
@@ -71,6 +109,15 @@ export abstract class MinConnection extends BootloadableConnection {
     private signalQueryResolve: ((metadata: SignalMetadata[]) => void) | undefined;
     private signalQueryReject: ((error: Error) => void) | undefined;
     private signalQueryTimer: NodeJS.Timeout | undefined;
+
+    private newTelemetryMetadata: NewTelemetryMetadata[] = [];
+    private newTelemetryValues = new Map<number, number>();
+    private newTelemetryListeners = new Set<(state: NewTelemetryState) => void>();
+    private newTelemetryQueryPromise: Promise<NewTelemetryMetadata[]> | undefined;
+    private newTelemetryQueryResolve: ((metadata: NewTelemetryMetadata[]) => void) | undefined;
+    private newTelemetryQueryTimer: NodeJS.Timeout | undefined;
+    private newTelemetryReceiving = false;
+    private newTelemetryRevision = 0;
 
     protected constructor(coil: CoilID) {
         super(coil);
@@ -119,6 +166,13 @@ export abstract class MinConnection extends BootloadableConnection {
             this.signalQueryPromise = undefined;
         }
         this.signalListeners.clear();
+        if (this.newTelemetryQueryTimer) {
+            clearTimeout(this.newTelemetryQueryTimer);
+            this.newTelemetryQueryTimer = undefined;
+        }
+        this.newTelemetryQueryResolve = undefined;
+        this.newTelemetryQueryPromise = undefined;
+        this.newTelemetryListeners.clear();
         this.min_wrapper = undefined;
     }
 
@@ -165,6 +219,123 @@ export abstract class MinConnection extends BootloadableConnection {
                 reject(error);
             });
         });
+    }
+
+    public onNewTelemetry(listener: (state: NewTelemetryState) => void) {
+        this.newTelemetryListeners.add(listener);
+        return () => this.newTelemetryListeners.delete(listener);
+    }
+
+    public getNewTelemetryState(): NewTelemetryState {
+        return {
+            metadata: this.newTelemetryMetadata.slice(),
+            values: new Map(this.newTelemetryValues),
+            revision: this.newTelemetryRevision,
+        };
+    }
+
+    /** Query metadata and turn on the new telemetry stream. */
+    public async startNewTelemetryStream(timeoutMs: number = 2500): Promise<void> {
+        await this.queryNewTelemetry(timeoutMs);
+        await this.setNewTelemetryStreaming(true);
+    }
+
+    public async setNewTelemetryStreaming(enabled: boolean): Promise<void> {
+        if (!this.min_wrapper) return;
+        await this.min_wrapper.enqueueFrame(UD3MinIDs.TELEMETRY, [TELEMETRY_CMD.STREAM, enabled ? 1 : 0]);
+    }
+
+    private queryNewTelemetry(timeoutMs: number): Promise<NewTelemetryMetadata[]> {
+        if (this.newTelemetryQueryPromise) return this.newTelemetryQueryPromise;
+        if (!this.min_wrapper) {
+            return Promise.reject(new Error('Telemetry metadata requires an active MIN connection'));
+        }
+        this.newTelemetryMetadata = [];
+        this.newTelemetryValues.clear();
+        this.newTelemetryReceiving = false;
+        this.newTelemetryQueryPromise = new Promise<NewTelemetryMetadata[]>((resolve, reject) => {
+            this.newTelemetryQueryResolve = resolve;
+            this.newTelemetryQueryTimer = setTimeout(() => {
+                this.newTelemetryQueryResolve = undefined;
+                this.newTelemetryQueryTimer = undefined;
+                this.newTelemetryQueryPromise = undefined;
+                reject(new Error('Timed out waiting for telemetry metadata'));
+            }, timeoutMs);
+            this.min_wrapper.enqueueFrame(UD3MinIDs.TELEMETRY, [TELEMETRY_CMD.METADATA]).catch((error) => {
+                clearTimeout(this.newTelemetryQueryTimer);
+                this.newTelemetryQueryTimer = undefined;
+                this.newTelemetryQueryResolve = undefined;
+                this.newTelemetryQueryPromise = undefined;
+                reject(error);
+            });
+        });
+        return this.newTelemetryQueryPromise;
+    }
+
+    private emitNewTelemetry() {
+        const state = this.getNewTelemetryState();
+        for (const listener of this.newTelemetryListeners) {
+            listener(state);
+        }
+    }
+
+    private handleNewTelemetry(payload: number[]) {
+        if (!payload.length) return;
+        const type = payload[0];
+        if (type === TELEMETRY_RSP.METADATA) {
+            if (payload.length < 10) return;
+            if (!this.newTelemetryReceiving) {
+                this.newTelemetryMetadata = [];
+                this.newTelemetryValues.clear();
+                this.newTelemetryReceiving = true;
+            }
+            const readString = (offset: number) => {
+                let end = offset;
+                while (end < payload.length && payload[end] !== 0) end++;
+                return {
+                    value: Buffer.from(payload.slice(offset, end)).toString('utf8'),
+                    next: Math.min(end + 1, payload.length),
+                };
+            };
+            const name = readString(10);
+            const unit = readString(name.next);
+            this.newTelemetryMetadata.push({
+                divider: readInt32(payload, 6) || 1,
+                frameId: payload[2],
+                id: payload[1],
+                name: name.value,
+                offset: payload[3],
+                size: payload[5],
+                type: payload[4],
+                unit: unit.value,
+            });
+            return;
+        }
+        if (type === TELEMETRY_RSP.METADATA_END) {
+            this.newTelemetryReceiving = false;
+            ++this.newTelemetryRevision;
+            const metadata = this.newTelemetryMetadata.slice();
+            const resolve = this.newTelemetryQueryResolve;
+            this.newTelemetryQueryResolve = undefined;
+            this.newTelemetryQueryPromise = undefined;
+            if (this.newTelemetryQueryTimer) {
+                clearTimeout(this.newTelemetryQueryTimer);
+                this.newTelemetryQueryTimer = undefined;
+            }
+            this.emitNewTelemetry();
+            if (resolve) resolve(metadata);
+            return;
+        }
+        if (type === TELEMETRY_RSP.VALUES && payload.length >= 2) {
+            const frameId = payload[1];
+            for (const meta of this.newTelemetryMetadata) {
+                if (meta.frameId !== frameId || meta.type > TELEMETRY_TYPE.FLOAT ||
+                    2 + meta.offset + meta.size > payload.length) continue;
+                const value = readTelemetryNumber(payload, 2 + meta.offset, meta.type);
+                if (value !== null) this.newTelemetryValues.set(meta.id, value);
+            }
+            this.emitNewTelemetry();
+        }
     }
 
     /** Current metadata/value snapshot for an open signal-state view. */
@@ -618,6 +789,8 @@ export abstract class MinConnection extends BootloadableConnection {
                 this.handleVMSFrame(data);
             } else if (id === UD3MinIDs.SIGNALS) {
                 this.handleSignalResponse(data);
+            } else if (id === UD3MinIDs.TELEMETRY) {
+                this.handleNewTelemetry(data);
             } else if (id === UD3MinIDs.MEDIA) {
                 if (data[0] === 0x78) {
                     this.sidConnection.setBusy(true);

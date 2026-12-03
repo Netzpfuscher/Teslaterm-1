@@ -13,6 +13,7 @@ export enum UD3MinIDs {
     EVENT = 40,
     VMS = 43,
     SIGNALS = 45,
+    TELEMETRY = 46,
 }
 
 export const SYNTH_CMD_FLUSH = 0x01;
@@ -44,3 +45,10 @@ export function parseEventInfo(fullMinPacket: number[]) {
 
 export const SIGNAL_CMD = Object.freeze({METADATA: 1, STREAM: 2});
 export const SIGNAL_RSP = Object.freeze({METADATA: 0x80, METADATA_END: 0x81, VALUES: 0x82});
+
+
+export const TELEMETRY_CMD = Object.freeze({METADATA: 1, STREAM: 2});
+export const TELEMETRY_RSP = Object.freeze({METADATA: 0x80, METADATA_END: 0x81, VALUES: 0x82});
+export const TELEMETRY_TYPE = Object.freeze({
+    U8: 0, U16: 1, U32: 2, I8: 3, I16: 4, I32: 5, FLOAT: 6, STRING: 7, BUFFER: 8,
+});
