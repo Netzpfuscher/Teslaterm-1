@@ -241,6 +241,155 @@ function drawPanStrip(ctx: CanvasRenderingContext2D, pans: Array<{ms: number, pa
     }
 }
 
+// Drawing the pan: lane height, and how the mouse maps to the pan. Tall, and snapped to steps, so it doesn't need a
+// precise hand: 128 px for the whole range, values in steps of 4, and a magnet at the centre and both ends
+const PAN_DRAW_H = 128;
+const PAN_DRAW_PAD = 8;
+const PAN_SNAP = 4;
+const PAN_MAGNET = 6;
+// Drawn values at most this often (ms) and only when they change
+const PAN_DRAW_STEP_MS = 25;
+
+function panFromY(y: number, height: number) {
+    return snapPan((y - PAN_DRAW_PAD) / (height - 2 * PAN_DRAW_PAD) * 127);
+}
+
+function snapPan(raw: number) {
+    const clamped = Math.max(0, Math.min(127, raw));
+    if (Math.abs(clamped - 64) <= PAN_MAGNET) {
+        return 64;
+    } else if (clamped <= PAN_MAGNET) {
+        return 0;
+    } else if (clamped >= 127 - PAN_MAGNET) {
+        return 127;
+    }
+    return Math.max(0, Math.min(127, Math.round(clamped / PAN_SNAP) * PAN_SNAP));
+}
+
+/**
+ * A track's pan as a tall curve to draw on (top: left, bottom: right). Dragging paints the pan over the time it covers;
+ * releasing writes it into the file (onDrawn). Only while the song is stopped.
+ */
+export function PanDrawLane(props: {
+    timeline: SongTimeline, channel: number, view: TrackViewWindow, filePan: number, enabled: boolean,
+    onDrawn: (fromMs: number, toMs: number, points: Array<{ms: number, pan: number}>) => any,
+}) {
+    const theme = useThemeKey();
+    const {timeline, channel, view} = props;
+    const pans = timeline.pans?.[channel] ?? [{ms: 0, pan: props.filePan}];
+    // The stroke being drawn: ms -> pan
+    const stroke = useRef<Map<number, number>>(undefined);
+    const last = useRef<{ms: number, pan: number}>(undefined);
+    const [version, redraw] = useState(0);
+    const ref = useCanvas((ctx, width, height) => {
+        const element = ref.current;
+        const text = resolveColor(element, 'var(--tt-muted)');
+        const line = resolveColor(element, 'var(--tt-border)');
+        const yOf = (pan: number) => PAN_DRAW_PAD + pan / 127 * (height - 2 * PAN_DRAW_PAD);
+        const xOf = (ms: number) => (ms - view.startMs) / view.lengthMs * width;
+        drawBarLines(ctx, timeline, view, width, height, line);
+        // Guides: left, centre, right
+        ctx.fillStyle = line;
+        for (const pan of [0, 32, 64, 96, 127]) {
+            ctx.fillRect(0, Math.round(yOf(pan)), width, pan === 64 ? 2 : 1);
+        }
+        ctx.fillStyle = text;
+        ctx.font = '10px sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('L', 4, yOf(0) + 6);
+        ctx.fillText('C', 4, yOf(64) - 7);
+        ctx.fillText('R', 4, yOf(127) - 6);
+        // The pan as a step curve, coloured by side
+        const curve = (list: Array<{ms: number, pan: number}>, alpha: number) => {
+            ctx.globalAlpha = alpha;
+            list.forEach((p, i) => {
+                const until = i + 1 < list.length ? list[i + 1].ms : view.startMs + view.lengthMs;
+                const x0 = Math.max(0, xOf(p.ms));
+                const x1 = Math.min(width, xOf(until));
+                if (x1 < 0 || x0 > width) {
+                    return;
+                }
+                ctx.fillStyle = panColor(p.pan);
+                ctx.fillRect(x0, yOf(p.pan) - 2, Math.max(1, x1 - x0), 4);
+            });
+            ctx.globalAlpha = 1;
+        };
+        const drawn = stroke.current;
+        if (drawn && drawn.size > 0) {
+            const keys = [...drawn.keys()].sort((a, b) => a - b);
+            const from = keys[0];
+            const to = keys[keys.length - 1];
+            curve(pans.filter((p) => p.ms < from || p.ms > to), 0.35);
+            curve(keys.map((ms) => ({ms, pan: drawn.get(ms)})), 1);
+        } else {
+            curve(pans, 1);
+        }
+    }, [timeline, channel, view.startMs, view.lengthMs, theme, props.filePan, version]);
+    const at = (ev: React.PointerEvent<HTMLCanvasElement>) => {
+        const rect = ev.currentTarget.getBoundingClientRect();
+        const ms = view.startMs + (ev.clientX - rect.left) / rect.width * view.lengthMs;
+        return {ms: Math.max(0, Math.round(ms)), pan: panFromY(ev.clientY - rect.top, rect.height)};
+    };
+    const paint = (point: {ms: number, pan: number}) => {
+        const drawn = stroke.current;
+        const previous = last.current ?? point;
+        // Fill the time between two mouse events, so a fast drag leaves no gaps
+        const from = Math.min(previous.ms, point.ms);
+        const to = Math.max(previous.ms, point.ms);
+        for (const ms of [...drawn.keys()]) {
+            if (ms >= from && ms <= to) {
+                drawn.delete(ms);
+            }
+        }
+        for (let ms = from; ms <= to; ms += PAN_DRAW_STEP_MS) {
+            const t = previous.ms === point.ms ? 1 : (ms - previous.ms) / (point.ms - previous.ms);
+            drawn.set(ms, snapPan(previous.pan + (point.pan - previous.pan) * t));
+        }
+        drawn.set(point.ms, point.pan);
+        last.current = point;
+        redraw((n) => n + 1);
+    };
+    return <canvas
+        ref={ref}
+        className={'tt-lane tt-lane-draw' + (props.enabled ? '' : ' tt-lane-draw-off')}
+        style={{height: PAN_DRAW_H}}
+        onPointerDown={(ev) => {
+            if (!props.enabled || ev.button !== 0) {
+                return;
+            }
+            ev.stopPropagation();
+            ev.currentTarget.setPointerCapture(ev.pointerId);
+            stroke.current = new Map();
+            last.current = undefined;
+            paint(at(ev));
+        }}
+        onPointerMove={(ev) => {
+            if (stroke.current) {
+                paint(at(ev));
+            }
+        }}
+        onPointerUp={() => {
+            const drawn = stroke.current;
+            stroke.current = undefined;
+            last.current = undefined;
+            if (!drawn || drawn.size === 0) {
+                return;
+            }
+            const keys = [...drawn.keys()].sort((a, b) => a - b);
+            // Only where the value changes
+            const points: Array<{ms: number, pan: number}> = [];
+            for (const ms of keys) {
+                const pan = drawn.get(ms);
+                if (points.length === 0 || points[points.length - 1].pan !== pan) {
+                    points.push({ms, pan});
+                }
+            }
+            props.onDrawn(keys[0], keys[keys.length - 1] + PAN_DRAW_STEP_MS, points);
+            redraw((n) => n + 1);
+        }}
+    />;
+}
+
 // SID notes with noise (voice lanes and the noise lane): differs from every coil colour, in both themes
 const NOISE_COLOR = 'var(--tt-text)';
 

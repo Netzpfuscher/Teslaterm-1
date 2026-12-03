@@ -7,6 +7,7 @@ import {MidiEditRequest, MidiEditState} from "../../common/MidiEditTypes";
 import {ipcs, MainIPC} from "../ipc/IPCProvider";
 import {mainWindow} from "../main_electron";
 import {refusedInShowMode} from "../ShowMode";
+import {armedPanChannels, setPanRecordArmed, takeFinishedPanStretches} from "./PanRecorder";
 import {media_state} from "../media/media_player";
 import {getDefaultVolumes, getUIConfig, setSongSustainOff} from "../UIConfigHandler";
 import {getMixer} from "../connection/connection";
@@ -18,6 +19,7 @@ import {
     currentMidiFile,
     currentSongForSaving,
     currentTempoMap,
+    filePanAt,
     getUnsavedMidiSettings,
     redoMidiEdit,
     replaceCurrentMidiData,
@@ -31,6 +33,7 @@ import {
     splitChannel,
     limitVoices,
     removeProgramChanges,
+    replacePanRange,
     setProgramChangeAt,
     simplifyChords,
     transposeChannel,
@@ -44,6 +47,7 @@ import {
 
 const SUSTAIN_CC = 64;
 const STATE_CHECK_MS = 1000;
+const PAN_WRITE_CHECK_MS = 300;
 
 let processIPC: MainIPC;
 let sentState = '';
@@ -58,6 +62,7 @@ export function editState(): MidiEditState {
         available,
         canRedo: available && canRedoMidiEdit(),
         canUndo: available && canUndoMidiEdit(),
+        panRecord: available ? armedPanChannels() : [],
         sustainOff: available ? getDefaultVolumes(media_state.settingsKey).sustainOff || [] : [],
         unsaved: available && getUnsavedMidiSettings() !== undefined,
     };
@@ -91,6 +96,26 @@ function editData(edit: (data: typeof currentMidiFile) => string | undefined) {
     replaceCurrentMidiData(copy);
     if (message) {
         toast(message);
+    }
+}
+
+/** Pan recorded during playback (PanRecorder.ts) into the file, once the song is stopped: one undo step */
+function writeRecordedPan() {
+    const stretches = takeFinishedPanStretches();
+    if (stretches.length === 0 || !currentMidiFile || media_state.type !== MediaFileType.midi) {
+        return;
+    }
+    let written = 0;
+    editData((data) => {
+        for (const s of stretches) {
+            written += replacePanRange(data, s.channel, msToTick(s.fromMs), msToTick(s.toMs),
+                s.points.map((p) => ({pan: p.pan, tick: msToTick(p.ms)})));
+        }
+        return `Pan recorded: ${written} value${written === 1 ? '' : 's'} in ${stretches.length} stretch` +
+            `${stretches.length === 1 ? '' : 'es'} (Undo takes it back)`;
+    });
+    for (const channel of new Set(stretches.map((s) => s.channel))) {
+        getMixer()?.clearPanOverride(channel, filePanAt(channel, media_state.positionMs ?? 0));
     }
 }
 
@@ -216,6 +241,23 @@ async function handle(request: MidiEditRequest) {
                 await playMidiMessage(buildControllerMessage(SUSTAIN_CC, 0, request.channel));
             }
             break;
+        case 'panRange': {
+            const {channel} = request;
+            let written = 0;
+            editData((data) => {
+                written = replacePanRange(data, channel, msToTick(request.fromMs), msToTick(request.toMs),
+                    request.points.map((p) => ({pan: p.pan, tick: msToTick(p.ms)})));
+                return undefined;
+            });
+            if (written > 0) {
+                // The file's pans play now, not a fixed pan of the knob
+                getMixer()?.clearPanOverride(channel, filePanAt(channel, media_state.positionMs ?? 0));
+            }
+            break;
+        }
+        case 'panRecord':
+            setPanRecordArmed(request.channel, request.on);
+            break;
         case 'undo':
             if (media_state.state !== PlayerActivity.idle) {
                 toast('Stop the song first to undo track edits', ToastSeverity.warning);
@@ -255,4 +297,6 @@ export function registerMidiEditIPC(ipc: MainIPC) {
     });
     // Settings changes come from many places: the state is checked regularly (sent only when it changed)
     setInterval(sendEditState, STATE_CHECK_MS);
+    // Recorded pan goes into the file once the song is stopped
+    setInterval(writeRecordedPan, PAN_WRITE_CHECK_MS);
 }

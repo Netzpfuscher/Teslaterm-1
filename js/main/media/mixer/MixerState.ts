@@ -12,7 +12,10 @@ import {getForcedProgram, sendPan, sendProgramChange, sendVolume, setForcedProgr
 import {PAN_CENTRE} from "../../midi/MidiMessages";
 import {notifyPreviewSongChanged, notifyPreviewVolumesChanged} from "../../preview/PreviewState";
 import {getActiveSIDConnection, SidCommand} from "../../sid/ISidConnection";
-import {clearDefaultProgram, updateDefaultPan, updateDefaultProgram, updateDefaultVolumes} from "../../UIConfigHandler";
+import {
+    clearDefaultPan, clearDefaultProgram, updateDefaultPan, updateDefaultProgram, updateDefaultVolumes,
+} from "../../UIConfigHandler";
+import {clearPanRecording, recordPan} from "../../midi/PanRecorder";
 import {isSID, media_state, setSongFinishedHandler} from "../media_player";
 import {NUM_SPECIFIC_FADERS, VolumeMap} from "../VolumeMap";
 import {makeMixer, PhysicalMixer} from "./PhysicalMixer";
@@ -27,6 +30,8 @@ export class MixerState {
     // Pan per channel (CC 10 value): the file's first pan, or the user's (userPans) which then replaces the file's
     private readonly panByVoice = new Map<ChannelID, number>();
     private readonly userPans = new Set<ChannelID>();
+    // The file's first pan per channel (what plays when the user's pan is released)
+    private readonly filePans = new Map<ChannelID, number>();
     private nameByVoice: Map<ChannelID, string> = new Map<ChannelID, string>();
     private readonly volumes: VolumeMap = new VolumeMap();
     // See songSettingsApplied
@@ -89,6 +94,7 @@ export class MixerState {
     /** Pan values from the loaded file (first CC 10 per channel); channels the user panned keep the user's value */
     public setFilePans(pans: Map<ChannelID, number>) {
         for (const [channel, pan] of pans) {
+            this.filePans.set(channel, pan);
             if (!this.userPans.has(channel)) {
                 this.panByVoice.set(channel, pan);
             }
@@ -101,12 +107,34 @@ export class MixerState {
         const value = Math.max(0, Math.min(127, Math.round(pan)));
         this.panByVoice.set(channel, value);
         this.userPans.add(channel);
+        // A track armed for "Record pan" while the song plays: recorded into the file, not the track's fixed pan
+        if (save && typeof channel === 'number' && recordPan(channel, value)) {
+            save = false;
+        }
         if (save) {
             updateDefaultPan(media_state.settingsKey, channel, value);
         }
         // Turning the knob sends many values; to the coils at most every 20 ms
         this.panThrottle.run(channel, () => sendPan(channel, value).catch((x) => console.error('Sending pan', x)));
         this.syncFaderStatesToRenderer();
+    }
+
+    /**
+     * The file's own pan plays again (after a recorded stretch, or once the pan changes were written into the file):
+     * `pan` is the file's pan at the play position (else its first one).
+     */
+    public releasePanOverride(channel: ChannelID, pan?: number) {
+        this.userPans.delete(channel);
+        const value = pan ?? this.filePans.get(channel) ?? PAN_CENTRE;
+        this.panByVoice.set(channel, value);
+        this.panThrottle.run(channel, () => sendPan(channel, value).catch((x) => console.error('Sending pan', x)));
+        this.syncFaderStatesToRenderer();
+    }
+
+    /** As releasePanOverride, and the track's saved fixed pan is removed too (the file's pans play from now on) */
+    public clearPanOverride(channel: ChannelID, pan?: number) {
+        clearDefaultPan(media_state.settingsKey, channel);
+        this.releasePanOverride(channel, pan);
     }
 
     /** Pan of a channel (CC 10 value): the user's, the file's or the centre */
@@ -303,6 +331,8 @@ export class MixerState {
 
     public resetBeforeSongLoad() {
         notifyPreviewSongChanged();
+        // "Record pan" belongs to the song that was loaded
+        clearPanRecording();
         this.programByVoice.clear();
         this.panByVoice.clear();
         this.userPans.clear();

@@ -967,6 +967,8 @@
 .tt-track-name { color: var(--tt-text-strong); }
 /* Long names are cut off; the knobs and buttons stay visible (the column can be widened) */
 .tt-track-line > * { flex-shrink: 0; }
+/* Too much in a line (tags, preset): cut off, never over the knobs next to it */
+.tt-track-info { overflow: hidden; }
 
 .tt-track-line > .tt-track-name {
     flex-shrink: 1;
@@ -2091,6 +2093,13 @@
 }
 
 /* Not playing: click or drag over the lanes to move the song position */
+/* Drawing the pan on a lane (taller, see TrackView.PanDrawLane) */
+.tt-lane.tt-lane-draw { cursor: crosshair; touch-action: none; }
+.tt-lane.tt-lane-draw-off { cursor: not-allowed; opacity: 0.6; }
+button.tt-track-flag { border: 0; cursor: pointer; }
+.tt-track-flag-rec { color: var(--tt-on-status); background: var(--tt-live); }
+.tt-track-flag-draw { color: var(--tt-on-accent); background: var(--tt-accent); }
+
 /* Lanes of tracks with pan changes: a little higher, for the pan strip under the notes */
 .tt-lane.tt-lane-pan { height: 44px; }
 

@@ -22,7 +22,8 @@ import {
 import {formatTime, isPaused, isPlaying, positionNow, ScreenModel, useTicker} from "../ScreenModel";
 import {SeekBar} from "./SeekBar";
 import {
-    BarRuler, clampWindow, CueLine, defaultWindow, NoiseLane, NoteLane, Playhead, TrackViewWindow, ZoomBar, zoomWindow,
+    BarRuler, clampWindow, CueLine, defaultWindow, NoiseLane, NoteLane, PanDrawLane, Playhead, TrackViewWindow, ZoomBar,
+    zoomWindow,
 } from "./TrackView";
 import {isTyping} from "../MainScreen";
 import {setSurfaceScrubStep, useSurfaceScroll, useSurfaceZoom} from "../SurfaceBridge";
@@ -658,9 +659,12 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
     // The file changes this track's pan during the song (strip under its notes); the knob replaces those changes
     const panChanges = midiChannel !== undefined ? (model.timeline?.pans?.[midiChannel]?.length ?? 1) - 1 : 0;
     const [panConfirm, askPan] = useConfirm();
+    // Drawing the pan on the lane; "Record pan" armed (the knob's movements go into the file while playing)
+    const [drawPan, setDrawPan] = useState(false);
+    const panArmed = midiChannel !== undefined && editState.panRecord.includes(midiChannel);
     const setPan = (value: number) => {
         const key = `${model.media.title}:${midiChannel}`;
-        if (panChanges === 0 || panOverwriteConfirmed.has(key)) {
+        if (panChanges === 0 || panArmed || panOverwriteConfirmed.has(key)) {
             actions.setPan(track.id as number, value);
         } else if (!panQuestionOpen) {
             panQuestionOpen = true;
@@ -714,7 +718,14 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
         }
         setMenu({atMs, channel: midiChannel, pxPerMs, x: ev.clientX, y: ev.clientY});
     };
-    const lane = props.view && model.timeline && typeof track.id === 'number' ? <NoteLane
+    const lane = drawPan && midiChannel !== undefined && props.view && model.timeline ? <PanDrawLane
+        timeline={model.timeline}
+        channel={midiChannel}
+        view={props.view}
+        filePan={track.pan ?? 64}
+        enabled={stopped && !model.showMode}
+        onDrawn={(fromMs, toMs, points) => sendMidiEdit({channel: midiChannel, fromMs, kind: 'panRange', points, toMs})}
+    /> : props.view && model.timeline && typeof track.id === 'number' ? <NoteLane
         timeline={model.timeline}
         channel={track.id}
         view={props.view}
@@ -727,7 +738,7 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
     return <div className={'tt-track' + (audible || noise ? '' : ' tt-track-silent') + (lane ? ' tt-track-with-lane' : '') +
         (menu ? ' tt-track-menu-open' : '')} onContextMenu={openMenu}>
         {menu && <TrackToolsMenu model={model} at={menu} pxPerMs={menu.pxPerMs} currentProgram={shownProgram}
-            close={() => setMenu(undefined)}/>}
+            close={() => setMenu(undefined)} onDrawPan={() => setDrawPan(true)}/>}
         <div className={'tt-track-main'}>
         <div className={'tt-track-buttons'}>
             <Hint hint={noise ? 'The noise channel can only be turned down (Hypervoice has its own row below)' :
@@ -759,7 +770,21 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
                 {!noise && !live && <span className={'tt-track-sub'}>
                     {props.isSid ? 'SID voice' : `Channel ${(track.id as number) + 1}`}
                 </span>}
-                {panChanges > 0 && <Hint hint={`The file changes this track's pan ${panChanges} time` +
+                {panArmed && <Hint hint={'Record pan is on: while the song plays, turning this track\'s Pan knob ' +
+                    '(or its X-Touch encoder) is recorded into the file, written when you stop. Click to switch it off.'}>
+                    <button type={'button'} className={'tt-track-flag tt-track-flag-rec'}
+                        onClick={() => sendMidiEdit({channel: midiChannel, kind: 'panRecord', on: false})}>
+                        <Icon name={'record-fill'}/> Rec pan
+                    </button>
+                </Hint>}
+                {drawPan && <Hint hint={'Drag over the tall lane to draw the pan (top left, centre line, bottom ' +
+                    'right; it snaps to steps). Only while the song is stopped. Click to finish drawing.'}>
+                    <button type={'button'} className={'tt-track-flag tt-track-flag-draw'}
+                        onClick={() => setDrawPan(false)}>
+                        <Icon name={'pencil'}/> Done drawing
+                    </button>
+                </Hint>}
+                {panChanges > 0 && !drawPan && <Hint hint={`The file changes this track's pan ${panChanges} time` +
                     `${panChanges === 1 ? '' : 's'} during the song: the strip under its notes shows it (blue left, ` +
                     'grey centre, orange right). Turning the Pan knob replaces them with one fixed pan.'}>
                     <span className={'tt-track-flag'}>Pan changes</span>
@@ -999,7 +1024,9 @@ function TrackList(props: MusicPanelProps) {
         ref={container}
         style={{'--tt-track-head-w': `${headWidth}px`} as React.CSSProperties}
         onPointerDown={(ev) => {
-            if (!canScrub || ev.button !== 0 || !(ev.target as Element).closest('.tt-lane, .tt-ruler')) {
+            // Not on a lane that is drawing the pan (that one takes the mouse itself)
+            if (!canScrub || ev.button !== 0 || !(ev.target as Element).closest('.tt-lane, .tt-ruler') ||
+                (ev.target as Element).closest('.tt-lane-draw')) {
                 return;
             }
             ev.currentTarget.setPointerCapture(ev.pointerId);

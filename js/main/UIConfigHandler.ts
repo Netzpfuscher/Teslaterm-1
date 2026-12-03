@@ -333,6 +333,20 @@ export function updateDefaultPan(mediaFile: string, channel: ChannelID, pan: num
     configDirty = true;
 }
 
+/** A channel's fixed pan (set with the knob) is removed from the song settings: the file's pans play again */
+export function clearDefaultPan(mediaFile: string, channel: ChannelID) {
+    const pans = mediaFile ? getDefaultVolumes(mediaFile).channelPans : undefined;
+    if (!pans || typeof pans[channel as number] !== 'number') {
+        return;
+    }
+    ++songSettingsEdits;
+    const newDefaults: SavedMixerState = {...getDefaultVolumes(mediaFile)};
+    newDefaults.channelPans = [...pans];
+    delete newDefaults.channelPans[channel as number];
+    uiConfig.mixerStateBySong[mediaFile] = newDefaults;
+    configDirty = true;
+}
+
 /** Sustain pedal (CC 64) of a MIDI channel ignored or not */
 export function setSongSustainOff(mediaFile: string, channel: number, off: boolean) {
     if (!mediaFile) {
