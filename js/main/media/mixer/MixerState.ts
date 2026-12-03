@@ -29,6 +29,8 @@ export class MixerState {
     private readonly userPans = new Set<ChannelID>();
     private nameByVoice: Map<ChannelID, string> = new Map<ChannelID, string>();
     private readonly volumes: VolumeMap = new VolumeMap();
+    // See songSettingsApplied
+    private songLoads = 0;
     private currentLayer: MixerLayer = 'coilMaster';
     private readonly changedVolumes = new Map<VolumeChannel, Set<CoilID>>();
     private readonly playlist = new Playlist();
@@ -404,7 +406,13 @@ export class MixerState {
                 tracks.push(trackFor('sidSpecial', 'Noise'));
             }
         }
-        return {coils, master: this.volumes.getVolumeSetting({}), tracks};
+        return {coils, master: this.volumes.getVolumeSetting({}), songLoad: this.songLoads, tracks};
+    }
+
+    /** A song's mixer settings (tracks, mutes, programs) are all applied now (media_player.applyMixerState) */
+    public songSettingsApplied() {
+        ++this.songLoads;
+        this.sendFullState();
     }
 
     private markForUpdate(changedKey: VolumeKey) {

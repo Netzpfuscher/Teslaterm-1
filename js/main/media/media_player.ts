@@ -82,6 +82,7 @@ function applyMixerState(state: LoadedMixerState) {
             }
         }
     });
+    mixer.songSettingsApplied();
 }
 
 async function doPrecount() {

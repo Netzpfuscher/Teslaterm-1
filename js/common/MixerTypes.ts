@@ -29,6 +29,9 @@ export interface MixerSnapshot {
     master: VolumeSetting;
     coils: {[coil: number]: VolumeSetting};
     tracks: TrackInfo[];
+    // Counts the songs whose mixer settings were applied completely: the screen takes a song's track mutes from the
+    // snapshot this changes in (an earlier one can still hold the previous song's tracks)
+    songLoad?: number;
 }
 
 export type MixerLayer = CoilID | 'coilMaster' | 'voiceMaster';
