@@ -32,7 +32,9 @@ export function VMSSyncDialog() {
             </Modal.Header>
             <Modal.Body>
                 <p>
-                    {current.known ?
+                    {current.empty ?
+                        `${current.coilName} holds no VMS presets (its memory was erased, e.g. by a firmware update).` :
+                        current.known ?
                         `${current.coilName} has other VMS presets than Teslaterm ("${current.vmsName}"): the presets ` +
                         'changed since Teslaterm last sent them to it.' :
                         `Teslaterm hasn't sent its VMS presets ("${current.vmsName}") to ${current.coilName} from this ` +

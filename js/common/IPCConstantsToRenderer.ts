@@ -317,6 +317,8 @@ export interface VMSSyncQuestion {
     vmsName: string;
     // Teslaterm sent presets to this coil before (they differ from the current ones); false: never sent from here
     known: boolean;
+    // The coil's readback has no blocks at all (memory erased, e.g. after a reflash)
+    empty?: boolean;
 }
 
 /** The quick settings tab of a coil */

@@ -16,7 +16,7 @@ import {mainWindow} from "../main_electron";
 import {previewRouter} from "../preview/PreviewRouter";
 import {getUIConfig, getVMSSentHash, setUIConfig, setVMSSentHash} from "../UIConfigHandler";
 import {sendBlocks} from "./VMSWireSerializer";
-import {parseVMSFrames} from "../../common/vms/VMSWireParser";
+import {countVMSBlockFrames, parseVMSFrames} from "../../common/vms/VMSWireParser";
 
 /*
  * The VMS presets of this Teslaterm session (docs 04). Teslaterm starts with the file chosen in the advanced options
@@ -325,11 +325,35 @@ export function coilDisconnected(coil: CoilID) {
 export function checkCoilVMS(coil: CoilID) {
     // Keep the editor's coil dropdowns current when a coil connects
     sendSessionState();
-    const name = getOptionalUD3Connection(coil)?.getUDName();
-    if (!name || getVMSSentHash(name) === wireHash(session.programs)) {
+    const connection = getOptionalUD3Connection(coil);
+    const name = connection?.getUDName();
+    if (!name) {
         return;
     }
-    ipcs.misc.askVMSSync({coil, coilName: name, known: getVMSSentHash(name) !== undefined, vmsName: session.name});
+    if (getVMSSentHash(name) !== wireHash(session.programs)) {
+        ipcs.misc.askVMSSync({coil, coilName: name, known: getVMSSentHash(name) !== undefined, vmsName: session.name});
+        return;
+    }
+    // The hash only says what Teslaterm last sent to this UD3: its memory may have been erased since (reflash)
+    void checkCoilVMSEmpty(coil, connection, name);
+}
+
+/** Reads the coil's presets back (MIN) and asks to send them if it holds no blocks at all */
+async function checkCoilVMSEmpty(coil: CoilID, connection: ReturnType<typeof getOptionalUD3Connection>, name: string) {
+    if (connection.getProtocolVersion() < 3.0) {
+        return;
+    }
+    let blocks: number;
+    try {
+        blocks = countVMSBlockFrames(await connection.readVMSFrames());
+    } catch (e) {
+        // No readback (plain serial, older firmware) or one already running: keep trusting the hash
+        console.log('VMS readback on connect not possible for', name, e);
+        return;
+    }
+    if (blocks === 0 && getOptionalUD3Connection(coil) === connection) {
+        ipcs.misc.askVMSSync({coil, coilName: name, empty: true, known: true, vmsName: session.name});
+    }
 }
 
 export async function answerVMSSync(coil: CoilID, send: boolean) {

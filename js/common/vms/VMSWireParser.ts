@@ -213,6 +213,11 @@ function collectBlocks(start: number, blocks: Map<number, Block>): Block[] {
 }
 
 /** Parse a complete readback stream into editor presets. */
+/** Number of blocks in a readback (0: the coil's VMS memory is empty) */
+export function countVMSBlockFrames(frames: Buffer[]) {
+    return frames.filter((frame) => frame.length > 0 && frame[0] === PACKET_BLOCK).length;
+}
+
 export function parseVMSFrames(frames: Buffer[]): FullVMSData {
     const blocks = new Map<number, Block>();
     const maps: WireMap[] = [];
