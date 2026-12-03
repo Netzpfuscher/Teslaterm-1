@@ -55,8 +55,16 @@ export interface SharedOutput {
  * currentTime - performance.now() is largest and closest to the truth: the offset follows that maximum, and falls back
  * slowly so drift between the clocks is followed too.
  */
-const clockOffsets = new WeakMap<BaseAudioContext, {offset: number, at: number}>();
+const clockOffsets = new WeakMap<BaseAudioContext, {offset: number, at: number, resetAt?: number}>();
 const OFFSET_DECAY_PER_S = 0.002;
+// A sample this far below the tracked offset isn't the step of the audio callback (about 10 ms): the audio clock stood
+// still while the page clock went on (output suspended after a long pause, audio device trouble). Then the mapping
+// jumps to the sample and follows falling samples quickly for a while (the clock may still be standing), then it
+// tracks the maximum again. Following such a jump with the slow decay took over an hour for 10 s, and everything
+// played that much late
+const OFFSET_JUMP_S = 0.03;
+const OFFSET_SETTLE_S = 0.5;
+const OFFSET_FAST_DECAY_PER_S = 1;
 
 function audioClockOffset(context: BaseAudioContext) {
     const now = performance.now() / 1000;
@@ -68,11 +76,18 @@ function audioClockOffset(context: BaseAudioContext) {
             audioClockOffset(context), 3);
     }
     let offset = sample;
+    let resetAt = known?.resetAt;
     if (known) {
-        const decayed = known.offset - (now - known.at) * OFFSET_DECAY_PER_S;
-        offset = Math.max(sample, decayed);
+        const settling = resetAt !== undefined && now - resetAt < OFFSET_SETTLE_S;
+        const decay = settling ? OFFSET_FAST_DECAY_PER_S : OFFSET_DECAY_PER_S;
+        const decayed = known.offset - (now - known.at) * decay;
+        if (sample < decayed - OFFSET_JUMP_S) {
+            resetAt = now;
+        } else {
+            offset = Math.max(sample, decayed);
+        }
     }
-    clockOffsets.set(context, {at: now, offset});
+    clockOffsets.set(context, {at: now, offset, resetAt});
     return offset;
 }
 
