@@ -2091,6 +2091,9 @@
 }
 
 /* Not playing: click or drag over the lanes to move the song position */
+/* Lanes of tracks with pan changes: a little higher, for the pan strip under the notes */
+.tt-lane.tt-lane-pan { height: 44px; }
+
 .tt-tracks-scrub .tt-lane,
 .tt-tracks-scrub .tt-ruler { cursor: col-resize; }
 .tt-tracks-scrub { touch-action: none; }

@@ -630,6 +630,11 @@ function PcChip(props: {model: ScreenModel}) {
     </span>;
 }
 
+// Tracks (song title and channel) whose file pan changes the user agreed to overwrite with the knob: asked once each
+const panOverwriteConfirmed = new Set<string>();
+// The question is open (the knob keeps sending values while it is dragged)
+let panQuestionOpen = false;
+
 function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, view?: TrackViewWindow}) {
     const {track, model} = props;
     const config = useContext(UIConfigContext);
@@ -650,6 +655,32 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
     const activeChange = midiChannel !== undefined ?
         programChangeAt(model.timeline, midiChannel, positionNow(model.media) ?? 0) : undefined;
     const programChanges = midiChannel !== undefined ? model.timeline?.programs?.[midiChannel]?.length ?? 0 : 0;
+    // The file changes this track's pan during the song (strip under its notes); the knob replaces those changes
+    const panChanges = midiChannel !== undefined ? (model.timeline?.pans?.[midiChannel]?.length ?? 1) - 1 : 0;
+    const [panConfirm, askPan] = useConfirm();
+    const setPan = (value: number) => {
+        const key = `${model.media.title}:${midiChannel}`;
+        if (panChanges === 0 || panOverwriteConfirmed.has(key)) {
+            actions.setPan(track.id as number, value);
+        } else if (!panQuestionOpen) {
+            panQuestionOpen = true;
+            askPan({
+                body: <>
+                    <p>{track.name} changes its pan {panChanges} time{panChanges === 1 ? '' : 's'} in the file (the
+                        coloured strip under its notes: blue left, orange right).</p>
+                    <p>Turning the knob replaces all of them with one fixed pan for the whole song.</p>
+                </>,
+                confirmLabel: 'Overwrite the pan changes',
+                title: 'Overwrite all existing pan data?',
+            }).then((ok) => {
+                panQuestionOpen = false;
+                if (ok) {
+                    panOverwriteConfirmed.add(key);
+                    actions.setPan(track.id as number, value);
+                }
+            });
+        }
+    };
     const shownProgram = activeChange ? activeChange.program : track.program;
     const pickProgram = (program: number) => {
         if (!activeChange) {
@@ -728,6 +759,11 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
                 {!noise && !live && <span className={'tt-track-sub'}>
                     {props.isSid ? 'SID voice' : `Channel ${(track.id as number) + 1}`}
                 </span>}
+                {panChanges > 0 && <Hint hint={`The file changes this track's pan ${panChanges} time` +
+                    `${panChanges === 1 ? '' : 's'} during the song: the strip under its notes shows it (blue left, ` +
+                    'grey centre, orange right). Turning the Pan knob replaces them with one fixed pan.'}>
+                    <span className={'tt-track-flag'}>Pan changes</span>
+                </Hint>}
                 {midiChannel !== undefined && editState.sustainOff.includes(midiChannel) &&
                     <Hint hint={'The sustain pedal of this track is ignored (right-click the track to change it)'}>
                         <span className={'tt-track-flag'}>No sustain</span>
@@ -758,8 +794,9 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
             format={(v) => v === 0 ? 'C' : (v < 0 ? 'L' : 'R') + Math.abs(v)}
             hint={'Pan (MIDI CC 10, from the file). Each UD3 plays the pan against its stereo position. ' +
                 'Drag up or down, double-click centres it.'}
-            onChange={(v) => actions.setPan(track.id as number, v + 64)}
+            onChange={(v) => setPan(v + 64)}
         />}
+        {panConfirm}
         <Knob
             value={track.volume.volumePercent}
             defaultValue={100}

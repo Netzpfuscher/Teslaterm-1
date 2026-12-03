@@ -128,6 +128,26 @@ export class TempoMap {
             }
         }
         Object.values(programs).forEach((list) => list.sort((a, b) => a.ms - b.ms));
+        // Pan changes (CC 10): only channels whose pan really changes during the song
+        const allPans: {[channel: number]: Array<{ms: number, pan: number}>} = {};
+        for (const track of data.tracks) {
+            let tick = 0;
+            for (const event of track) {
+                tick += event.deltaTime;
+                if (event.type === 'controller' && event.controllerType === 10) {
+                    (allPans[event.channel] ||= []).push({ms: this.tickToMs(tick), pan: event.value});
+                }
+            }
+        }
+        const pans: {[channel: number]: Array<{ms: number, pan: number}>} = {};
+        for (const [channel, list] of Object.entries(allPans)) {
+            list.sort((a, b) => a.ms - b.ms);
+            // Repeated values don't change anything
+            const changes = list.filter((p, i) => i === 0 || p.pan !== list[i - 1].pan);
+            if (changes.length > 1) {
+                pans[Number(channel)] = changes;
+            }
+        }
         const trackCounts: {[channel: number]: number} = {};
         for (const track of data.tracks) {
             const channels = new Set<number>();
@@ -147,6 +167,7 @@ export class TempoMap {
             bars: this.barTicks().map((t) => this.tickToMs(t)),
             durationMs: this.durationMs,
             notes,
+            pans,
             programs,
             trackCounts,
             tempos: this.segments.map((s) => ({bpm: 60_000_000 / s.usPerQuarter, ms: s.ms})),

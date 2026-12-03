@@ -138,8 +138,14 @@ export function NoteLane(props: NoteLaneProps) {
     const theme = useThemeKey();
     const {timeline, channel, view, colors} = props;
     const notes = timeline.notes[channel] || [];
-    const ref = useCanvas((ctx, width, height) => {
+    const pans = timeline.pans?.[channel];
+    const ref = useCanvas((ctx, width, fullHeight) => {
         const element = ref.current;
+        // Pan changes: a strip under the notes, the notes get the rest of the lane
+        const height = pans ? fullHeight - PAN_STRIP_H - 1 : fullHeight;
+        if (pans) {
+            drawPanStrip(ctx, pans, view, width, fullHeight, resolveColor(element, 'var(--tt-text)'));
+        }
         drawBarLines(ctx, timeline, view, width, height, resolveColor(element, 'var(--tt-border)'));
         drawProgramChanges(ctx, timeline.programs?.[channel] || [], view, width, height,
             resolveColor(element, 'var(--tt-accent-text)'));
@@ -190,7 +196,49 @@ export function NoteLane(props: NoteLaneProps) {
             }
         }
     }, [timeline, channel, view.startMs, view.lengthMs, colors.join(), theme]);
-    return <canvas ref={ref} className={'tt-lane'} aria-hidden={true}/>;
+    return <canvas ref={ref} className={'tt-lane' + (pans ? ' tt-lane-pan' : '')} aria-hidden={true}/>;
+}
+
+const PAN_STRIP_H = 5;
+
+/** Colour of a pan value: blue on the left, grey in the centre, orange on the right (the same in both themes) */
+export function panColor(pan: number) {
+    const side = (pan - 64) / 63.5;
+    const hue = side < 0 ? 212 : 28;
+    return `hsl(${hue}, ${Math.round(Math.min(1, Math.abs(side)) * 85)}%, 52%)`;
+}
+
+/** The pan of a track over time at the bottom of its lane, with a tick at every change */
+function drawPanStrip(ctx: CanvasRenderingContext2D, pans: Array<{ms: number, pan: number}>, view: TrackViewWindow,
+                      width: number, height: number, tickColor: string) {
+    const end = view.startMs + view.lengthMs;
+    const x = (ms: number) => (ms - view.startMs) / view.lengthMs * width;
+    const y = height - PAN_STRIP_H;
+    let changesShown = 0;
+    pans.forEach((p, i) => {
+        const until = i + 1 < pans.length ? pans[i + 1].ms : Number.POSITIVE_INFINITY;
+        if (until < view.startMs || p.ms > end) {
+            return;
+        }
+        const from = Math.max(0, x(p.ms));
+        const to = Math.min(width, x(Math.min(until, end)));
+        ctx.fillStyle = panColor(p.pan);
+        ctx.fillRect(from, y, Math.max(1, to - from), PAN_STRIP_H);
+        if (i > 0 && p.ms >= view.startMs) {
+            ++changesShown;
+        }
+    });
+    // Ticks at the changes, as long as they don't run into each other
+    if (changesShown > 0 && width / changesShown >= 6) {
+        ctx.fillStyle = tickColor;
+        ctx.globalAlpha = 0.6;
+        pans.forEach((p, i) => {
+            if (i > 0 && p.ms >= view.startMs && p.ms <= end) {
+                ctx.fillRect(Math.round(x(p.ms)), y - 3, 1, PAN_STRIP_H + 3);
+            }
+        });
+        ctx.globalAlpha = 1;
+    }
 }
 
 // SID notes with noise (voice lanes and the noise lane): differs from every coil colour, in both themes
