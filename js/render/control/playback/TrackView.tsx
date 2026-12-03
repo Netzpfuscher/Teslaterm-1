@@ -3,7 +3,7 @@ import {MediaState} from "../../../common/IPCConstantsToRenderer";
 import {barAt, barStartMs, NOTE_FIELDS, SongTimeline} from "../../../common/SongTimeline";
 import {Hint, Icon} from "../../TTWidgets";
 import {actions} from "../Actions";
-import {isPlaying, positionNow} from "../ScreenModel";
+import {formatTime, isPlaying, positionNow} from "../ScreenModel";
 
 /*
  * DAW-style track view (docs 02, "Track list"): a note lane next to each track, a bar ruler above, a playhead, and a
@@ -198,11 +198,50 @@ export function PanBar(props: {timeline: SongTimeline, channel: number, view: Tr
     const theme = useThemeKey();
     const {timeline, channel, view} = props;
     const pans = timeline.pans?.[channel] || [];
+    // Time and pan under the mouse, for the hover text
+    const [hover, setHover] = useState<string>();
     const ref = useCanvas((ctx, width, height) => {
-        drawPanStrip(ctx, pans, view, width, height, resolveColor(ref.current, 'var(--tt-text)'));
+        const element = ref.current;
+        drawPanStrip(ctx, pans, view, width, height, resolveColor(element, 'var(--tt-text)'));
+        // Label at the left end, on a chip so it can be read over any colour
+        ctx.font = 'bold 9px sans-serif';
+        ctx.textBaseline = 'middle';
+        const labelW = ctx.measureText('PAN').width + 8;
+        ctx.globalAlpha = 0.85;
+        ctx.fillStyle = resolveColor(element, 'var(--tt-sunken)');
+        ctx.fillRect(0, 0, labelW, height);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = resolveColor(element, 'var(--tt-muted)');
+        ctx.fillText('PAN', 4, height / 2 + 0.5);
     }, [timeline, channel, view.startMs, view.lengthMs, theme]);
-    return <canvas ref={ref} className={'tt-panbar'} role={'img'}
-        aria-label={'Pan of this track over time: blue left, grey centre, orange right'}/>;
+    const hint = <>
+        <b>Pan of this track over the song</b> (MIDI CC 10 from the file): blue = left, grey = centre, orange = right;
+        thin lines mark the changes. Each coil plays the pan against its stereo position (coil tab, Quick settings).
+        Right-click the track to record or draw the pan.
+        {hover && <><br/>Here: {hover}</>}
+    </>;
+    return <Hint hint={hint} className={'tt-panbar-anchor'} placement={'bottom'}>
+        <canvas
+            ref={ref}
+            className={'tt-panbar'}
+            role={'img'}
+            aria-label={'Pan of this track over time: blue left, grey centre, orange right'}
+            onMouseMove={(ev) => {
+                const rect = ev.currentTarget.getBoundingClientRect();
+                const ms = view.startMs + (ev.clientX - rect.left) / rect.width * view.lengthMs;
+                let pan = pans[0]?.ms <= ms ? pans[0].pan : 64;
+                for (const p of pans) {
+                    if (p.ms <= ms) {
+                        pan = p.pan;
+                    }
+                }
+                const offset = pan - 64;
+                const where = offset === 0 ? 'centre' : `${Math.abs(offset)} ${offset < 0 ? 'left' : 'right'}`;
+                setHover(`${formatTime(Math.max(0, ms))}, ${where}`);
+            }}
+            onMouseLeave={() => setHover(undefined)}
+        />
+    </Hint>;
 }
 
 /** Colour of a pan value: blue on the left, grey in the centre, orange on the right (the same in both themes) */
