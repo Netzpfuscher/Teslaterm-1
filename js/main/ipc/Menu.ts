@@ -10,7 +10,7 @@ import {
 } from "../../common/IPCConstantsToRenderer";
 import {disconnectFrom, getConnectionState, getOptionalUD3Connection} from "../connection/connection";
 import {getCoilSettings, setCoilSettings} from "../UIConfigHandler";
-import {STEREO_VOLUME_MAX, withStereoDefaults} from "../../common/Stereo";
+import {STEREO_POSITION_MAX, STEREO_POSITION_MIN, STEREO_VOLUME_MAX, withStereoDefaults} from "../../common/Stereo";
 import {sendStereoToUD3} from "../connection/StereoSync";
 import {previewRouter} from "../preview/PreviewRouter";
 import {Idle} from "../connection/state/Idle";
@@ -55,7 +55,7 @@ export class PerCoilMenuIPC {
             const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(v)));
             const stereo = {...withStereoDefaults(getCoilSettings(name).stereo), ...patch};
             setCoilSettings(name, {stereo: {
-                position: clamp(stereo.position, 0, 127),
+                position: clamp(stereo.position, STEREO_POSITION_MIN, STEREO_POSITION_MAX),
                 slope: clamp(stereo.slope, 1, STEREO_VOLUME_MAX),
                 width: clamp(stereo.width, 0, 127),
             }});

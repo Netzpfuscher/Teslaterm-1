@@ -615,6 +615,22 @@ export function clearMidiFile() {
 export let currentTempoMap: TempoMap | undefined;
 let currentTimeline: SongTimeline | undefined;
 
+/** The file's own pan of a channel at a position (undefined if the file doesn't change it during the song) */
+export function filePanAt(channel: number, ms: number): number | undefined {
+    const pans = currentTimeline?.pans?.[channel];
+    if (!pans) {
+        return undefined;
+    }
+    // Before the first pan change the pan is the centre (MIDI's default)
+    let pan = pans[0].ms <= ms ? pans[0].pan : 64;
+    for (const p of pans) {
+        if (p.ms <= ms) {
+            pan = p.pan;
+        }
+    }
+    return pan;
+}
+
 /** The note view of a song that is not a MIDI file (SID) */
 export function setSongTimeline(timeline: SongTimeline | undefined) {
     currentTimeline = timeline;

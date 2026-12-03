@@ -245,14 +245,16 @@ export function MainScreen(props: MainScreenProps) {
 
     // Track mute/solo, reset for every song; seeded from the stored mute state of the song
     const [trackUI, setTrackUIState] = useState(new Map<string, TrackUIState>());
-    const seededSong = useRef<string>(undefined);
+    // The mixer's songLoad the track states were taken from (not the title: the new title arrives before the new
+    // song's tracks, and seeding from the old tracks showed their mutes without applying them)
+    const seededSong = useRef<number>(undefined);
     // What was sent per track: the effective mute (mute or solo of another track, not saved) and the user's own mute
     // (saved as the song's setting). Solo never ends up in the saved settings.
     const sentTrackMute = useRef(new Map<string, boolean>());
     const sentUserMute = useRef(new Map<string, boolean>());
     useEffect(() => {
-        if (seededSong.current !== media.title && mixer.tracks.length > 0) {
-            seededSong.current = media.title;
+        if (mixer.songLoad !== undefined && seededSong.current !== mixer.songLoad) {
+            seededSong.current = mixer.songLoad;
             const seeded = new Map<string, TrackUIState>();
             sentTrackMute.current.clear();
             sentUserMute.current.clear();
@@ -265,7 +267,7 @@ export function MainScreen(props: MainScreenProps) {
             }
             setTrackUIState(seeded);
         }
-    }, [media.title, mixer]);
+    }, [mixer]);
     // Standard view, "Ignore them": unmute all tracks, without saving that as the song's setting
     const ignoreCustomSettings = () => {
         const cleared = new Map<string, TrackUIState>();

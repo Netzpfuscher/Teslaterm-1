@@ -5,7 +5,9 @@ import {processIPC} from "../ipc/IPCProvider";
 import {useIPCListener} from "../TTComponent";
 import {Hint} from "../TTWidgets";
 import {CoilInfo, coilName, isConnected} from "./CoilModel";
-import {DEFAULT_STEREO, STEREO_VOLUME_MAX, StereoSettings, stereoGain} from "../../common/Stereo";
+import {
+    DEFAULT_STEREO, STEREO_POSITION_MAX, STEREO_POSITION_MIN, STEREO_VOLUME_MAX, StereoSettings, stereoGain,
+} from "../../common/Stereo";
 import {CardToolButtons, COMPRESSOR_OPTIONS, DutyCompressorCard, OPTION_DEFAULTS} from "./DutyCompressorCard";
 
 function stereoLabel(position: number) {
@@ -17,7 +19,7 @@ const STEREO_FIELDS: Array<{key: keyof StereoSettings, label: string, hint: stri
     format: (v: number) => string}> = [
     {
         format: stereoLabel, hint: 'Where the coil stands: tracks panned here play at full volume. Double-click centres it.',
-        key: 'position', label: 'Position', max: 127, min: 0,
+        key: 'position', label: 'Position', max: STEREO_POSITION_MAX, min: STEREO_POSITION_MIN,
     },
     {
         format: (v) => `±${v}`,

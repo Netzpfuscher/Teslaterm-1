@@ -72,6 +72,11 @@ export abstract class UD3Connection {
 
     public abstract getUDName(): string | undefined;
 
+    /** Asks the UD3 for its name and ID again (after ud_name was changed); connections without that do nothing */
+    public async requestInfo(): Promise<void> {
+        // Only MIN connections have the info event
+    }
+
     public getCoil() {
         return this.coil;
     }

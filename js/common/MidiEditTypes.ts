@@ -17,6 +17,10 @@ export type MidiEditRequest =
     {kind: 'removeAllPrograms'} |
     // Sets every track's preset to the first one (channel 10 to a drum preset if there is one); a song setting
     {kind: 'resetPresets'} |
+    // Replaces the track's pan changes from fromMs to toMs by these (drawn on the lane); the file's pan continues after
+    {kind: 'panRange', channel: number, fromMs: number, toMs: number, points: Array<{ms: number, pan: number}>} |
+    // "Record pan": while the song plays, the track's pan movements are recorded into the file (main/midi/PanRecorder.ts)
+    {kind: 'panRecord', channel: number, on: boolean} |
     {kind: 'undo'} |
     {kind: 'redo'} |
     {kind: 'save'} |
@@ -27,6 +31,8 @@ export interface MidiEditState {
     available: boolean;
     canUndo: boolean;
     canRedo: boolean;
+    // Tracks armed for "Record pan"
+    panRecord: number[];
     // Settings or notes changed and not saved into the file
     unsaved: boolean;
     // Channels whose sustain pedal is ignored

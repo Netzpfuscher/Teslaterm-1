@@ -781,14 +781,22 @@
     color: var(--tt-text-strong);
 }
 
+/* Takes the room left in the row (cut with "…" when narrow), so the file tools after it stay on the same row */
 .tt-time-info {
-    min-width: 0;
+    flex: 1 1 0;
+    min-width: 90px;
     line-height: 1.5;
     color: var(--tt-muted);
 }
 
+.tt-time-info > div {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .tt-song-title {
-    max-width: 320px;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -959,6 +967,8 @@
 .tt-track-name { color: var(--tt-text-strong); }
 /* Long names are cut off; the knobs and buttons stay visible (the column can be widened) */
 .tt-track-line > * { flex-shrink: 0; }
+/* Too much in a line (tags, preset): cut off, never over the knobs next to it */
+.tt-track-info { overflow: hidden; }
 
 .tt-track-line > .tt-track-name {
     flex-shrink: 1;
@@ -1011,6 +1021,12 @@
     font-size: 10px;
     font-weight: 700;
 }
+
+/* Coil chips of a track that switch the coil on / off (filled = plays there) */
+.tt-coil-toggle { width: 24px; height: 20px; padding: 0; border: 1px solid transparent; cursor: pointer; }
+.tt-coil-toggle:hover { filter: brightness(1.15); }
+.tt-coil-toggle-off { color: var(--tt-muted); background: transparent; border-style: dashed; }
+.tt-coil-toggle:focus-visible { outline: 2px solid var(--tt-accent); outline-offset: 1px; }
 
 .tt-pill-note {
     padding: 1px 7px;
@@ -2077,6 +2093,32 @@
 }
 
 /* Not playing: click or drag over the lanes to move the song position */
+/* Drawing the pan on a lane (taller, see TrackView.PanDrawLane) */
+.tt-lane.tt-lane-draw { cursor: crosshair; touch-action: none; }
+.tt-lane.tt-lane-draw-off { cursor: not-allowed; opacity: 0.6; }
+button.tt-track-flag { border: 0; cursor: pointer; }
+.tt-track-flag-rec { color: var(--tt-on-status); background: var(--tt-live); }
+.tt-track-flag-draw { color: var(--tt-on-accent); background: var(--tt-accent); }
+
+/* Tracks with pan changes: the note lane with a separate pan bar under it */
+.tt-lane-stack { display: flex; flex: 1 1 auto; flex-direction: column; gap: 3px; align-self: center; min-width: 0; }
+.tt-lane-stack > .tt-lane { flex: none; width: 100%; }
+.tt-panbar { display: block; width: 100%; height: 11px; border-radius: 3px; background: var(--tt-sunken); }
+.tt-lane-stack > .tt-panbar-anchor { position: relative; display: block; width: 100%; }
+/* The bar's label sits left of the bar (the bar keeps the time scale of the notes above) */
+.tt-panbar-label {
+    position: absolute;
+    top: 50%;
+    right: calc(100% + 4px);
+    transform: translateY(-50%);
+    color: var(--tt-muted);
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1;
+    pointer-events: none;
+}
+
+.tt-tracks-scrub .tt-panbar,
 .tt-tracks-scrub .tt-lane,
 .tt-tracks-scrub .tt-ruler { cursor: col-resize; }
 .tt-tracks-scrub { touch-action: none; }
@@ -2380,7 +2422,20 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
 .tt-track-menu-row .btn { flex: 1 1 0; }
 .tt-track.tt-track-menu-open { outline: 2px solid var(--tt-accent); outline-offset: -2px; }
 .tt-program.tt-program-changed { border-color: var(--tt-accent); }
-.tt-midi-file-bar { display: flex; align-items: center; gap: 6px; padding: 4px 2px; }
+/* MIDI file tools next to the time (undo, redo / save, save as): a 2 x 2 block as high as the transport buttons, always
+   there so nothing moves */
+.tt-file-tools { display: grid; grid-template-columns: repeat(2, 24px); grid-auto-rows: 23px; gap: 2px; }
+/* The transport buttons' look (.tt-transport-btn), smaller */
+.tt-file-btn {
+    width: 24px;
+    height: 23px;
+    padding: 0;
+    border-radius: 5px;
+    font-size: 13px;
+    line-height: 1;
+}
+.tt-file-btn-accent,
+.tt-file-btn-accent:hover:not(:disabled) { color: var(--tt-on-accent); background: var(--tt-accent); }
 
 /* Show mode button while on, and the note near the close button when closing was refused */
 .tt-bar-btn.tt-show-on { color: var(--tt-accent-text); border-color: var(--tt-accent); }

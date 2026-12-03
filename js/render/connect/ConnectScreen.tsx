@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useState} from "react";
-import {Button} from "react-bootstrap";
+import {Button, Modal} from "react-bootstrap";
 import {
     ConnectionSetup,
     ConnectionTarget,
@@ -9,6 +9,7 @@ import {
     getTargetProblem,
     makeDefaultTarget,
     makeId,
+    sameCoilAs,
     targetsEqual,
 } from "../../common/ConnectionConfig";
 import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
@@ -25,6 +26,9 @@ import {CoilEntry, CoilList, entryDisplayName, findFavourite} from "./CoilList";
 import {Favourites} from "./Favourites";
 import {SetupPicker} from "./SetupPicker";
 import {DeviceSuggestions} from "./TargetForm";
+
+// Opening the coils takes longer than this: the dialog offers to go back
+const OPENING_SLOW_MS = 15_000;
 
 export interface ConnectScreenProps {
     config: SyncedUIConfig;
@@ -123,6 +127,15 @@ export function ConnectScreen(props: ConnectScreenProps) {
                 return `${which}: ${problem.charAt(0).toLowerCase()}${problem.substring(1)}`;
             }
         }
+        // The same UD3 twice: the second connection would fight the first one
+        for (let i = 0; i < entries.length; ++i) {
+            for (let j = 0; j < i; ++j) {
+                const same = sameCoilAs(entries[j].target, entries[i].target);
+                if (same) {
+                    return `Coil ${j + 1} and coil ${i + 1} are the same UD3 (${same}). Remove one or change its address.`;
+                }
+            }
+        }
         return undefined;
     })();
     const activeSetup = config.setups.find((setup) => setup.id === activeSetupId);
@@ -148,10 +161,60 @@ export function ConnectScreen(props: ConnectScreenProps) {
             setSelectedKey(remaining[Math.min(index, remaining.length - 1)]?.key);
         }
     };
+    // Opening the coils: the button is locked and a dialog shows until the main screen appears (this screen goes away)
+    const [opening, setOpening] = useState<{count: number, names: string[], since: number, error?: string}>();
+    const [, tick] = useState(0);
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.connect.connectFailed, (error: string) =>
+        setOpening((old) => old ? {...old, error} : old));
+    useEffect(() => {
+        if (!opening || opening.error) {
+            return;
+        }
+        // For the "takes longer than usual" note
+        const timer = window.setInterval(() => tick((n) => n + 1), 1000);
+        return () => window.clearInterval(timer);
+    }, [opening]);
     const connect = (targets: ConnectionTarget[], advancedOptions: AdvancedOptions) => {
+        if (opening && !opening.error) {
+            // Already opening: a second click (or Enter) would open every coil twice
+            return;
+        }
+        setOpening({count: targets.length, names: targets.map((t) => entryDisplayName(config.favourites, t)),
+            since: Date.now()});
         const request: ConnectRequest = {advanced: advancedOptions, targets};
         processIPC.send(IPC_CONSTANTS_TO_MAIN.connect.connect, request);
     };
+    const slow = opening && !opening.error && Date.now() - opening.since > OPENING_SLOW_MS;
+    const openingDialog = <Modal show={!!opening} centered backdrop={'static'} keyboard={false}>
+        <Modal.Header>
+            <Modal.Title>{opening?.error ? 'Couldn\'t open the coils' :
+                `Opening ${opening?.count === 1 ? 'the coil' : `${opening?.count} coils`}…`}</Modal.Title>
+        </Modal.Header>
+        <Modal.Body>
+            {opening?.error ? <>
+                <p>{opening.error}</p>
+                <p className={'tt-note'}>Check the settings and try again.</p>
+            </> : <>
+                <p><span className={'spinner-border spinner-border-sm'} role={'status'}/> {opening?.names.join(', ')}</p>
+                <p className={'tt-note'}>
+                    The main screen opens as soon as the coils are set up; the connections finish there.
+                </p>
+                {slow && <p className={'tt-note'}>
+                    This takes longer than usual. If nothing happens, go back and check the settings (and that
+                    no other Teslaterm uses the same ports).
+                </p>}
+            </>}
+        </Modal.Body>
+        {(opening?.error || slow) && <Modal.Footer>
+            <Button variant={opening?.error ? 'primary' : 'outline-secondary'} onClick={() => {
+                if (!opening?.error) {
+                    // Gives up: whatever was started is closed, the screen can try again
+                    processIPC.send(IPC_CONSTANTS_TO_MAIN.clearCoils, undefined);
+                }
+                setOpening(undefined);
+            }}>{opening?.error ? 'OK' : 'Back'}</Button>
+        </Modal.Footer>}
+    </Modal>;
 
     // ---- Favourites ----
     const addFavouriteToList = (fav: Favourite) => {
@@ -316,12 +379,13 @@ export function ConnectScreen(props: ConnectScreenProps) {
                         <Button
                             size={'lg'}
                             className={'tt-connect-button'}
-                            disabled={!!firstProblem}
+                            disabled={!!firstProblem || (!!opening && !opening.error)}
                             onClick={() => connect(entries.map((entry) => entry.target), advanced)}
                         >
                             <Icon name={'plug-fill'}/> {connectLabel}
                         </Button>
                     </Hint>
+                    {openingDialog}
                 </div>
             </section>
             <aside className={'tt-card tt-fav-card'} aria-label={'Favourites'}>

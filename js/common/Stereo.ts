@@ -10,7 +10,7 @@
  */
 
 export interface StereoSettings {
-    // 0 = left, 64 = centre, 127 = right
+    // 1 = left, 64 = centre, 127 = right: 63 steps to each side (MIDI pan 0 and 1 are both hard left)
     position: number;
     // Half width of the full-volume range, in pan steps
     width: number;
@@ -24,6 +24,9 @@ export const DEFAULT_STEREO: StereoSettings = {position: 64, slope: 127, width: 
 // The firmware's MIDI volume range (MIDI_VOLUME_MAX)
 export const STEREO_VOLUME_MAX = 127;
 const VOLUME_MAX = STEREO_VOLUME_MAX;
+// Range of the position: symmetric around the centre
+export const STEREO_POSITION_MIN = 1;
+export const STEREO_POSITION_MAX = 127;
 
 /** Volume factor (0..1) of a note with this pan on a coil with these settings */
 export function stereoGain(pan: number, settings: StereoSettings): number {
@@ -37,6 +40,11 @@ export function stereoGain(pan: number, settings: StereoSettings): number {
 
 export function withStereoDefaults(partial: Partial<StereoSettings> | undefined): StereoSettings {
     const stereo = {...DEFAULT_STEREO, ...(partial || {})};
-    // Saved before the range was the firmware's (up to 255 then): above 127 it means the same (a hard edge)
-    return {...stereo, slope: Math.max(1, Math.min(VOLUME_MAX, stereo.slope))};
+    // Saved before the range was the firmware's (up to 255 then): above 127 it means the same (a hard edge). A position
+    // of 0 (saved before the range was symmetric) is hard left too
+    return {
+        ...stereo,
+        position: Math.max(STEREO_POSITION_MIN, Math.min(STEREO_POSITION_MAX, stereo.position)),
+        slope: Math.max(1, Math.min(VOLUME_MAX, stereo.slope)),
+    };
 }

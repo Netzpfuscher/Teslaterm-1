@@ -1,10 +1,8 @@
 import React, {useContext, useEffect, useLayoutEffect, useRef, useState} from "react";
-import {Dropdown} from "react-bootstrap";
 import {MediaFileType} from "../../../common/MediaTypes";
 import {DEFAULT_VOLUME, EndOfSongMode, TrackInfo} from "../../../common/MixerTypes";
 import {UIConfigContext} from "../../Contexts";
 import {FileUploadIPC} from "../../ipc/FileUpload";
-import {TTDropdown} from "../../TTDropdown";
 import {Hint, Icon, ResizeHandle, useConfirm, useStoredState} from "../../TTWidgets";
 import {actions} from "../Actions";
 import {coilColor, coilName, coilShort} from "../CoilModel";
@@ -13,7 +11,7 @@ import {twinHost} from "../../preview/TwinHost";
 import {MediaState} from "../../../common/IPCConstantsToRenderer";
 import {barAt, bpmAt, programChangeAt} from "../../../common/SongTimeline";
 import {
-    MidiFileBar,
+    MidiFileTools,
     PresetOffer,
     sendMidiEdit,
     TrackMenuPosition,
@@ -24,7 +22,9 @@ import {
 import {formatTime, isPaused, isPlaying, positionNow, ScreenModel, useTicker} from "../ScreenModel";
 import {SeekBar} from "./SeekBar";
 import {
-    BarRuler, clampWindow, CueLine, defaultWindow, NoiseLane, NoteLane, Playhead, TrackViewWindow, ZoomBar, zoomWindow,
+    BarRuler, clampWindow, CueLine, defaultWindow, NoiseLane, NoteLane, PanBar, PanDrawLane, Playhead, TrackViewWindow,
+    ZoomBar,
+    zoomWindow,
 } from "./TrackView";
 import {isTyping} from "../MainScreen";
 import {setSurfaceScrubStep, useSurfaceScroll, useSurfaceZoom} from "../SurfaceBridge";
@@ -478,6 +478,7 @@ function Transport(props: {model: ScreenModel}) {
             ><Icon name={'repeat'}/></button>
         </Hint>
         <div className={'tt-time'}>{formatTime(position)}</div>
+        {media.type === MediaFileType.midi && !props.model.showMode && <MidiFileTools/>}
         <div className={'tt-time-info'}>
             <div>
                 / {formatTime(media.durationMs)}{media.durationOpenEnded && <Hint hint={'The tune was still ' +
@@ -631,6 +632,11 @@ function PcChip(props: {model: ScreenModel}) {
     </span>;
 }
 
+// Tracks (song title and channel) whose file pan changes the user agreed to overwrite with the knob: asked once each
+const panOverwriteConfirmed = new Set<string>();
+// The question is open (the knob keeps sending values while it is dragged)
+let panQuestionOpen = false;
+
 function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, view?: TrackViewWindow}) {
     const {track, model} = props;
     const config = useContext(UIConfigContext);
@@ -651,6 +657,35 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
     const activeChange = midiChannel !== undefined ?
         programChangeAt(model.timeline, midiChannel, positionNow(model.media) ?? 0) : undefined;
     const programChanges = midiChannel !== undefined ? model.timeline?.programs?.[midiChannel]?.length ?? 0 : 0;
+    // The file changes this track's pan during the song (bar under its notes); the knob replaces those changes
+    const panChanges = midiChannel !== undefined ? (model.timeline?.pans?.[midiChannel]?.length ?? 1) - 1 : 0;
+    const [panConfirm, askPan] = useConfirm();
+    // Drawing the pan on the lane; "Record pan" armed (the knob's movements go into the file while playing)
+    const [drawPan, setDrawPan] = useState(false);
+    const panArmed = midiChannel !== undefined && editState.panRecord.includes(midiChannel);
+    const setPan = (value: number) => {
+        const key = `${model.media.title}:${midiChannel}`;
+        if (panChanges === 0 || panArmed || panOverwriteConfirmed.has(key)) {
+            actions.setPan(track.id as number, value);
+        } else if (!panQuestionOpen) {
+            panQuestionOpen = true;
+            askPan({
+                body: <>
+                    <p>{track.name} changes its pan {panChanges} time{panChanges === 1 ? '' : 's'} in the file (the
+                        coloured bar under its notes: blue left, orange right).</p>
+                    <p>Turning the knob replaces all of them with one fixed pan for the whole song.</p>
+                </>,
+                confirmLabel: 'Overwrite the pan changes',
+                title: 'Overwrite all existing pan data?',
+            }).then((ok) => {
+                panQuestionOpen = false;
+                if (ok) {
+                    panOverwriteConfirmed.add(key);
+                    actions.setPan(track.id as number, value);
+                }
+            });
+        }
+    };
     const shownProgram = activeChange ? activeChange.program : track.program;
     const pickProgram = (program: number) => {
         if (!activeChange) {
@@ -684,12 +719,26 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
         }
         setMenu({atMs, channel: midiChannel, pxPerMs, x: ev.clientX, y: ev.clientY});
     };
-    const lane = props.view && model.timeline && typeof track.id === 'number' ? <NoteLane
+    const lane = drawPan && midiChannel !== undefined && props.view && model.timeline ? <PanDrawLane
         timeline={model.timeline}
-        channel={track.id}
+        channel={midiChannel}
         view={props.view}
-        colors={routedCoils.slice(0, 2).map((c) => coilColor(c.index))}
-    /> : noise && props.view && model.timeline ? <NoiseLane
+        filePan={track.pan ?? 64}
+        enabled={stopped && !model.showMode}
+        onDrawn={(fromMs, toMs, points) => sendMidiEdit({channel: midiChannel, fromMs, kind: 'panRange', points, toMs})}
+    /> : props.view && model.timeline && typeof track.id === 'number' ? (() => {
+        const notes = <NoteLane
+            timeline={model.timeline}
+            channel={track.id}
+            view={props.view}
+            colors={routedCoils.slice(0, 2).map((c) => coilColor(c.index))}
+        />;
+        // Pan changes: a bar of its own under the notes
+        return panChanges > 0 ? <div className={'tt-lane-stack'}>
+            {notes}
+            <PanBar timeline={model.timeline} channel={track.id} view={props.view}/>
+        </div> : notes;
+    })() : noise && props.view && model.timeline ? <NoiseLane
         timeline={model.timeline}
         view={props.view}
         dim={track.volume.volumePercent === 0}
@@ -697,7 +746,7 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
     return <div className={'tt-track' + (audible || noise ? '' : ' tt-track-silent') + (lane ? ' tt-track-with-lane' : '') +
         (menu ? ' tt-track-menu-open' : '')} onContextMenu={openMenu}>
         {menu && <TrackToolsMenu model={model} at={menu} pxPerMs={menu.pxPerMs} currentProgram={shownProgram}
-            close={() => setMenu(undefined)}/>}
+            close={() => setMenu(undefined)} onDrawPan={() => setDrawPan(true)}/>}
         <div className={'tt-track-main'}>
         <div className={'tt-track-buttons'}>
             <Hint hint={noise ? 'The noise channel can only be turned down (Hypervoice has its own row below)' :
@@ -729,6 +778,25 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
                 {!noise && !live && <span className={'tt-track-sub'}>
                     {props.isSid ? 'SID voice' : `Channel ${(track.id as number) + 1}`}
                 </span>}
+                {panArmed && <Hint hint={'Record pan is on: while the song plays, turning this track\'s Pan knob ' +
+                    '(or its X-Touch encoder) is recorded into the file, written when you stop. Click to switch it off.'}>
+                    <button type={'button'} className={'tt-track-flag tt-track-flag-rec'}
+                        onClick={() => sendMidiEdit({channel: midiChannel, kind: 'panRecord', on: false})}>
+                        <Icon name={'record-fill'}/> Rec pan
+                    </button>
+                </Hint>}
+                {drawPan && <Hint hint={'Drag over the tall lane to draw the pan (top left, centre line, bottom ' +
+                    'right; it snaps to steps). Only while the song is stopped. Click to finish drawing.'}>
+                    <button type={'button'} className={'tt-track-flag tt-track-flag-draw'}
+                        onClick={() => setDrawPan(false)}>
+                        <Icon name={'pencil'}/> Done drawing
+                    </button>
+                </Hint>}
+                {panChanges > 0 && !drawPan && <Hint hint={`The file changes this track's pan ${panChanges} time` +
+                    `${panChanges === 1 ? '' : 's'} during the song: the bar under its notes shows it (blue left, ` +
+                    'grey centre, orange right). Turning the Pan knob replaces them with one fixed pan.'}>
+                    <span className={'tt-track-flag'}>Pan changes</span>
+                </Hint>}
                 {midiChannel !== undefined && editState.sustainOff.includes(midiChannel) &&
                     <Hint hint={'The sustain pedal of this track is ignored (right-click the track to change it)'}>
                         <span className={'tt-track-flag'}>No sustain</span>
@@ -759,8 +827,9 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
             format={(v) => v === 0 ? 'C' : (v < 0 ? 'L' : 'R') + Math.abs(v)}
             hint={'Pan (MIDI CC 10, from the file). Each UD3 plays the pan against its stereo position. ' +
                 'Drag up or down, double-click centres it.'}
-            onChange={(v) => actions.setPan(track.id as number, v + 64)}
+            onChange={(v) => setPan(v + 64)}
         />}
+        {panConfirm}
         <Knob
             value={track.volume.volumePercent}
             defaultValue={100}
@@ -776,8 +845,8 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
 }
 
 /**
- * The coils a track plays on (with more than one coil connected): a dropdown with a tick per coil, and a chip for every
- * coil it plays on. Also for SID voices and Hypervoice. Not playing on a coil = muted on that coil.
+ * The coils a track plays on (with more than one coil connected): a chip per coil, filled when the track plays on it;
+ * click a chip to switch that coil on or off. Also for SID voices and Hypervoice. Not playing on a coil = muted on it.
  */
 function CoilRouting(props: {model: ScreenModel, track: TrackInfo, what?: string}) {
     const {model, track} = props;
@@ -786,37 +855,21 @@ function CoilRouting(props: {model: ScreenModel, track: TrackInfo, what?: string
     }
     const routedCoils = model.coils.filter((c) => !(track.perCoil[c.id] || DEFAULT_VOLUME).muted);
     return <div className={'tt-track-line'}>
-        <TTDropdown
-            title={'Coils'}
-            variant={'outline-secondary'}
-            className={'tt-route-btn'}
-            menuMinWidth={200}
-            ariaLabel={`Choose the coils ${props.what ?? 'this track plays'} on`}
-        >
-            {model.coils.map((coil) => {
-                const on = !(track.perCoil[coil.id] || DEFAULT_VOLUME).muted;
-                return <Dropdown.Item
-                    as={'button'}
-                    key={coil.id}
-                    onClick={(ev) => {
-                        ev.preventDefault();
-                        actions.setVolume({coil: coil.id, channel: track.id}, {muted: on});
-                    }}
-                >
-                    <span
-                        className={'tt-check' + (on ? ' tt-check-on' : '')}
-                        style={{borderColor: coilColor(coil.index), background: on ? coilColor(coil.index) : ''}}
-                    />
-                    {coilName(coil)}
-                    <span className={'tt-muted-note'}>{model.status(coil).ready ? '' : model.status(coil).label}</span>
-                </Dropdown.Item>;
-            })}
-        </TTDropdown>
-        {routedCoils.map((coil) => <Hint key={coil.id} hint={`${props.what ?? 'Plays'} on ${coilName(coil)}`}>
-            <span className={'tt-coil-chip'} style={{background: coilColor(coil.index)}}>
-                {coilShort(coil, model.coils)}
-            </span>
-        </Hint>)}
+        {model.coils.map((coil) => {
+            const on = routedCoils.includes(coil);
+            const status = model.status(coil).ready ? '' : ` (${model.status(coil).label})`;
+            return <Hint key={coil.id} hint={(on ? `${props.what ?? 'Plays'} on ${coilName(coil)}. Click to stop that.` :
+                `Not on ${coilName(coil)}. Click to ${props.what ? 'switch it on there' : 'play it there'}.`) + status}>
+                <button
+                    type={'button'}
+                    className={'tt-coil-chip tt-coil-toggle' + (on ? '' : ' tt-coil-toggle-off')}
+                    style={on ? {background: coilColor(coil.index)} : {borderColor: coilColor(coil.index)}}
+                    aria-pressed={on}
+                    aria-label={`${coilName(coil)}: ${on ? 'on' : 'off'}`}
+                    onClick={() => actions.setVolume({coil: coil.id, channel: track.id}, {muted: on})}
+                >{coilShort(coil, model.coils)}</button>
+            </Hint>;
+        })}
         {routedCoils.length === 0 && <span className={'tt-pill-note'}>{props.what ? 'on no coil' : 'plays on no coil'}</span>}
     </div>;
 }
@@ -979,7 +1032,9 @@ function TrackList(props: MusicPanelProps) {
         ref={container}
         style={{'--tt-track-head-w': `${headWidth}px`} as React.CSSProperties}
         onPointerDown={(ev) => {
-            if (!canScrub || ev.button !== 0 || !(ev.target as Element).closest('.tt-lane, .tt-ruler')) {
+            // Not on a lane that is drawing the pan (that one takes the mouse itself)
+            if (!canScrub || ev.button !== 0 || !(ev.target as Element).closest('.tt-lane, .tt-panbar, .tt-ruler') ||
+                (ev.target as Element).closest('.tt-lane-draw')) {
                 return;
             }
             ev.currentTarget.setPointerCapture(ev.pointerId);
@@ -1145,7 +1200,6 @@ export function MusicPanel(props: MusicPanelProps) {
                 <TrackList {...props}/>
             </> : hasSong ? <>
                 <Transport model={model}/>
-                {model.media.type === MediaFileType.midi && !model.showMode && <MidiFileBar/>}
                 {model.media.type === MediaFileType.midi &&
                     <PresetOffer model={model} programs={config?.midiPrograms || []}/>}
                 <TrackList {...props}/>

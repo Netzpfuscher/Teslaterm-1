@@ -5,6 +5,9 @@ import {routeCommandForPreview} from "../preview/PreviewState";
 import {getOptionalUD3Connection} from "./connection";
 import {TerminalHandle} from "./types/UD3Connection";
 
+// After "set ud_name": the UD3's terminal handles the command, then the info event reports the new name
+const NAME_READBACK_MS = 400;
+
 export class CommandInterface {
     private readonly coil: CoilID;
 
@@ -69,6 +72,13 @@ export class CommandInterface {
             console.warn(`set ${param} ${value}: raised to ${allowed} (${belowMinimum(param, value)})`);
         }
         await this.sendCommand('set ' + param + ' ' + allowed + '\r');
+        if (param === 'ud_name') {
+            // The UI shows the name the UD3 reports: ask for it once the command was processed
+            setTimeout(() => {
+                getOptionalUD3Connection(this.coil)?.requestInfo()
+                    .catch((e) => console.error('Reading the coil name', e));
+            }, NAME_READBACK_MS);
+        }
     }
 
     public async setTransientEnabled(enable: boolean) {

@@ -14,6 +14,7 @@ import {FormatVersion, UD3FormattedConnection} from "../../sid/UD3FormattedConne
 import {BootloadableConnection} from "../bootloader/bootloadable_connection";
 import {getFlightRecorder} from "../flightrecorder/FlightRecorder";
 import {connectStep} from "../ConnectSteps";
+import {coilRenamed} from "../connection";
 import {TerminalHandle} from "./UD3Connection";
 import {
     CMD_HELLO_ACK,
@@ -148,6 +149,10 @@ export abstract class MinConnection extends BootloadableConnection {
             await this.sendTerminal(handle);
         }
         connectStep(this.getCoil(), 'info');
+        await this.repeatedlySendFrame(UD3MinIDs.EVENT, [EVENT_GET_INFO]);
+    }
+
+    public async requestInfo() {
         await this.repeatedlySendFrame(UD3MinIDs.EVENT, [EVENT_GET_INFO]);
     }
 
@@ -831,7 +836,12 @@ export abstract class MinConnection extends BootloadableConnection {
                 }
             } else if (id === UD3MinIDs.EVENT && data[0] === EVENT_GET_INFO) {
                 const info = parseEventInfo(data);
+                const oldName = this.udName;
                 this.udName = info.udName;
+                if (oldName && oldName !== info.udName) {
+                    // Renamed while connected (ud_name): Teslaterm's data for the coil goes with it
+                    coilRenamed(this.getCoil(), oldName, info.udName);
+                }
                 // All zero or all ones: no real ID
                 const words = info.uniqueId.map((w) => w >>> 0);
                 const valid = words.some((w) => w !== 0) && words.some((w) => w !== 0xffffffff);

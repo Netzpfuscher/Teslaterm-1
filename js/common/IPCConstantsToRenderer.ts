@@ -43,6 +43,8 @@ export const IPC_CONSTANTS_TO_RENDERER = {
     connect: {
         setSerialSuggestions: makeKey<AvailableSerialPort[]>('suggest-serial'),
         setUDPSuggestions: makeKey<IUDPConnectionSuggestion[]>('suggest-udp'),
+        // Opening the coils failed before the first one was set up (the connect screen stays): why
+        connectFailed: makeKey<string>('connect-failed'),
     },
     flightRecorder: {
         fullList: makeKey<{events: ParsedEvent[], initial: InitialFRState}>('fr-event-list'),

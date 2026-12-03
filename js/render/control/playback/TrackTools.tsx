@@ -13,7 +13,9 @@ import {formatTime, isPaused, isPlaying, positionNow, ScreenModel} from "../Scre
  * VMS editor's hotkeys (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S).
  */
 
-const EMPTY_STATE: MidiEditState = {available: false, canRedo: false, canUndo: false, sustainOff: [], unsaved: false};
+const EMPTY_STATE: MidiEditState = {
+    available: false, canRedo: false, canUndo: false, panRecord: [], sustainOff: [], unsaved: false,
+};
 let editState = EMPTY_STATE;
 const listeners = new Set<() => any>();
 let listening = false;
@@ -75,24 +77,28 @@ export function useMidiEditHotkeys(active: boolean) {
 }
 
 /** Undo / Redo / Save / Save as, shown while there is something to undo or save */
-export function MidiFileBar() {
+/**
+ * Undo, redo, save and save as for the MIDI file, in the transport bar right after the time (2 x 2). Always there (disabled when
+ * there is nothing to do), so nothing moves when the first change is made; Save is highlighted while there are
+ * unsaved changes.
+ */
+export function MidiFileTools() {
     const state = useMidiEditState();
-    if (!state.available || (!state.unsaved && !state.canUndo && !state.canRedo)) {
-        return null;
-    }
-    const button = (kind: MidiEditRequest['kind'], icon: string, label: string, hint: string, enabled: boolean) =>
+    const button = (kind: MidiEditRequest['kind'], icon: string, label: string, hint: string, enabled: boolean,
+                    accent = false) =>
         <Hint hint={hint}>
-            <button type={'button'} className={'btn btn-outline-secondary btn-sm'} disabled={!enabled}
+            <button type={'button'} className={'tt-transport-btn tt-file-btn' + (accent ? ' tt-file-btn-accent' : '')}
+                aria-label={label} disabled={!state.available || !enabled}
                 onClick={() => sendMidiEdit({kind} as MidiEditRequest)}>
-                <Icon name={icon}/> {label}
+                <Icon name={icon}/>
             </button>
         </Hint>;
-    return <div className={'tt-midi-file-bar'}>
-        <span className={'tt-note'}>{state.unsaved ? 'Changes not saved into the MIDI file' : 'Saved'}</span>
-        <span className={'tt-spacer'}/>
+    return <div className={'tt-file-tools'} role={'group'} aria-label={'MIDI file'}>
         {button('undo', 'arrow-counterclockwise', 'Undo', 'Undo the last track edit (Ctrl+Z)', state.canUndo)}
         {button('redo', 'arrow-clockwise', 'Redo', 'Redo (Ctrl+Y)', state.canRedo)}
-        {button('save', 'save', 'Save', 'Save the edits and settings into the MIDI file (Ctrl+S)', state.unsaved)}
+        {button('save', 'save', 'Save', state.unsaved ?
+            'Changes not saved yet: save the edits and settings into the MIDI file (Ctrl+S)' :
+            'Nothing to save: the MIDI file has all edits and settings (Ctrl+S)', state.unsaved, state.unsaved)}
         {button('saveAs', 'download', 'Save as…', 'Save as a new MIDI file (Ctrl+Shift+S)', true)}
     </div>;
 }
@@ -111,7 +117,9 @@ const PROGRAM_PICK_PX = 8;
 
 /** The right-click menu of a MIDI track; the track is highlighted while it is open */
 export function TrackToolsMenu(props: {model: ScreenModel, at: TrackMenuPosition, pxPerMs?: number,
-    currentProgram: number | undefined, close: () => any}) {
+    currentProgram: number | undefined, close: () => any,
+    // Opens drawing the pan on the track's lane
+    onDrawPan?: () => any}) {
     const {model, at} = props;
     const state = useMidiEditState();
     const menu = useRef<HTMLDivElement>(null);
@@ -139,6 +147,7 @@ export function TrackToolsMenu(props: {model: ScreenModel, at: TrackMenuPosition
         Math.abs(pc.ms - at.atMs) * props.pxPerMs <= PROGRAM_PICK_PX) : undefined;
     const active = picked ?? programChangeAt(model.timeline, at.channel, position);
     const sustainOff = state.sustainOff.includes(at.channel);
+    const panArmed = state.panRecord.includes(at.channel);
     const run = (request: MidiEditRequest) => {
         sendMidiEdit(request);
         props.close();
@@ -184,6 +193,19 @@ export function TrackToolsMenu(props: {model: ScreenModel, at: TrackMenuPosition
         {item((sustainOff ? '✓ ' : '') + 'Ignore the sustain pedal', {channel: at.channel, kind: 'sustainOff',
             off: !sustainOff}, true, 'The sustain pedal (CC 64) of this track is not sent to the coils. Saved with ' +
             'the song like the other settings.')}
+        <div className={'dropdown-divider'}/>
+        {header('Pan')}
+        {item((panArmed ? '✓ ' : '') + 'Record pan while playing', {channel: at.channel, kind: 'panRecord',
+            on: !panArmed}, true, 'While the song plays, turning this track\'s Pan knob (or its X-Touch encoder) is ' +
+            'recorded into the file. Only where you turn it: a second without turning and the file\'s pan ' +
+            'continues. Written when you stop the song; Undo takes it back.')}
+        {props.onDrawPan && <Hint hint={stopped ? 'The lane of this track becomes a tall pan curve: drag over it ' +
+            'to draw the pan (top left, bottom right). Undo takes it back.' : 'Stop the song first'}>
+            <button type={'button'} className={'dropdown-item'} disabled={!stopped} onClick={() => {
+                props.onDrawPan();
+                props.close();
+            }}>Draw the pan on the lane</button>
+        </Hint>}
         <div className={'dropdown-divider'}/>
         {header('Program changes')}
         {item(`Add a program change at ${formatTime(position)}`, {channel: at.channel, kind: 'programAt', ms: position,

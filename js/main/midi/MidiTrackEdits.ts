@@ -221,6 +221,44 @@ export function setProgramChangeAt(data: MidiData, channel: number, tick: number
 }
 
 /**
+ * Replaces the pan (CC 10) of a channel from fromTick to toTick by `points` (ticks inside that range). After toTick the
+ * pan that was there before continues (punch-in): it is set again at toTick. Returns the number of pan values written.
+ */
+export function replacePanRange(data: MidiData, channel: number, fromTick: number, toTick: number,
+                                points: Array<{tick: number, pan: number}>): number {
+    const isPan = (e: MidiEvent) => e.type === 'controller' && e.channel === channel && e.controllerType === 10;
+    const tracks = data.tracks.map(toAbsolute);
+    // The pan in effect at the end of the range before the edit (undefined: the file never sets one there)
+    let panAtEnd: number | undefined;
+    let panAtEndTick = -1;
+    for (const track of tracks) {
+        for (const p of track) {
+            if (isPan(p.event) && p.tick <= toTick && p.tick >= panAtEndTick && p.event.type === 'controller') {
+                panAtEnd = p.event.value;
+                panAtEndTick = p.tick;
+            }
+        }
+    }
+    const kept = tracks.map((track) => track.filter((p) => !(isPan(p.event) && p.tick >= fromTick && p.tick <= toTick)));
+    // Into the track that has most of the channel's events
+    const counts = kept.map((t) => t.filter((p) => 'channel' in p.event && p.event.channel === channel).length);
+    const target = kept[Math.max(0, counts.indexOf(Math.max(...counts)))];
+    const add = (tick: number, pan: number) => target.push({
+        event: {channel, controllerType: 10, deltaTime: 0, type: 'controller', value: Math.max(0, Math.min(127, pan))},
+        tick,
+    });
+    const inside = points.filter((p) => p.tick >= fromTick && p.tick < toTick).sort((a, b) => a.tick - b.tick);
+    inside.forEach((p) => add(p.tick, p.pan));
+    const lastWritten = inside[inside.length - 1]?.pan;
+    const restore = panAtEnd ?? 64;
+    if (lastWritten !== undefined && lastWritten !== restore) {
+        add(toTick, restore);
+    }
+    rebuild(data, kept);
+    return inside.length;
+}
+
+/**
  * Removes a channel: all its events in every track. A track that only held this channel (and no tempo or time
  * signature) is removed with it; the first track always stays.
  */

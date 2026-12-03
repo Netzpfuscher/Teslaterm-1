@@ -32,6 +32,9 @@ const STATE_INTERVAL_FRAMES = 1024;
 // it fires (pulse length x rate), not from its peaks, so a low duty note shows low. Full scale at this mean (pulses
 // of full height at 6.25 % duty).
 const LEVEL_FULL_MEAN = 0.0625;
+// No message is meant to play further ahead than this (normally about 60 ms): one that is (a clock mapping that went
+// wrong, e.g. after the audio clock stood still) plays right away instead of seconds late
+const MAX_AHEAD_S = 1;
 
 function makeWasi(state) {
     let lineBuffer = '';
@@ -141,6 +144,10 @@ class UD3SynthProcessor extends AudioWorkletProcessor {
             this.debugTiming = !!message.on;
         } else if (!this.exports) {
             this.pending.push(message);
+        } else if (typeof message.time === 'number' && message.time > currentTime + MAX_AHEAD_S) {
+            // Far too far ahead: everything waiting goes first (keeps the order), then this one
+            this.flushTimed();
+            this.apply(message);
         } else if (typeof message.time === 'number' && message.time > currentTime) {
             // Insert after every message with the same or an earlier time, so the order is kept
             let i = this.timed.length;
@@ -151,6 +158,13 @@ class UD3SynthProcessor extends AudioWorkletProcessor {
         } else {
             this.apply(message);
         }
+    }
+
+    /** Applies every waiting timed message now */
+    flushTimed() {
+        const waiting = this.timed;
+        this.timed = [];
+        waiting.forEach((m) => this.apply(m));
     }
 
     writeScratch(bytes) {
@@ -236,6 +250,10 @@ class UD3SynthProcessor extends AudioWorkletProcessor {
             return true;
         }
         const frames = channels[0].length;
+        // Messages that wait far too long (queued before the clock mapping was corrected) play now
+        if (this.timed.length > 0 && this.timed[0].time > currentTime + MAX_AHEAD_S) {
+            this.flushTimed();
+        }
         // Render up to each timed message, apply it, go on (the engine runs in 1 ms steps, so that is ms-accurate)
         let done = 0;
         while (done < frames) {

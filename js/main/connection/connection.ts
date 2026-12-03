@@ -18,7 +18,7 @@ import {MixerState} from "../media/mixer/MixerState";
 import {clearMidiFile} from "../midi/midi_file";
 import {previewRouter} from "../preview/PreviewRouter";
 import {clearSidFile} from "../sid/sid";
-import {setUIConfig} from "../UIConfigHandler";
+import {renameCoilData, setUIConfig} from "../UIConfigHandler";
 import {CommandInterface} from "./commands";
 import {ExtraConnections} from "./ExtraConnections";
 import {getFlightRecorder} from "./flightrecorder/FlightRecorder";
@@ -54,6 +54,15 @@ export function initializeExtraConnections(options: AdvancedOptions, multicoil: 
     extraConnections = new ExtraConnections(options, multicoil);
 }
 
+/** A connected coil got a new name (ud_name): its data moves along, the mixer shows the new name */
+export function coilRenamed(coil: CoilID, oldName: string, newName: string) {
+    console.log(`Coil ${coil} renamed from "${oldName}" to "${newName}"`);
+    renameCoilData(oldName, newName);
+    const mixer = getMixer();
+    mixer?.sendFullState();
+    mixer?.updatePhysicalMixer();
+}
+
 export function findCoilByName(name: string): CoilID | undefined {
     for (const coil of getCoils()) {
         if (name === getOptionalUD3Connection(coil)?.getUDName()) {
@@ -71,6 +80,7 @@ export function clearCoils() {
         extraConnections = undefined;
     }
     nextCoilID = 0;
+    connectLocked = false;
     resetAllAlarms();
     clearMidiFile();
     clearSidFile();
@@ -209,10 +219,34 @@ export function hasUD3Connection(coil: CoilID): boolean {
  * Entry point of the connect screen. A single coil is connected "normally", more than one starts show (multicoil) mode
  * with central controls and the mixer. The list is remembered so the connect screen shows it again next time.
  */
+// Coils are being opened or are open: another connect request (the button clicked again, Enter) is ignored until the
+// coils are closed again (clearCoils). Two connections to one UD3 keep resetting each other
+let connectLocked = false;
+
 export async function connectToCoils(request: ConnectRequest) {
+    if (connectLocked) {
+        console.warn('Connect request ignored: coils are already being opened or are open');
+        return;
+    }
+    connectLocked = true;
+    try {
+        await openCoils(request);
+    } catch (e) {
+        console.error('Opening the coils', e);
+        const message = String(e?.message || e);
+        if (nextCoilID === 0) {
+            // Nothing was set up: the connect screen stays, it can be tried again
+            connectLocked = false;
+        }
+        ipcs.connectionUI.connectFailed(message);
+    }
+}
+
+async function openCoils(request: ConnectRequest) {
     resetMasterOntime();
     startupFileChanged(request.advanced?.vmsFile);
     if (request.targets.length === 0) {
+        connectLocked = false;
         return;
     }
     setUIConfig({advancedOptions: request.advanced, connectionList: request.targets});

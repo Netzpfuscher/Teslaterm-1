@@ -3,7 +3,7 @@ import {MediaState} from "../../../common/IPCConstantsToRenderer";
 import {barAt, barStartMs, NOTE_FIELDS, SongTimeline} from "../../../common/SongTimeline";
 import {Hint, Icon} from "../../TTWidgets";
 import {actions} from "../Actions";
-import {isPlaying, positionNow} from "../ScreenModel";
+import {formatTime, isPlaying, positionNow} from "../ScreenModel";
 
 /*
  * DAW-style track view (docs 02, "Track list"): a note lane next to each track, a bar ruler above, a playhead, and a
@@ -191,6 +191,237 @@ export function NoteLane(props: NoteLaneProps) {
         }
     }, [timeline, channel, view.startMs, view.lengthMs, colors.join(), theme]);
     return <canvas ref={ref} className={'tt-lane'} aria-hidden={true}/>;
+}
+
+/** A track's pan over time as a bar of its own under its note lane (tracks whose pan changes during the song) */
+export function PanBar(props: {timeline: SongTimeline, channel: number, view: TrackViewWindow}) {
+    const theme = useThemeKey();
+    const {timeline, channel, view} = props;
+    const pans = timeline.pans?.[channel] || [];
+    // Time and pan under the mouse, for the hover text
+    const [hover, setHover] = useState<string>();
+    const ref = useCanvas((ctx, width, height) => {
+        const element = ref.current;
+        drawPanStrip(ctx, pans, view, width, height, resolveColor(element, 'var(--tt-text)'));
+    }, [timeline, channel, view.startMs, view.lengthMs, theme]);
+    const hint = <>
+        <b>Pan of this track over the song</b> (MIDI CC 10 from the file): blue = left, grey = centre, orange = right;
+        thin lines mark the changes. Each coil plays the pan against its stereo position (coil tab, Quick settings).
+        Right-click the track to record or draw the pan.
+        {hover && <><br/>Here: {hover}</>}
+    </>;
+    return <Hint hint={hint} className={'tt-panbar-anchor'} placement={'bottom'}>
+        {/* Left of the bar, so the bar shows the pan from the very start */}
+        <span className={'tt-panbar-label'} aria-hidden={true}>PAN</span>
+        <canvas
+            ref={ref}
+            className={'tt-panbar'}
+            role={'img'}
+            aria-label={'Pan of this track over time: blue left, grey centre, orange right'}
+            onMouseMove={(ev) => {
+                const rect = ev.currentTarget.getBoundingClientRect();
+                const ms = view.startMs + (ev.clientX - rect.left) / rect.width * view.lengthMs;
+                let pan = pans[0]?.ms <= ms ? pans[0].pan : 64;
+                for (const p of pans) {
+                    if (p.ms <= ms) {
+                        pan = p.pan;
+                    }
+                }
+                const offset = pan - 64;
+                const where = offset === 0 ? 'centre' : `${Math.abs(offset)} ${offset < 0 ? 'left' : 'right'}`;
+                setHover(`${formatTime(Math.max(0, ms))}, ${where}`);
+            }}
+            onMouseLeave={() => setHover(undefined)}
+        />
+    </Hint>;
+}
+
+/** Colour of a pan value: blue on the left, grey in the centre, orange on the right (the same in both themes) */
+export function panColor(pan: number) {
+    const side = (pan - 64) / 63.5;
+    const hue = side < 0 ? 212 : 28;
+    return `hsl(${hue}, ${Math.round(Math.min(1, Math.abs(side)) * 85)}%, 52%)`;
+}
+
+/** The pan of a track over time (the whole height of the canvas), with a tick at every change */
+function drawPanStrip(ctx: CanvasRenderingContext2D, pans: Array<{ms: number, pan: number}>, view: TrackViewWindow,
+                      width: number, height: number, tickColor: string) {
+    const end = view.startMs + view.lengthMs;
+    const x = (ms: number) => (ms - view.startMs) / view.lengthMs * width;
+    let changesShown = 0;
+    pans.forEach((p, i) => {
+        const until = i + 1 < pans.length ? pans[i + 1].ms : Number.POSITIVE_INFINITY;
+        if (until < view.startMs || p.ms > end) {
+            return;
+        }
+        const from = Math.max(0, x(p.ms));
+        const to = Math.min(width, x(Math.min(until, end)));
+        ctx.fillStyle = panColor(p.pan);
+        ctx.fillRect(from, 0, Math.max(1, to - from), height);
+        if (i > 0 && p.ms >= view.startMs) {
+            ++changesShown;
+        }
+    });
+    // Ticks at the changes, as long as they don't run into each other
+    if (changesShown > 0 && width / changesShown >= 6) {
+        ctx.fillStyle = tickColor;
+        ctx.globalAlpha = 0.5;
+        pans.forEach((p, i) => {
+            if (i > 0 && p.ms >= view.startMs && p.ms <= end) {
+                ctx.fillRect(Math.round(x(p.ms)), 0, 1, height);
+            }
+        });
+        ctx.globalAlpha = 1;
+    }
+}
+
+// Drawing the pan: lane height, and how the mouse maps to the pan. Tall, and snapped to steps, so it doesn't need a
+// precise hand: 128 px for the whole range, values in steps of 4, and a magnet at the centre and both ends
+const PAN_DRAW_H = 128;
+const PAN_DRAW_PAD = 8;
+const PAN_SNAP = 4;
+const PAN_MAGNET = 6;
+// Drawn values at most this often (ms) and only when they change
+const PAN_DRAW_STEP_MS = 25;
+
+function panFromY(y: number, height: number) {
+    return snapPan((y - PAN_DRAW_PAD) / (height - 2 * PAN_DRAW_PAD) * 127);
+}
+
+function snapPan(raw: number) {
+    const clamped = Math.max(0, Math.min(127, raw));
+    if (Math.abs(clamped - 64) <= PAN_MAGNET) {
+        return 64;
+    } else if (clamped <= PAN_MAGNET) {
+        return 0;
+    } else if (clamped >= 127 - PAN_MAGNET) {
+        return 127;
+    }
+    return Math.max(0, Math.min(127, Math.round(clamped / PAN_SNAP) * PAN_SNAP));
+}
+
+/**
+ * A track's pan as a tall curve to draw on (top: left, bottom: right). Dragging paints the pan over the time it covers;
+ * releasing writes it into the file (onDrawn). Only while the song is stopped.
+ */
+export function PanDrawLane(props: {
+    timeline: SongTimeline, channel: number, view: TrackViewWindow, filePan: number, enabled: boolean,
+    onDrawn: (fromMs: number, toMs: number, points: Array<{ms: number, pan: number}>) => any,
+}) {
+    const theme = useThemeKey();
+    const {timeline, channel, view} = props;
+    const pans = timeline.pans?.[channel] ?? [{ms: 0, pan: props.filePan}];
+    // The stroke being drawn: ms -> pan
+    const stroke = useRef<Map<number, number>>(undefined);
+    const last = useRef<{ms: number, pan: number}>(undefined);
+    const [version, redraw] = useState(0);
+    const ref = useCanvas((ctx, width, height) => {
+        const element = ref.current;
+        const text = resolveColor(element, 'var(--tt-muted)');
+        const line = resolveColor(element, 'var(--tt-border)');
+        const yOf = (pan: number) => PAN_DRAW_PAD + pan / 127 * (height - 2 * PAN_DRAW_PAD);
+        const xOf = (ms: number) => (ms - view.startMs) / view.lengthMs * width;
+        drawBarLines(ctx, timeline, view, width, height, line);
+        // Guides: left, centre, right
+        ctx.fillStyle = line;
+        for (const pan of [0, 32, 64, 96, 127]) {
+            ctx.fillRect(0, Math.round(yOf(pan)), width, pan === 64 ? 2 : 1);
+        }
+        ctx.fillStyle = text;
+        ctx.font = '10px sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('L', 4, yOf(0) + 6);
+        ctx.fillText('C', 4, yOf(64) - 7);
+        ctx.fillText('R', 4, yOf(127) - 6);
+        // The pan as a step curve, coloured by side
+        const curve = (list: Array<{ms: number, pan: number}>, alpha: number) => {
+            ctx.globalAlpha = alpha;
+            list.forEach((p, i) => {
+                const until = i + 1 < list.length ? list[i + 1].ms : view.startMs + view.lengthMs;
+                const x0 = Math.max(0, xOf(p.ms));
+                const x1 = Math.min(width, xOf(until));
+                if (x1 < 0 || x0 > width) {
+                    return;
+                }
+                ctx.fillStyle = panColor(p.pan);
+                ctx.fillRect(x0, yOf(p.pan) - 2, Math.max(1, x1 - x0), 4);
+            });
+            ctx.globalAlpha = 1;
+        };
+        const drawn = stroke.current;
+        if (drawn && drawn.size > 0) {
+            const keys = [...drawn.keys()].sort((a, b) => a - b);
+            const from = keys[0];
+            const to = keys[keys.length - 1];
+            curve(pans.filter((p) => p.ms < from || p.ms > to), 0.35);
+            curve(keys.map((ms) => ({ms, pan: drawn.get(ms)})), 1);
+        } else {
+            curve(pans, 1);
+        }
+    }, [timeline, channel, view.startMs, view.lengthMs, theme, props.filePan, version]);
+    const at = (ev: React.PointerEvent<HTMLCanvasElement>) => {
+        const rect = ev.currentTarget.getBoundingClientRect();
+        const ms = view.startMs + (ev.clientX - rect.left) / rect.width * view.lengthMs;
+        return {ms: Math.max(0, Math.round(ms)), pan: panFromY(ev.clientY - rect.top, rect.height)};
+    };
+    const paint = (point: {ms: number, pan: number}) => {
+        const drawn = stroke.current;
+        const previous = last.current ?? point;
+        // Fill the time between two mouse events, so a fast drag leaves no gaps
+        const from = Math.min(previous.ms, point.ms);
+        const to = Math.max(previous.ms, point.ms);
+        for (const ms of [...drawn.keys()]) {
+            if (ms >= from && ms <= to) {
+                drawn.delete(ms);
+            }
+        }
+        for (let ms = from; ms <= to; ms += PAN_DRAW_STEP_MS) {
+            const t = previous.ms === point.ms ? 1 : (ms - previous.ms) / (point.ms - previous.ms);
+            drawn.set(ms, snapPan(previous.pan + (point.pan - previous.pan) * t));
+        }
+        drawn.set(point.ms, point.pan);
+        last.current = point;
+        redraw((n) => n + 1);
+    };
+    return <canvas
+        ref={ref}
+        className={'tt-lane tt-lane-draw' + (props.enabled ? '' : ' tt-lane-draw-off')}
+        style={{height: PAN_DRAW_H}}
+        onPointerDown={(ev) => {
+            if (!props.enabled || ev.button !== 0) {
+                return;
+            }
+            ev.stopPropagation();
+            ev.currentTarget.setPointerCapture(ev.pointerId);
+            stroke.current = new Map();
+            last.current = undefined;
+            paint(at(ev));
+        }}
+        onPointerMove={(ev) => {
+            if (stroke.current) {
+                paint(at(ev));
+            }
+        }}
+        onPointerUp={() => {
+            const drawn = stroke.current;
+            stroke.current = undefined;
+            last.current = undefined;
+            if (!drawn || drawn.size === 0) {
+                return;
+            }
+            const keys = [...drawn.keys()].sort((a, b) => a - b);
+            // Only where the value changes
+            const points: Array<{ms: number, pan: number}> = [];
+            for (const ms of keys) {
+                const pan = drawn.get(ms);
+                if (points.length === 0 || points[points.length - 1].pan !== pan) {
+                    points.push({ms, pan});
+                }
+            }
+            props.onDrawn(keys[0], keys[keys.length - 1] + PAN_DRAW_STEP_MS, points);
+            redraw((n) => n + 1);
+        }}
+    />;
 }
 
 // SID notes with noise (voice lanes and the noise lane): differs from every coil colour, in both themes
