@@ -22,7 +22,8 @@ import {
 import {formatTime, isPaused, isPlaying, positionNow, ScreenModel, useTicker} from "../ScreenModel";
 import {SeekBar} from "./SeekBar";
 import {
-    BarRuler, clampWindow, CueLine, defaultWindow, NoiseLane, NoteLane, PanDrawLane, Playhead, TrackViewWindow, ZoomBar,
+    BarRuler, clampWindow, CueLine, defaultWindow, NoiseLane, NoteLane, PanBar, PanDrawLane, Playhead, TrackViewWindow,
+    ZoomBar,
     zoomWindow,
 } from "./TrackView";
 import {isTyping} from "../MainScreen";
@@ -725,12 +726,19 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
         filePan={track.pan ?? 64}
         enabled={stopped && !model.showMode}
         onDrawn={(fromMs, toMs, points) => sendMidiEdit({channel: midiChannel, fromMs, kind: 'panRange', points, toMs})}
-    /> : props.view && model.timeline && typeof track.id === 'number' ? <NoteLane
-        timeline={model.timeline}
-        channel={track.id}
-        view={props.view}
-        colors={routedCoils.slice(0, 2).map((c) => coilColor(c.index))}
-    /> : noise && props.view && model.timeline ? <NoiseLane
+    /> : props.view && model.timeline && typeof track.id === 'number' ? (() => {
+        const notes = <NoteLane
+            timeline={model.timeline}
+            channel={track.id}
+            view={props.view}
+            colors={routedCoils.slice(0, 2).map((c) => coilColor(c.index))}
+        />;
+        // Pan changes: a bar of its own under the notes
+        return panChanges > 0 ? <div className={'tt-lane-stack'}>
+            {notes}
+            <PanBar timeline={model.timeline} channel={track.id} view={props.view}/>
+        </div> : notes;
+    })() : noise && props.view && model.timeline ? <NoiseLane
         timeline={model.timeline}
         view={props.view}
         dim={track.volume.volumePercent === 0}
@@ -785,7 +793,7 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
                     </button>
                 </Hint>}
                 {panChanges > 0 && !drawPan && <Hint hint={`The file changes this track's pan ${panChanges} time` +
-                    `${panChanges === 1 ? '' : 's'} during the song: the strip under its notes shows it (blue left, ` +
+                    `${panChanges === 1 ? '' : 's'} during the song: the bar under its notes shows it (blue left, ` +
                     'grey centre, orange right). Turning the Pan knob replaces them with one fixed pan.'}>
                     <span className={'tt-track-flag'}>Pan changes</span>
                 </Hint>}
@@ -1025,7 +1033,7 @@ function TrackList(props: MusicPanelProps) {
         style={{'--tt-track-head-w': `${headWidth}px`} as React.CSSProperties}
         onPointerDown={(ev) => {
             // Not on a lane that is drawing the pan (that one takes the mouse itself)
-            if (!canScrub || ev.button !== 0 || !(ev.target as Element).closest('.tt-lane, .tt-ruler') ||
+            if (!canScrub || ev.button !== 0 || !(ev.target as Element).closest('.tt-lane, .tt-panbar, .tt-ruler') ||
                 (ev.target as Element).closest('.tt-lane-draw')) {
                 return;
             }
