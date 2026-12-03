@@ -60,6 +60,8 @@ export interface NewTelemetryMetadata {
     type: number;
     size: number;
     divider: number;
+    min: number;
+    max: number;
     name: string;
     unit: string;
 }
@@ -283,7 +285,7 @@ export abstract class MinConnection extends BootloadableConnection {
         if (!payload.length) return;
         const type = payload[0];
         if (type === TELEMETRY_RSP.METADATA) {
-            if (payload.length < 10) return;
+            if (payload.length < 18) return;
             if (!this.newTelemetryReceiving) {
                 this.newTelemetryMetadata = [];
                 this.newTelemetryValues.clear();
@@ -297,12 +299,14 @@ export abstract class MinConnection extends BootloadableConnection {
                     next: Math.min(end + 1, payload.length),
                 };
             };
-            const name = readString(10);
+            const name = readString(18);
             const unit = readString(name.next);
             this.newTelemetryMetadata.push({
                 divider: readInt32(payload, 6) || 1,
                 frameId: payload[2],
                 id: payload[1],
+                max: readInt32(payload, 14),
+                min: readInt32(payload, 10),
                 name: name.value,
                 offset: payload[3],
                 size: payload[5],
@@ -324,6 +328,16 @@ export abstract class MinConnection extends BootloadableConnection {
             }
             this.emitNewTelemetry();
             if (resolve) resolve(metadata);
+            return;
+        }
+        if (type === TELEMETRY_RSP.RANGE && payload.length >= 10) {
+            const meta = this.newTelemetryMetadata.find((item) => item.id === payload[1]);
+            if (meta) {
+                meta.min = readInt32(payload, 2);
+                meta.max = readInt32(payload, 6);
+                ++this.newTelemetryRevision;
+                this.emitNewTelemetry();
+            }
             return;
         }
         if (type === TELEMETRY_RSP.VALUES && payload.length >= 2) {

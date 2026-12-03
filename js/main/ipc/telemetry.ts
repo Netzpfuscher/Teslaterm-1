@@ -24,6 +24,9 @@ const KNOWN_RANGES: {[name: string]: [number, number]} = {
 };
 
 function rangeFor(meta: NewTelemetryMetadata, coil: CoilID): {min: number, max: number} {
+    if (meta.max > meta.min) {
+        return {max: meta.max, min: meta.min};
+    }
     const existing = ipcs.meters(coil).getCurrentConfigs().find((cfg) => cfg && cfg.name === meta.name);
     if (existing && Number.isFinite(existing.min) && Number.isFinite(existing.max) && existing.max > existing.min) {
         return {max: existing.max, min: existing.min};
