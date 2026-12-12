@@ -16,6 +16,8 @@ export type MinHandler = (id: number, payload: number[]) => any;
 
 const TRANSPORT_IDLE_TIMEOUT_MS = 500;
 const TRANSPORT_ACK_RETRANSMIT_TIMEOUT_MS = 25;
+// New frames sent per tick at most (see tick)
+const MAX_NEW_FRAMES_PER_TICK = 4;
 
 export class MINTransceiver {
     private readonly sendBytesNow: MinByteSender;
@@ -95,16 +97,25 @@ export class MINTransceiver {
             this.transportIdleResetSent = false;
         }
 
-        // This sends one new frame or resends one old frame
+        // This sends up to MAX_NEW_FRAMES_PER_TICK new frames (as far as the other side has room) or resends one old
+        // frame. One frame per tick was the bottleneck: the tick runs about every 15 ms on Windows (timer resolution),
+        // so about 64 frames per second, and SID playback alone needs about 50 (one batch per tick). Every fader
+        // command or terminal line on top made the window fill up and the SID player skip.
 
-        const frame = this.transport_fifo.nextSequentialFrame(this.remote_rx_space);
-        if (frame) {
+        let rxSpaceLeft = this.remote_rx_space;
+        let sentNew = 0;
+        for (; sentNew < MAX_NEW_FRAMES_PER_TICK; ++sentNew) {
+            const frame = this.transport_fifo.nextSequentialFrame(rxSpaceLeft);
+            if (!frame) {
+                break;
+            }
             if (MIN_DEBUG) {
                 console.log("tx frame seq=" + frame.seq);
             }
             this.sendFrame(frame.min_id | 0x80, frame.seq, frame.payload);
-            // There are new frames we can send; but don't even bother if there's no buffer space for them
-        } else if (remote_connected) {
+            rxSpaceLeft -= MINFrameBuilder.getPacketSize(frame.payload.length);
+        }
+        if (sentNew === 0 && remote_connected) {
             // Sender cannot send new frames so resend old ones (if there's anyone there)
             const frameToSend = this.transport_fifo.getFrameToReSend(this.remote_rx_space);
             if (frameToSend) {
