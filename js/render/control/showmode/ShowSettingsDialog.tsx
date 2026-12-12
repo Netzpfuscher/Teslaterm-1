@@ -1,6 +1,6 @@
 import {Button, Form, FormCheck, Modal, OverlayTrigger, Tooltip} from "react-bootstrap";
 import {IPC_CONSTANTS_TO_MAIN} from "../../../common/IPCConstantsToMain";
-import {PRIMARY_RMS_DEFAULT_TIME_S, PrecountSettings, ShowModeOptions} from "../../../common/UIConfig";
+import {PrecountSettings, ShowModeOptions} from "../../../common/UIConfig";
 import {KeyOfType, makeFieldUpdater} from "../../../common/helper";
 import {processIPC} from "../../ipc/IPCProvider";
 import {TTComponent} from "../../TTComponent";
@@ -32,7 +32,7 @@ export class ShowSettingsDialog extends TTComponent<ShowSettingsProps, ShowSetti
             <Modal.Header closeButton>
                 <div>
                     <Modal.Title>Playback options</Modal.Title>
-                    <div className={'tt-settings-subtitle'}>Playback, control surface and gauges</div>
+                    <div className={'tt-settings-subtitle'}>Playback and control surface</div>
                 </div>
             </Modal.Header>
             <Modal.Body>{this.buildForm()}</Modal.Body>
@@ -66,10 +66,6 @@ export class ShowSettingsDialog extends TTComponent<ShowSettingsProps, ShowSetti
             Running coils can disturb that sensing so much that the faders can't be used at all. Switched on, every
             fader move counts, touched or not; the display then doesn't show the fader's value.
         </Tooltip>);
-        const rmsTooltip = (<Tooltip>
-            The primary RMS current gauge is calculated from the peak current of the pulses and the measured duty
-            cycle, as if every pulse were a pure sine. It is averaged over this time.
-        </Tooltip>);
         // TODO tooltip for MIDI mixer save
         return <div className={'tt-show-settings'}>
             <div className={'tt-settings-section'}>
@@ -98,25 +94,6 @@ export class ShowSettingsDialog extends TTComponent<ShowSettingsProps, ShowSetti
                         />
                     </OverlayTrigger>
                 </div>
-            </div>
-
-            <div className={'tt-settings-section'}>
-                <div className={'tt-settings-section-heading'}>Gauges</div>
-                <OverlayTrigger overlay={rmsTooltip} placement={'bottom'}>
-                    <div className={'tt-setting-card'}>
-                        <SimpleSlider
-                            title={'Primary RMS current: averaging time'}
-                            unit={'s'}
-                            min={0.5}
-                            max={30}
-                            step={0.5}
-                            value={settings.primaryRmsTimeS ?? PRIMARY_RMS_DEFAULT_TIME_S}
-                            setValue={(primaryRmsTimeS) => this.setSettings({primaryRmsTimeS})}
-                            visuallyEnabled={true}
-                            disabled={false}
-                        />
-                    </div>
-                </OverlayTrigger>
             </div>
 
             <div className={'tt-settings-section'}>
