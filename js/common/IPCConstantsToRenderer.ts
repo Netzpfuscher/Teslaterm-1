@@ -97,6 +97,8 @@ export function getToRenderIPCPerCoil(coil: CoilID) {
         alarmList: makeCoilKey<UD3Alarm[]>('alarms'),
         meters: {
             configure: makeCoilKey<MeterConfig>('meter-config'),
+            // Drop all meters of the coil (the telemetry source changed); configure messages follow
+            reset: makeCoilKey<undefined>('meter-reset'),
             setValue: makeCoilKey<SetMeters>('meter-set-value'),
         },
         qcwRamp: makeCoilKey<number[]>('qcw-ramp'),

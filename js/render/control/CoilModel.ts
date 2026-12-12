@@ -65,6 +65,38 @@ export function findMeter(coil: CoilInfo, ...names: string[]): MeterValue | unde
     return undefined;
 }
 
+/**
+ * Units of the old telemetry's gauges, which carry no unit (the UD3's telemetry items: the registered telemetry sends
+ * the same units with its metadata). Power is sent in W with divider 1000, so it shows in kW.
+ */
+function legacyUnit(name: string) {
+    switch (name) {
+        case 'Voltage': case 'Voltage2': case 'Driver_Voltage': return 'V';
+        case 'Temp1': case 'Temp2': return '°C';
+        case 'Primary': case 'Current': case 'Grid_I': return 'A';
+        case 'Power': return 'kW';
+        case 'Dutycycle': case 'Grid_scale': case 'Fuse': return '%';
+        default: return '';
+    }
+}
+
+/** The unit a meter's value is in (after its divider) */
+export function meterUnit(meter: MeterValue | undefined): string | undefined {
+    if (!meter) {
+        return undefined;
+    }
+    return meter.config.unit ?? legacyUnit(meter.config.name);
+}
+
+/** Decimal places the UD3 delivers for a meter: its divider (10 = 1 place, 1000 = 3 places) */
+export function meterDecimals(meter: MeterValue | undefined): number | undefined {
+    const scale = meter ? Math.abs(meter.config.scale) : 0;
+    if (!Number.isFinite(scale) || scale <= 1) {
+        return meter ? 0 : undefined;
+    }
+    return Math.min(3, Math.round(Math.log10(scale)));
+}
+
 export function busVoltage(coil: CoilInfo) {
     return findMeter(coil, 'Voltage', 'Bus voltage');
 }
@@ -229,6 +261,10 @@ export function useCoilInfos(coilIDs: CoilID[]): CoilInfo[] {
             meters[config.meterId] = {config, value: meters[config.meterId]?.value || 0};
             return {meters};
         }),
+    }));
+    useIPCListeners<CoilID, undefined>(coilIDs, (coil) => ({
+        channel: getToRenderIPCPerCoil(coil).meters.reset,
+        listener: () => updateCoil(setCoils, coil, index(coil), () => ({meters: []})),
     }));
     useIPCListeners<CoilID, SetMeters>(coilIDs, (coil) => ({
         channel: getToRenderIPCPerCoil(coil).meters.setValue,

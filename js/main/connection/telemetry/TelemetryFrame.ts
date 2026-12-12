@@ -166,12 +166,12 @@ export function sendTelemetryFrame(frame: TelemetryFrame, coil: CoilID, initiali
     switch (frame.type) {
         case TelemetryEvent.GAUGE32:
         case TelemetryEvent.GAUGE: {
-            ipcs.meters(coil).setValue(frame.index, frame.value);
+            ipcs.meters(coil).setLegacyValue(frame.index, frame.value);
             break;
         }
         case TelemetryEvent.GAUGE32_CONF:
         case TelemetryEvent.GAUGE_CONF: {
-            ipcs.meters(coil).configure(frame.meterId, frame.min, frame.max, frame.scale, frame.name);
+            ipcs.meters(coil).configureLegacy(frame.meterId, frame.min, frame.max, frame.scale, frame.name);
             break;
         }
         case TelemetryEvent.CHART_CONF:

@@ -3,7 +3,7 @@ import {Overlay, Popover} from "react-bootstrap";
 import {CoilID} from "../../common/constants";
 import {PopOutWindow} from "../PopOutWindow";
 import {Hint, Icon} from "../TTWidgets";
-import {CoilInfo, coilColor, coilName, MeterValue} from "./CoilModel";
+import {CoilInfo, coilColor, coilName, MeterValue, meterDecimals, meterUnit} from "./CoilModel";
 import {ArcGauge} from "./Controls";
 import {AlarmEntry, AlarmLevel, ScreenModel} from "./ScreenModel";
 
@@ -264,13 +264,10 @@ function displayName(name: string) {
     }
 }
 
-function unitFor(name: string) {
+// Units of Teslaterm's own gauges; the UD3's come from meterUnit
+function virtualUnit(name: string) {
     switch (name) {
-        case 'Voltage': return 'V';
-        case 'Temp1': case 'Temp2': return '°C';
-        case 'Primary': case 'Current': return 'A';
-        case 'Power': return 'W';
-        case 'Dutycycle': case VOLUME: return '%';
+        case VOLUME: return '%';
         case REAL_ONTIME: return 'µs';
         case INTERRUPTER_FREQUENCY: return 'Hz';
         default: return '';
@@ -286,7 +283,8 @@ function MeterGauge(props: {coil: CoilInfo, meter: MeterValue, showCoil: boolean
         value={meter.value}
         min={meter.config.min}
         max={meter.config.max}
-        unit={meter.config.unit ?? unitFor(meter.config.name)}
+        unit={meter.config.meterId < 0 ? virtualUnit(meter.config.name) : meterUnit(meter)}
+        decimals={meterDecimals(meter)}
         color={coilColor(coil.index)}
         arcColor={hot ? 'var(--tt-warn-strong)' : undefined}
         coilName={props.showCoil ? coilName(coil) : undefined}

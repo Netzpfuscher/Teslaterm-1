@@ -314,6 +314,8 @@ export interface ArcGaugeProps {
     min: number;
     max: number;
     unit?: string;
+    // Decimal places the value has (its resolution); fewer are shown for large values. Without: 1, none from 100 on
+    decimals?: number;
     // Outline / tint
     color: string;
     // Colour of the arc; defaults to color
@@ -321,11 +323,23 @@ export interface ArcGaugeProps {
     coilName?: string;
 }
 
+// At most this many digits in a gauge's number
+const GAUGE_DIGITS = 4;
+
+function gaugeDecimals(value: number, decimals: number | undefined) {
+    const magnitude = Math.abs(value);
+    if (decimals === undefined) {
+        return magnitude >= 100 ? 0 : 1;
+    }
+    const integerDigits = magnitude >= 1 ? Math.floor(Math.log10(magnitude)) + 1 : 1;
+    return Math.max(0, Math.min(decimals, GAUGE_DIGITS - integerDigits));
+}
+
 /** Semicircle gauge */
 export function ArcGauge(props: ArcGaugeProps) {
     const range = props.max - props.min;
     const p = range > 0 ? clamp((props.value - props.min) / range * 100, 0, 100) : 0;
-    const shown = Math.abs(props.value) >= 100 ? props.value.toFixed(0) : props.value.toFixed(1);
+    const shown = props.value.toFixed(gaugeDecimals(props.value, props.decimals));
     return <div className={'tt-arc-gauge'} style={{borderColor: props.color}}>
         <svg viewBox={'0 0 120 68'} role={'img'} aria-label={props.name}>
             <path d={'M10 62A50 50 0 0 1 110 62'} className={'tt-arc-bg'}/>

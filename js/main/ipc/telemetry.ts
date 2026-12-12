@@ -3,6 +3,7 @@ import {getToRenderIPCPerCoil} from "../../common/IPCConstantsToRenderer";
 import {NumericTelemetryMetadata, TelemetryState} from "../../common/TelemetryTypes";
 import {getOptionalUD3Connection} from "../connection/connection";
 import {MinConnection, NewTelemetryMetadata, NewTelemetryState} from "../connection/types/MinConnection";
+import {TELEMETRY_TYPE} from "../connection/types/UD3MINConstants";
 import {ipcs, processIPC} from "./IPCProvider";
 
 interface ActiveTelemetry {
@@ -23,13 +24,10 @@ const KNOWN_RANGES: {[name: string]: [number, number]} = {
     Voltage2: [0, 500],
 };
 
-function rangeFor(meta: NewTelemetryMetadata, coil: CoilID): {min: number, max: number} {
+// Display range for a value whose metadata has none (max <= min): the UD3 normally sends one for every value
+function rangeFor(meta: NewTelemetryMetadata): {min: number, max: number} {
     if (meta.max > meta.min) {
         return {max: meta.max, min: meta.min};
-    }
-    const existing = ipcs.meters(coil).getCurrentConfigs().find((cfg) => cfg && cfg.name === meta.name);
-    if (existing && Number.isFinite(existing.min) && Number.isFinite(existing.max) && existing.max > existing.min) {
-        return {max: existing.max, min: existing.min};
     }
     const known = KNOWN_RANGES[meta.name];
     if (known) {
@@ -42,20 +40,28 @@ function publish(coil: CoilID, state: NewTelemetryState) {
     const metadata: NumericTelemetryMetadata[] = [];
     const values: {[id: number]: number} = {};
     for (const meta of state.metadata) {
-        if (meta.type > 6) continue;
-        const range = rangeFor(meta, coil);
-        metadata.push({...meta, ...range});
+        // Strings and buffers are not numbers to show
+        if (meta.type > TELEMETRY_TYPE.FLOAT) continue;
+        metadata.push({...meta, ...rangeFor(meta)});
         if (state.values.has(meta.id)) {
-            const value = state.values.get(meta.id);
-            values[meta.id] = value;
-            ipcs.meters(coil).setValue(meta.id, value);
+            values[meta.id] = state.values.get(meta.id);
         }
     }
+    const meters = ipcs.meters(coil);
     if (configuredRevision.get(coil) !== state.revision) {
+        // New or changed metadata (value IDs can move when the UD3 unregisters a value): the meters are rebuilt
         configuredRevision.set(coil, state.revision);
-        for (const meta of metadata) {
-            ipcs.meters(coil).configure(meta.id, meta.min, meta.max, meta.divider, meta.name, meta.unit);
-        }
+        meters.useRegistered(metadata.map((meta) => ({
+            max: meta.max,
+            meterId: meta.id,
+            min: meta.min,
+            name: meta.name,
+            scale: meta.divider,
+            unit: meta.unit,
+        })));
+    }
+    for (const [id, value] of Object.entries(values)) {
+        meters.setRegisteredValue(Number(id), value);
     }
     const payload: TelemetryState = {coil, metadata, revision: state.revision, values};
     processIPC.send(getToRenderIPCPerCoil(coil).telemetry.state, payload);
@@ -79,4 +85,5 @@ export function stopTelemetryStream(coil: CoilID) {
         active.delete(coil);
     }
     configuredRevision.delete(coil);
+    ipcs.meters(coil).stopRegistered();
 }

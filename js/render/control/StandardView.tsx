@@ -9,6 +9,8 @@ import {
     coilColor,
     coilName,
     findMeter,
+    meterDecimals,
+    meterUnit,
     isArmed,
     isConnected,
     isHot,
@@ -226,16 +228,17 @@ function GaugeGroup(props: {model: ScreenModel, coil: CoilInfo}) {
     return <div className={'tt-std-gauges'} style={{borderColor: color}}>
         <div className={'tt-std-gauges-title'} style={{color}}>{model.single ? 'Coil' : coilName(coil)}</div>
         <div className={'tt-std-gauge-row'}>
-            <ArcGauge name={'Bus voltage'} unit={'V'} color={color} value={bus?.value || 0} min={0}
-                max={bus?.config.max || 400}/>
-            <ArcGauge name={'Temperature'} unit={'°C'} color={color} arcColor={isHot(coil) ? 'var(--tt-warn-strong)' : undefined}
+            <ArcGauge name={'Bus voltage'} unit={meterUnit(bus) ?? 'V'} decimals={meterDecimals(bus)} color={color}
+                value={bus?.value || 0} min={0} max={bus?.config.max || 400}/>
+            <ArcGauge name={'Temperature'} unit={meterUnit(temp) ?? '°C'} decimals={meterDecimals(temp)} color={color}
+                arcColor={isHot(coil) ? 'var(--tt-warn-strong)' : undefined}
                 value={temp?.value || 0} min={0} max={temp?.config.max || 100}/>
-            <ArcGauge name={'Primary current'} unit={'A'} color={color} value={primary?.value || 0}
-                min={0} max={primary?.config.max || 1000}/>
+            <ArcGauge name={'Primary current'} unit={meterUnit(primary) ?? 'A'} decimals={meterDecimals(primary)}
+                color={color} value={primary?.value || 0} min={0} max={primary?.config.max || 1000}/>
             {model.mode !== 'tr' ?
-                <ArcGauge name={'Power'} unit={'W'} color={color} value={power?.value || 0} min={0}
-                    max={power?.config.max || 1000}/> :
-                <ArcGauge name={'Ontime'} unit={'µs'} color={color} value={realOntime} min={0}
+                <ArcGauge name={'Power'} unit={meterUnit(power) ?? 'kW'} decimals={meterDecimals(power)} color={color}
+                    value={power?.value || 0} min={0} max={power?.config.max || 1}/> :
+                <ArcGauge name={'Ontime'} unit={'µs'} decimals={0} color={color} value={realOntime} min={0}
                     max={coil.sliders?.maxOntime || 400}/>}
         </div>
     </div>;
