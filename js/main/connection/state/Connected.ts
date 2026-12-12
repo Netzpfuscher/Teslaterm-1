@@ -5,7 +5,6 @@ import {ipcs} from "../../ipc/IPCProvider";
 import {BootloadableConnection} from "../bootloader/bootloadable_connection";
 import {isMulticoil} from "../connection";
 import {TerminalHandle, UD3Connection} from "../types/UD3Connection";
-import {Bootloading} from "./Bootloading";
 import {IConnectionState} from "./IConnectionState";
 import {Idle} from "./Idle";
 import {Reconnecting} from "./Reconnecting";
@@ -17,7 +16,7 @@ export function resetResponseTimeout(coil: CoilID) {
     lastResponseTime.set(coil, Date.now());
 }
 
-function getResponseTime(coil: CoilID) {
+export function getResponseTime(coil: CoilID) {
     if (!lastResponseTime.has(coil)) {
         lastResponseTime.set(coil, Date.now());
     }
@@ -103,14 +102,6 @@ export class Connected implements IConnectionState {
 
     public tickSlow() {
         this.activeConnection.resetWatchdog();
-    }
-
-    public startBootloading(cyacd: number[]): IConnectionState | undefined {
-        if (this.activeConnection instanceof BootloadableConnection) {
-            return new Bootloading(this.activeConnection, this.idleState, cyacd);
-        } else {
-            return undefined;
-        }
     }
 
     /** Live mode: the MIDI waiting for the next tick goes out now */

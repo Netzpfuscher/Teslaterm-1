@@ -281,3 +281,27 @@ function makeNewCoilID(): CoilID {
     ipcs.initCoilIPC(id);
     return id;
 }
+
+/**
+ * The firmware updater opens coils without the main screen. Meanwhile the connect screen can't connect. False if coils
+ * are open (or being opened) already
+ */
+export function beginUtilitySession(): boolean {
+    if (connectLocked) {
+        return false;
+    }
+    connectLocked = true;
+    return true;
+}
+
+/** A coil ID for the firmware updater: telemetry and commands work as usual, the main window doesn't show it */
+export function makeUtilityCoilID(): CoilID {
+    const id: CoilID = nextCoilID++;
+    ipcs.initCoilIPC(id, false);
+    return id;
+}
+
+/** The firmware updater is done: its coils are gone, the connect screen can connect again */
+export function endUtilitySession() {
+    clearCoils();
+}

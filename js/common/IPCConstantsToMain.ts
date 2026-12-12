@@ -8,6 +8,7 @@ import {ConnectRequest} from "./ConnectionConfig";
 import {ChannelID, FaderID} from "./IPCConstantsToRenderer";
 import {SyncedUIConfig} from "./UIConfig";
 import {SurfaceStatus} from "./SurfaceTypes";
+import {FirmwareKind, FirmwareUpdateRequest} from "./FirmwareUpdateTypes";
 
 // The type parameter is purely a compile-time safeguard to make sure both sides agree on what data should be sent over
 // this channel
@@ -113,6 +114,22 @@ export const IPC_CONSTANTS_TO_MAIN = {
         uploadTo: makeKey<[CoilID | 'all', FullVMSData]>('vms-upload-to'),
         // "Retry now" on the upload banner (disarms an armed coil first)
         retryUpload: makeKey<CoilID>('vms-retry-upload'),
+    },
+    firmware: {
+        // The firmware update window opened: the current state is sent back
+        requestState: makeKey<undefined>('firmware-request-state'),
+        // Choose a .cyacd (UD3) or .hex (Fibernet) file with the file dialog
+        chooseFile: makeKey<FirmwareKind>('firmware-choose-file'),
+        // A file dropped onto the window
+        loadFile: makeKey<[FirmwareKind, DroppedFile]>('firmware-load-file'),
+        clearFile: makeKey<FirmwareKind>('firmware-clear-file'),
+        start: makeKey<FirmwareUpdateRequest>('firmware-start'),
+        // Stops before anything is flashed (ignored once flashing started)
+        cancel: makeKey<undefined>('firmware-cancel'),
+        // The user confirmed that the bus of this coil (index) is discharged
+        confirmDischarged: makeKey<number>('firmware-confirm-discharged'),
+        // Back to choosing files and coils after an update
+        reset: makeKey<undefined>('firmware-reset'),
     },
     signals: {
         // A signal-state view opened/closed for this coil

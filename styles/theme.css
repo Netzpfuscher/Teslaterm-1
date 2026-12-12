@@ -2178,3 +2178,553 @@ body {
     color: var(--tt-muted);
     font-size: 11px;
 }
+
+/* ── Firmware update window (render/connect/FirmwareUpdate.tsx) ─────────── */
+.tt-fw {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    border: 1px solid var(--tt-border);
+    border-radius: 16px;
+    background: var(--tt-surface);
+    box-shadow: var(--tt-shadow);
+    overflow: hidden;
+}
+
+.tt-fw-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 18px 12px;
+    border-bottom: 1px solid var(--tt-border);
+}
+
+.tt-fw-header-icon,
+.tt-fw-file-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+    color: var(--tt-accent-text);
+    background: var(--tt-accent-soft);
+    font-size: 19px;
+}
+
+.tt-fw-header-text {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.tt-fw-title {
+    margin: 0;
+    color: var(--tt-text);
+    font-size: 17px;
+    font-weight: 700;
+}
+
+.tt-fw-pill {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 11px;
+    border: 1px solid var(--tt-border);
+    border-radius: 999px;
+    color: var(--tt-muted);
+    background: var(--tt-surface-2);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.tt-fw-pill-busy {
+    border-color: var(--tt-accent);
+    color: var(--tt-accent-text);
+    background: var(--tt-accent-soft);
+}
+
+.tt-fw-pill-good {
+    border-color: color-mix(in srgb, var(--tt-ok) 50%, transparent);
+    color: var(--tt-ok-text);
+    background: color-mix(in srgb, var(--tt-ok) 12%, transparent);
+}
+
+.tt-fw-pill-bad {
+    border-color: var(--tt-fault-border);
+    color: var(--tt-fault-text);
+    background: var(--tt-fault-tint);
+}
+
+.tt-fw-body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 18px;
+    min-height: 0;
+    padding: 16px 18px;
+    overflow-y: auto;
+}
+
+.tt-fw-section-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 10px;
+    color: var(--tt-text);
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.tt-fw-num {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    color: var(--tt-on-accent);
+    background: var(--tt-accent);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.tt-fw-section-note {
+    margin-left: auto;
+    color: var(--tt-muted);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+/* Firmware files */
+.tt-fw-files {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 10px;
+}
+
+.tt-fw-file {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    min-width: 0;
+    padding: 12px;
+    border: 1.5px dashed var(--tt-border-strong);
+    border-radius: 12px;
+    background: transparent;
+    transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.tt-fw-file-set {
+    border-style: solid;
+    border-color: var(--tt-border);
+    background: var(--tt-surface-2);
+}
+
+.tt-fw-file-drag {
+    border-style: dashed;
+    border-color: var(--tt-accent);
+    background: var(--tt-accent-soft);
+}
+
+.tt-fw-file-unused {
+    opacity: 0.75;
+}
+
+.tt-fw-file-text {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.tt-fw-file-title {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--tt-text);
+    font-size: 13.5px;
+    font-weight: 600;
+}
+
+.tt-fw-file-name {
+    overflow: hidden;
+    margin-top: 2px;
+    color: var(--tt-text);
+    font-family: var(--tt-font-mono);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tt-fw-file-detail {
+    margin-top: 2px;
+    color: var(--tt-muted);
+    font-size: 12px;
+}
+
+.tt-fw-file-detail code {
+    color: var(--tt-accent-text);
+}
+
+.tt-fw-file-error {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    margin-top: 6px;
+    padding: 5px 9px;
+    border: 1px solid var(--tt-fault-border);
+    border-radius: var(--tt-radius-sm);
+    color: var(--tt-fault-text);
+    background: var(--tt-fault-tint);
+    font-size: 12px;
+}
+
+.tt-fw-warn-text {
+    color: var(--tt-warn-text);
+}
+
+.tt-fw-file-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+}
+
+.tt-fw-which {
+    margin-top: 10px;
+    font-size: 13px;
+}
+
+/* Coils */
+.tt-fw-coils {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.tt-fw-coil {
+    border: 1px solid var(--tt-border);
+    border-radius: 12px;
+    background: var(--tt-surface-2);
+    transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.tt-fw-coil-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+}
+
+.tt-fw-pick-row {
+    border-radius: 12px;
+    cursor: pointer;
+}
+
+.tt-fw-pick:not(.tt-fw-pick-on):hover {
+    border-color: var(--tt-border-strong);
+    background: var(--tt-accent-soft);
+}
+
+.tt-fw-pick-row:focus-visible {
+    outline: 2px solid var(--tt-accent);
+    outline-offset: 1px;
+}
+
+.tt-fw-pick-on {
+    border-color: var(--tt-accent);
+    background: var(--tt-surface-solid);
+    box-shadow: 0 0 0 3px var(--tt-accent-soft);
+}
+
+.tt-fw-check {
+    flex: 0 0 auto;
+    color: var(--tt-muted);
+    font-size: 17px;
+}
+
+.tt-fw-pick-on .tt-fw-check {
+    color: var(--tt-accent);
+}
+
+.tt-fw-pick-detail {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 8px 12px 10px 48px;
+    border-top: 1px solid var(--tt-border);
+    font-size: 12.5px;
+}
+
+.tt-fw-installs {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--tt-ok-text);
+    font-weight: 600;
+}
+
+.tt-fw-switch {
+    margin: 0;
+    color: var(--tt-muted);
+}
+
+.tt-fw-chip {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 9px;
+    border: 1px solid var(--tt-border);
+    border-radius: 999px;
+    color: var(--tt-muted);
+    background: var(--tt-surface);
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.tt-fw-chip-good {
+    border-color: color-mix(in srgb, var(--tt-ok) 45%, transparent);
+    color: var(--tt-ok-text);
+    background: color-mix(in srgb, var(--tt-ok) 10%, transparent);
+}
+
+.tt-fw-chip-warn {
+    border-color: color-mix(in srgb, var(--tt-warn) 55%, transparent);
+    color: var(--tt-warn-text);
+    background: var(--tt-warn-tint);
+}
+
+.tt-fw-udname {
+    color: var(--tt-muted);
+    font-weight: 500;
+}
+
+.tt-fw-status {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    color: var(--tt-muted);
+    background: var(--tt-surface);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.tt-fw-status .spinner-border-sm {
+    width: 11px;
+    height: 11px;
+    border-width: 2px;
+}
+
+.tt-fw-status-connecting,
+.tt-fw-status-discharging,
+.tt-fw-status-flashing,
+.tt-fw-status-verifying {
+    color: var(--tt-accent-text);
+    background: var(--tt-accent-soft);
+}
+
+.tt-fw-status-ready,
+.tt-fw-status-done {
+    color: var(--tt-ok-text);
+    background: color-mix(in srgb, var(--tt-ok) 12%, transparent);
+}
+
+.tt-fw-status-confirm {
+    color: var(--tt-warn-text);
+    background: var(--tt-warn-tint);
+}
+
+.tt-fw-status-failed {
+    color: var(--tt-fault-text);
+    background: var(--tt-fault-tint);
+}
+
+.tt-fw-coil-flashing,
+.tt-fw-coil-verifying {
+    border-color: var(--tt-accent);
+    box-shadow: 0 0 0 3px var(--tt-accent-soft);
+}
+
+.tt-fw-coil-confirm {
+    border-color: var(--tt-warn);
+}
+
+.tt-fw-coil-failed {
+    border-color: var(--tt-fault-border);
+}
+
+.tt-fw-coil-done {
+    border-color: color-mix(in srgb, var(--tt-ok) 50%, transparent);
+}
+
+.tt-fw-coil-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 12px 11px 54px;
+}
+
+.tt-fw-step {
+    color: var(--tt-text);
+    font-size: 12.5px;
+}
+
+.tt-fw-bar {
+    position: relative;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--tt-sunken);
+    overflow: hidden;
+}
+
+.tt-fw-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--tt-accent);
+    transition: width 200ms linear;
+}
+
+/* No measurable progress (Fibernet writing, restart): a moving stripe */
+.tt-fw-bar-busy .tt-fw-bar-fill {
+    width: 35% !important;
+    animation: tt-fw-busy 1.4s ease-in-out infinite;
+}
+
+@keyframes tt-fw-busy {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(290%); }
+}
+
+.tt-fw-readouts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.tt-fw-confirm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+    padding: 9px 11px;
+    border: 1px solid color-mix(in srgb, var(--tt-warn) 55%, transparent);
+    border-radius: var(--tt-radius-sm);
+    background: var(--tt-warn-tint);
+}
+
+.tt-fw-confirm-text {
+    display: flex;
+    flex: 1 1 280px;
+    align-items: baseline;
+    gap: 8px;
+    color: var(--tt-warn-text);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+/* Log */
+.tt-fw-log {
+    max-height: 220px;
+    padding: 8px 10px;
+    border: 1px solid var(--tt-border);
+    border-radius: var(--tt-radius-sm);
+    color: var(--tt-console-text);
+    background: var(--tt-console-bg);
+    font-family: var(--tt-font-mono);
+    font-size: 11.5px;
+    line-height: 1.55;
+    overflow-y: auto;
+}
+
+.tt-fw-log-line {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+}
+
+.tt-fw-log-time {
+    flex: 0 0 auto;
+    opacity: 0.55;
+}
+
+.tt-fw-log-icon {
+    flex: 0 0 auto;
+    font-size: 10px;
+}
+
+.tt-fw-log-coil {
+    flex: 0 0 auto;
+    max-width: 160px;
+    overflow: hidden;
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tt-fw-log-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.tt-fw-log-ok .tt-fw-log-icon { color: var(--tt-ok); }
+.tt-fw-log-warn .tt-fw-log-icon { color: var(--tt-warn-strong); }
+.tt-fw-log-error .tt-fw-log-icon { color: var(--tt-live-line); }
+.tt-fw-log-error .tt-fw-log-text { color: var(--tt-live-line); }
+
+/* Footer */
+.tt-fw-footer {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 66px;
+    padding: 12px 18px;
+    border-top: 1px solid var(--tt-border);
+    background: var(--tt-surface-2);
+}
+
+.tt-fw-footer-info {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    color: var(--tt-muted);
+    font-size: 13px;
+}
+
+.tt-fw-final {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 10px;
+}
+
+.tt-fw-final-text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 2px;
+    color: var(--tt-muted);
+    font-size: 12.5px;
+}
+
+.tt-fw-final-text strong {
+    color: var(--tt-text);
+    font-size: 13.5px;
+}
+
+.tt-fw-footer .btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}

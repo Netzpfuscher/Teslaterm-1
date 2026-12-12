@@ -3,11 +3,14 @@ import {CoilID} from "../../../common/constants";
 import {FlightEventType} from "../../../common/FlightRecorderTypes";
 import {SynthType} from "../../../common/MediaTypes";
 import {ISidConnection} from "../../sid/ISidConnection";
+import {MINDataBuffer} from "../../min/MINConstants";
+import {BootloadableConnection} from "../bootloader/bootloadable_connection";
 import {getFlightRecorder} from "../flightrecorder/FlightRecorder";
 import {connectSerialPort} from "./SerialMinConnection";
 import {toCommandID, UD3Connection} from "./UD3Connection";
 
-export class PlainSerialConnection extends UD3Connection {
+/** Plain text terminal (very old firmware, or a UD3 in its bootloader: the bootloader talks raw serial) */
+export class PlainSerialConnection extends BootloadableConnection {
     private serialPort: SerialPort;
     private readonly baudrate: number;
     private readonly port: string;
@@ -22,6 +25,10 @@ export class PlainSerialConnection extends UD3Connection {
         this.serialPort = await connectSerialPort(this.port, this.baudrate);
         this.serialPort.on('data', (data: Buffer) => {
             getFlightRecorder(this.getCoil()).addEvent(FlightEventType.data_from_ud3, data);
+            if (this.isBootloading()) {
+                this.bootloaderCallback(data);
+                return;
+            }
             for (const terminal of this.terminalCallbacks.values()) {
                 terminal.callback(data);
             }
@@ -76,6 +83,14 @@ export class PlainSerialConnection extends UD3Connection {
     }
 
     public getUDName(): string | undefined {
+        return undefined;
+    }
+
+    public sendBootloaderData(data: MINDataBuffer): Promise<void> {
+        return this.sendAsync(Buffer.from([...data]));
+    }
+
+    public getFTPAddress(): string | undefined {
         return undefined;
     }
 

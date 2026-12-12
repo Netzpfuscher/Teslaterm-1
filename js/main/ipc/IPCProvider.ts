@@ -1,3 +1,4 @@
+import {registerFirmwareIPC} from "../connection/firmware/FirmwareUpdater";
 import {ipcMain} from "electron";
 import {CoilID} from "../../common/constants";
 import {getToMainIPCPerCoil, IPCToMainKey, PerCoilMainIPCs} from "../../common/IPCConstantsToMain";
@@ -142,7 +143,8 @@ export class IPCCollection {
         return this.miscByCoil.get(coil);
     }
 
-    public initCoilIPC(coil: CoilID) {
+    /** announce: false for coils of the firmware updater, which the main window doesn't show */
+    public initCoilIPC(coil: CoilID, announce: boolean = true) {
         const tempIPC = new TemporaryIPC();
         this.ipcScopeByCoil.set(coil, tempIPC);
         this.slidersByCoil.set(coil, new SlidersIPC(tempIPC, coil));
@@ -154,8 +156,10 @@ export class IPCCollection {
         this.miscByCoil.set(coil, new ByCoilMiscIPC(tempIPC, coil));
         this.qcwByCoil.set(coil, new QCWIPC(tempIPC, coil));
         initAlarms(coil);
-        this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.registerCoil, [coil, isMulticoil()]);
-        sendCoilSync(coil);
+        if (announce) {
+            this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.registerCoil, [coil, isMulticoil()]);
+            sendCoilSync(coil);
+        }
     }
 
     public clearCoils() {
@@ -194,5 +198,6 @@ export function init() {
     registerSignalIPC(processIPC);
     registerMidiEditIPC(processIPC);
     registerShowModeIPC(processIPC);
+    registerFirmwareIPC(processIPC);
     initSessionVMS();
 }

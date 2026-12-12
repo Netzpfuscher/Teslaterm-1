@@ -67,12 +67,25 @@ export class Bootloader {
         }
     }
 
-    public async connectAndProgram() {
-        this.receive_buffer = [];
-        const infoReply = await this.sendBootloaderCommand(ENTER_BOOTLOADER, []);
-        if (!this.checkChipCompatibility(infoReply)) {
-            return;
+    /**
+     * Connects to the bootloader and writes the whole image. Throws on any error, including a chip-ID that doesn't match
+     * the file. attempts: how often "enter bootloader" is sent before giving up (the UD3 may still be starting it)
+     */
+    public async connectAndProgram(attempts: number = 1) {
+        let infoReply: BootloaderReply | undefined;
+        for (let attempt = 1; attempt <= attempts && !infoReply; ++attempt) {
+            this.receive_buffer = [];
+            this.last_commands = [];
+            try {
+                infoReply = await this.sendBootloaderCommand(ENTER_BOOTLOADER, []);
+            } catch (e) {
+                if (attempt === attempts) {
+                    throw new Error('The bootloader does not answer');
+                }
+                this.send_info(`INFO: No answer from the bootloader yet, trying again (${attempt}/${attempts})`);
+            }
         }
+        await this.checkChipCompatibility(infoReply);
         await this.programAll();
     }
 
@@ -90,17 +103,10 @@ export class Bootloader {
     }
 
     public async loadCyacd(data: number[]) {
-        const cyacd_file = new TextDecoder().decode(new Uint8Array(data))
-            .replace(/\r/g, "")
-            .split('\n');
-        this.chip_id_from_cyacd = cyacd_file[0].substr(0, 8);
+        const parsed = parseCyacd(data);
+        this.chip_id_from_cyacd = parsed.chipID;
+        this.cyacdRows = parsed.rows;
         this.send_info('INFO: Cyacd loaded, found chip-ID: ' + this.chip_id_from_cyacd);
-
-        for (const line of cyacd_file) {
-            if (line.startsWith(":")) {
-                this.cyacdRows[this.cyacdRows.length] = new CyacdRow(line, this.cyacdRows.length);
-            }
-        }
     }
 
     public async finishRow(row: CyacdRow, remainingBytes: number[]): Promise<void> {
@@ -143,8 +149,8 @@ export class Bootloader {
             const data = completeRow.slice(start);
             await this.finishRow(row, data);
             currentRow++;
-            const percent_done = Math.floor((currentRow / (this.cyacdRows.length - 1)) * 100.0);
-            this.progress_cb(percent_done);
+            const percent_done = Math.floor((currentRow / this.cyacdRows.length) * 100.0);
+            this.progress_cb?.(percent_done);
         }
         this.send_info('\r\nINFO: Programming done');
         await this.exit();
@@ -176,30 +182,50 @@ export class Bootloader {
         }), 1000);
     }
 
-    public checkChipCompatibility(reply: BootloaderReply): boolean {
+    /** Throws if the bootloader's answer is broken or the chip is not the one the file is made for */
+    public async checkChipCompatibility(reply: BootloaderReply) {
         if (reply.payload.length !== 8 || reply.code !== CYRET_SUCCESS) {
             console.error("Got boot info ", reply);
-            this.send_info("Invalid boot info");
-            return false;
+            throw new Error('Invalid answer from the bootloader (code ' + reply.code + ')');
         }
         const [chip_id, silicon_rev, ldr_version, ldr_version_2] = jspack.Unpack("<IBHB", reply.payload);
-        const chip_id_from_ud3 = chip_id.toString(16).toUpperCase();
+        const chip_id_from_ud3 = (chip_id >>> 0).toString(16).toUpperCase().padStart(8, '0');
 
-        if (this.chip_id_from_cyacd === chip_id_from_ud3) {
+        if (this.chip_id_from_cyacd.toUpperCase() === chip_id_from_ud3) {
             this.send_info('INFO: Chip-ID matches, start programming of flash');
         } else {
-            this.send_info('INFO: Chip-ID match failed... exit');
-            return false;
+            // Leave the bootloader: the UD3 starts the firmware it has
+            await this.exit();
+            throw new Error(`The file is for chip ${this.chip_id_from_cyacd}, but this UD3 has chip ` +
+                `${chip_id_from_ud3}. Nothing was written`);
         }
 
         this.send_info('\r\nINFO: Connected to bootloader chip-id: ' + this.chip_id_from_cyacd +
             ' silicon-rev: ' + silicon_rev.toString(16).toUpperCase() +
             ' bootloader version: ' + ldr_version.toString(10) + "." + ldr_version_2.toString(10),
         );
-        return true;
     }
 
     private async exit() {
         await this.sendBootloaderCommand(EXIT, [], true);
     }
+}
+
+/** Chip-ID and rows of a .cyacd file. Throws if it isn't one (or a row checksum is wrong) */
+export function parseCyacd(data: number[]): {chipID: string, rows: CyacdRow[]} {
+    const lines = new TextDecoder().decode(new Uint8Array(data)).split(/\r?\n/);
+    const header = lines[0]?.trim() || '';
+    if (!/^[0-9A-Fa-f]{12}$/.test(header)) {
+        throw new Error('Not a .cyacd firmware file (the first line should be the chip-ID)');
+    }
+    const rows: CyacdRow[] = [];
+    for (const line of lines) {
+        if (line.startsWith(":")) {
+            rows.push(new CyacdRow(line.trim(), rows.length));
+        }
+    }
+    if (rows.length === 0) {
+        throw new Error('The file contains no flash rows');
+    }
+    return {chipID: header.substring(0, 8).toUpperCase(), rows};
 }

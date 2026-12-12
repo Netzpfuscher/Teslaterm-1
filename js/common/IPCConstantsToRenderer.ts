@@ -13,6 +13,7 @@ import {SignalStatePayload} from "./SignalTypes";
 import {TelemetryState} from "./TelemetryTypes";
 import {StereoSettings} from "./Stereo";
 import {LevelMeterState, SurfaceAction} from "./SurfaceTypes";
+import {FirmwareUpdateState} from "./FirmwareUpdateTypes";
 
 // The type parameter is purely a compile-time safeguard to make sure both sides agree on what data should be sent over
 // this channel
@@ -60,6 +61,8 @@ export const IPC_CONSTANTS_TO_RENDERER = {
         state: makeKey<PreviewSyncState>('preview-state'),
         twin: makeKey<TwinMessage>('preview-twin'),
     },
+    // Firmware update window: files, coils, progress and log
+    firmwareState: makeKey<FirmwareUpdateState>('firmware-state'),
     signals: {
         // Live signal metadata and values for an open signal-state view
         state: makeKey<SignalStatePayload>('signals-state'),

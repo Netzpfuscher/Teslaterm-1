@@ -4,7 +4,6 @@ import {DroppedFile, IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMai
 import {ToastSeverity} from "../../common/IPCConstantsToRenderer";
 import {isVMSFileName} from "../../common/vms/VMSFileIO";
 import {getMixer} from "../connection/connection";
-import {FirmwareFiletype, handleBootloaderFileDrop} from "../connection/state/Bootloading";
 import {isMediaFile} from "../media/media_player";
 import * as media_player from "../media/media_player";
 import {readShowBundle} from "../media/mixer/ShowBundle";
@@ -29,10 +28,15 @@ export class FileUploadIPC {
             } else if (scriptName === undefined) {
                 ipcs.misc.openGenericToast('Open', `${file.name} contains no songs and no script`, ToastSeverity.warning);
             }
-        } else if (extension === FirmwareFiletype.ud3 || extension === FirmwareFiletype.fibernet) {
-            if (!refusedInShowMode('A firmware update')) {
-                await handleBootloaderFileDrop(extension, file);
-            }
+        } else if (extension === 'cyacd' || extension === 'hex') {
+            // Updates only go through the firmware update window: it sets the kill bit and waits for the bus to
+            // discharge on every coil first
+            ipcs.misc.openGenericToast(
+                'Firmware update',
+                'Disconnect, then use "Firmware update…" at the top of the connect screen. It makes the coils safe ' +
+                'before anything is written.',
+                ToastSeverity.info,
+            );
         } else if (isVMSFileName(file.name)) {
             if (!refusedInShowMode('Loading VMS presets')) {
                 loadVMS(file);

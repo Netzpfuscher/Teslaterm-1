@@ -1,0 +1,746 @@
+import {BrowserWindow, dialog} from "electron";
+import * as fs from "fs";
+import {CoilID, UD3ConnectionType} from "../../../common/constants";
+import {describeTarget, getConnectionTypeInfo, toUD3Options} from "../../../common/ConnectionConfig";
+import {
+    FirmwareCoilState,
+    FirmwareFileInfo,
+    FirmwareKind,
+    FirmwareLogLine,
+    FirmwareSessionPhase,
+    FirmwareTargetRequest,
+    FirmwareUpdateRequest,
+    FirmwareUpdateState,
+} from "../../../common/FirmwareUpdateTypes";
+import {sleep, withTimeout} from "../../../common/helper";
+import {DroppedFile, IPC_CONSTANTS_TO_MAIN} from "../../../common/IPCConstantsToMain";
+import {ConnectionStatus, DEFAULT_UD3_STATE, IPC_CONSTANTS_TO_RENDERER, UD3State} from "../../../common/IPCConstantsToRenderer";
+import {UD3ConnectionOptions} from "../../../common/SingleConnectionOptions";
+import {ipcs, MainIPC, processIPC} from "../../ipc/IPCProvider";
+import {mainWindow} from "../../main_electron";
+import {BootloadableConnection} from "../bootloader/bootloadable_connection";
+import {Bootloader, parseCyacd} from "../bootloader/bootloader";
+import {uploadFibernetFirmware, uploadUD3FirmwareFTP} from "../bootloader/FibernetFTP";
+import {
+    beginUtilitySession,
+    endUtilitySession,
+    getCoilCommands,
+    makeUtilityCoilID,
+    setConnectionState,
+} from "../connection";
+import {getResponseTime, resetResponseTimeout} from "../state/Connected";
+import {IConnectionState} from "../state/IConnectionState";
+import {createUD3Connection, Idle} from "../state/Idle";
+import * as telemetry from "../telemetry";
+import {getUD3State, setUD3State} from "../telemetry/UD3State";
+import {TerminalHandle, UD3Connection} from "../types/UD3Connection";
+
+/*
+ * Firmware update window (render/connect/FirmwareUpdate.tsx). All coils of an update are opened first, get the kill
+ * bit and "bus off", and their bus has to be discharged (or the user confirms it is, if the voltage can't be read).
+ * Only then are they flashed, one after the other. If one coil can't be secured, nothing is flashed.
+ *
+ * Serial (MIN or plain text): the UD3 is sent "bootloader" and the image is written with the Cypress bootloader
+ * protocol. Network (Fibernet): the image is uploaded by FTP and Fibernet writes it to the UD3; a Fibernet firmware
+ * (.hex) is uploaded by FTP as well and installed by resetting Fibernet. After each update the coil is opened again to
+ * see that it runs.
+ *
+ * The coils are registered like normal coils (telemetry and commands work as usual), but the main window doesn't show
+ * them, and the connect screen can't connect while an update runs.
+ */
+
+// The bus counts as discharged below this
+const DISCHARGED_VOLTS = 10;
+// No bus voltage reading after this long: the user has to confirm the bus is discharged
+const TELEMETRY_WAIT_MS = 5_000;
+// The UD3 reports kill bit and bus state every 400 ms. Without a report after this long it is very old firmware that
+// doesn't send it: the voltage alone has to tell
+const STATE_WAIT_MS = 2_500;
+// The bus voltage doesn't drop below DISCHARGED_VOLTS within this: the user is asked
+const DISCHARGE_TIMEOUT_MS = 90_000;
+const CONNECT_TIMEOUT_MS = 15_000;
+// No data from a coil for this long: its connection is lost
+const LOST_AFTER_MS = 5_000;
+// Kill bit and "bus off" are sent again this often while the coil doesn't report them
+const RESEND_SECURE_MS = 3_000;
+// Starting the new firmware: serial bootloader / Fibernet writing the UD3 / Fibernet restarting itself
+const VERIFY_SERIAL_MS = 30_000;
+const VERIFY_FTP_MS = 180_000;
+const VERIFY_FIBERNET_MS = 120_000;
+const MAX_LOG_LINES = 600;
+
+const FILE_FILTERS: {[kind in FirmwareKind]: Electron.FileFilter} = {
+    fibernet: {extensions: ['hex'], name: 'Fibernet firmware (.hex)'},
+    ud3: {extensions: ['cyacd'], name: 'UD3 firmware (.cyacd)'},
+};
+
+class Cancelled extends Error {
+    constructor() {
+        super('Cancelled');
+    }
+}
+
+/** Connection state of a coil opened by the updater: keeps the link alive, nothing else */
+class UpdaterState implements IConnectionState {
+    public constructor(private readonly connection: UD3Connection, private readonly options: UD3ConnectionOptions) {
+    }
+
+    public getConnectionStatus(): ConnectionStatus {
+        // Not CONNECTED: nothing else (media, mixer, preview) treats it as a coil to play on
+        return ConnectionStatus.BOOTLOADING;
+    }
+
+    public async disconnectFromCoil(): Promise<Idle> {
+        this.connection.releaseResources();
+        return new Idle(this.options);
+    }
+
+    public getActiveConnection(): UD3Connection | undefined {
+        return this.inBootloader() ? undefined : this.connection;
+    }
+
+    public tickFast(): IConnectionState {
+        if (!this.inBootloader()) {
+            this.connection.tick();
+        }
+        return this;
+    }
+
+    public tickSlow() {
+        if (!this.inBootloader()) {
+            this.connection.resetWatchdog();
+        }
+    }
+
+    private inBootloader() {
+        return this.connection instanceof BootloadableConnection && this.connection.isBootloading();
+    }
+}
+
+interface CoilJob {
+    index: number;
+    request: FirmwareTargetRequest;
+    options: UD3ConnectionOptions;
+    coil: CoilID;
+    installUD3: boolean;
+    installFibernet: boolean;
+    connection?: UD3Connection;
+    // Set before connecting: the UD3 state is known once telemetry replaced it
+    unknownState?: UD3State;
+    confirmed: boolean;
+    // A warning about this coil (waiting, but not safe) is in the log already
+    guardWarned?: boolean;
+    state: FirmwareCoilState;
+}
+
+interface LoadedFile {
+    info: FirmwareFileInfo;
+    bytes: number[];
+}
+
+function errorText(e: unknown) {
+    const text = e instanceof Error ? e.message : String(e);
+    return text.replace(/^(Error:\s*)+/, '');
+}
+
+/** FTP errors in words: the usual one is a network UD3 without Fibernet (e.g. the simulator) */
+function ftpError(e: unknown, address: string) {
+    const text = errorText(e);
+    if (/ECONNREFUSED|EHOSTUNREACH|ETIMEDOUT/.test(text)) {
+        return new Error(`No FTP server at ${address}: the firmware can only be uploaded through a Fibernet ` +
+            `interface (${text})`);
+    }
+    return new Error('FTP upload failed: ' + text);
+}
+
+/** Intel HEX check for Fibernet images: every line a record, ends with the end-of-file record */
+function checkIntelHex(bytes: number[]) {
+    const lines = new TextDecoder().decode(new Uint8Array(bytes)).split(/\r?\n/).filter((line) => line.trim() !== '');
+    if (lines.length === 0 || !lines.every((line) => /^:[0-9A-Fa-f]{10,}$/.test(line.trim()))) {
+        throw new Error('Not an Intel HEX file');
+    }
+    if (!/^:00000001FF$/i.test(lines[lines.length - 1].trim())) {
+        throw new Error('The file is incomplete (no end record)');
+    }
+    return lines.length;
+}
+
+class FirmwareUpdater {
+    private phase: FirmwareSessionPhase = 'setup';
+    private jobs: CoilJob[] = [];
+    private log: FirmwareLogLine[] = [];
+    private files: {ud3?: LoadedFile, fibernet?: LoadedFile} = {};
+    private fileErrors: {ud3?: string, fibernet?: string} = {};
+    private cancelled = false;
+    private sendTimer: NodeJS.Timeout | undefined;
+
+    public sendState() {
+        if (this.sendTimer) {
+            clearTimeout(this.sendTimer);
+            this.sendTimer = undefined;
+        }
+        const state: FirmwareUpdateState = {
+            coils: this.jobs.map((job) => ({...job.state})),
+            dischargedVolts: DISCHARGED_VOLTS,
+            fileErrors: {...this.fileErrors},
+            files: {fibernet: this.files.fibernet?.info, ud3: this.files.ud3?.info},
+            log: this.log,
+            phase: this.phase,
+        };
+        processIPC.send(IPC_CONSTANTS_TO_RENDERER.firmwareState, state);
+    }
+
+    public async chooseFile(kind: FirmwareKind) {
+        if (this.isBusy()) {
+            return;
+        }
+        const parent = BrowserWindow.getFocusedWindow() || mainWindow;
+        const result = await dialog.showOpenDialog(parent, {
+            filters: [FILE_FILTERS[kind], {extensions: ['*'], name: 'All files'}],
+            properties: ['openFile'],
+            title: kind === 'ud3' ? 'Choose the UD3 firmware' : 'Choose the Fibernet firmware',
+        });
+        const path = result.filePaths?.[0];
+        if (!result.canceled && path) {
+            const bytes = [...await fs.promises.readFile(path)];
+            this.loadFile(kind, {bytes, name: path.replace(/^.*[\\/]/, ''), path});
+        }
+    }
+
+    public loadFile(kind: FirmwareKind, file: DroppedFile) {
+        if (this.isBusy()) {
+            return;
+        }
+        try {
+            let detail: string;
+            if (kind === 'ud3') {
+                const parsed = parseCyacd(file.bytes);
+                detail = `Chip-ID ${parsed.chipID} · ${parsed.rows.length} flash rows`;
+            } else {
+                detail = `${checkIntelHex(file.bytes)} records`;
+            }
+            const info: FirmwareFileInfo = {
+                detail, kind, name: file.name, path: file.path || file.name, sizeBytes: file.bytes.length,
+            };
+            this.files[kind] = {bytes: file.bytes, info};
+            delete this.fileErrors[kind];
+        } catch (e) {
+            delete this.files[kind];
+            this.fileErrors[kind] = `${file.name}: ${errorText(e)}`;
+        }
+        this.sendState();
+    }
+
+    public clearFile(kind: FirmwareKind) {
+        if (!this.isBusy()) {
+            delete this.files[kind];
+            delete this.fileErrors[kind];
+            this.sendState();
+        }
+    }
+
+    public confirmDischarged(index: number) {
+        const job = this.jobs[index];
+        if (job && job.state.phase === 'confirm') {
+            job.confirmed = true;
+            this.addLog('warn', 'You confirmed that the bus is discharged', job);
+        }
+    }
+
+    public cancel() {
+        if (this.phase === 'securing') {
+            this.cancelled = true;
+        }
+    }
+
+    public reset() {
+        if (!this.isBusy()) {
+            this.phase = 'setup';
+            this.jobs = [];
+            this.log = [];
+            this.sendState();
+        }
+    }
+
+    public async start(request: FirmwareUpdateRequest) {
+        if (this.isBusy()) {
+            return;
+        }
+        this.log = [];
+        this.jobs = [];
+        this.cancelled = false;
+        const ud3 = request.ud3 ? this.files.ud3 : undefined;
+        const fibernet = request.fibernet ? this.files.fibernet : undefined;
+        if (!ud3 && !fibernet) {
+            this.addLog('error', 'Choose a firmware file first');
+            this.sendState();
+            return;
+        }
+        if (!beginUtilitySession()) {
+            this.addLog('error', 'Coils are connected in the main window. Disconnect them first.');
+            this.sendState();
+            return;
+        }
+        this.jobs = request.targets.map((target, index) => this.makeJob(target, index, !!ud3, !!fibernet));
+        const toUpdate = this.jobs.filter((job) => job.state.phase !== 'skipped');
+        this.phase = 'securing';
+        const what = [ud3 && `UD3 firmware ${ud3.info.name}`, fibernet && `Fibernet firmware ${fibernet.info.name}`]
+            .filter((s) => s).join(' and ');
+        this.addLog('info', `Updating ${toUpdate.length === 1 ? '1 coil' : `${toUpdate.length} coils`} with ${what}`);
+        this.addLog('info', 'Making every coil safe first: kill bit, bus off, bus discharged');
+        this.sendState();
+        let guard: NodeJS.Timeout | undefined;
+        try {
+            const secured = toUpdate.map((job) => this.secure(job).catch((e) => {
+                // One coil can't be made safe: the others stop waiting, nothing is flashed
+                this.cancelled = true;
+                throw e;
+            }));
+            const results = await Promise.allSettled(secured);
+            const failed = results.some((result) => result.status === 'rejected');
+            if (failed) {
+                for (const job of toUpdate) {
+                    if (job.state.phase !== 'failed') {
+                        this.setPhase(job, 'skipped', 'Not updated');
+                    }
+                }
+                const cancelledByUser = results.every((r) => r.status === 'fulfilled' || r.reason instanceof Cancelled);
+                this.addLog('error', cancelledByUser ?
+                    'Cancelled. Nothing was flashed.' :
+                    'Not every coil could be made safe, so nothing was flashed.');
+                this.addLog('info', 'The kill bit stays set until the coils are connected in the main window again.');
+                this.phase = 'aborted';
+                return;
+            }
+            this.phase = 'updating';
+            this.addLog('ok', 'All coils are safe. Starting the update.');
+            this.sendState();
+            guard = setInterval(() => this.guardWaiting(toUpdate), 1000);
+            for (const job of toUpdate) {
+                try {
+                    await this.update(job, ud3?.bytes, fibernet?.bytes);
+                    this.setPhase(job, 'done', job.state.udName ? `Updated, running as "${job.state.udName}"` : 'Updated');
+                    this.addLog('ok', 'Update done', job);
+                } catch (e) {
+                    job.state.error = errorText(e);
+                    this.setPhase(job, 'failed', 'Update failed');
+                    this.addLog('error', 'Update failed: ' + errorText(e), job);
+                }
+                await this.release(job);
+            }
+            const failedJobs = toUpdate.filter((job) => job.state.phase === 'failed').length;
+            this.addLog(failedJobs ? 'error' : 'ok', failedJobs ?
+                `Finished: ${failedJobs} of ${toUpdate.length} updates failed` :
+                `Finished: ${toUpdate.length === 1 ? 'the coil is' : 'all coils are'} up to date`);
+            this.phase = 'finished';
+        } catch (e) {
+            console.error('Firmware update', e);
+            this.addLog('error', 'Unexpected error: ' + errorText(e));
+            this.phase = 'aborted';
+        } finally {
+            clearInterval(guard);
+            await Promise.all(this.jobs.map((job) => this.release(job)));
+            endUtilitySession();
+            this.sendState();
+        }
+    }
+
+    private isBusy() {
+        return this.phase === 'securing' || this.phase === 'updating';
+    }
+
+    private makeJob(request: FirmwareTargetRequest, index: number, ud3: boolean, fibernet: boolean): CoilJob {
+        const network = request.target.type === UD3ConnectionType.udp_min;
+        const job: CoilJob = {
+            coil: -1,
+            confirmed: false,
+            index,
+            installFibernet: fibernet && network,
+            installUD3: ud3,
+            options: toUD3Options(request.target),
+            request,
+            state: {
+                connectionType: request.target.type,
+                description: `${describeTarget(request.target)} · ${getConnectionTypeInfo(request.target.type).label}`,
+                method: network ? 'fibernet' : 'serial',
+                name: request.name,
+                phase: 'waiting',
+                step: 'Waiting',
+            },
+        };
+        if (!job.installUD3 && !job.installFibernet) {
+            job.state.phase = 'skipped';
+            job.state.step = 'Nothing to install (a Fibernet firmware needs a network connection)';
+        }
+        return job;
+    }
+
+    // ---- Making the coils safe ----
+
+    private async secure(job: CoilJob) {
+        try {
+            job.coil = makeUtilityCoilID();
+            if (job.request.alreadyInBootloader) {
+                await this.openBootloader(job);
+            } else {
+                await this.open(job, CONNECT_TIMEOUT_MS);
+                this.addLog('info', 'Kill bit set, bus off', job);
+            }
+            await this.waitDischarged(job);
+        } catch (e) {
+            if (e instanceof Cancelled) {
+                this.setPhase(job, 'waiting', 'Cancelled');
+            } else {
+                job.state.error = errorText(e);
+                this.setPhase(job, 'failed', 'Could not be made safe');
+                this.addLog('error', errorText(e), job);
+            }
+            throw e;
+        }
+    }
+
+    /** Opens the coil, sets the kill bit and switches the bus off, starts the telemetry */
+    private async open(job: CoilJob, timeoutMs: number) {
+        this.setPhase(job, 'connecting', 'Connecting…');
+        const connection = await createUD3Connection(job.coil, job.options);
+        job.connection = connection;
+        setConnectionState(job.coil, new UpdaterState(connection, job.options));
+        job.unknownState = {...DEFAULT_UD3_STATE};
+        setUD3State(job.coil, job.unknownState);
+        await connection.startTerminal(
+            TerminalHandle.automatic,
+            // Always "initializing": no alarm toasts for these coils
+            (data) => telemetry.receive_main(job.coil, data, true, true),
+        );
+        await withTimeout(connection.connect(), timeoutMs, 'Connecting');
+        // From here on, data from the UD3 counts as its answer
+        resetResponseTimeout(job.coil);
+        const since = Date.now();
+        job.state.udName = connection.getUDName() || job.state.udName;
+        this.setPhase(job, 'connecting', 'Setting the kill bit…');
+        await this.sendSecure(job);
+        await getCoilCommands(job.coil).startTelemetry();
+        // Plain serial connects without the UD3 answering: wait for its first data
+        while (getResponseTime(job.coil) <= since) {
+            this.throwIfCancelled();
+            if (Date.now() - since > timeoutMs) {
+                throw new Error('The UD3 does not answer');
+            }
+            await sleep(100);
+        }
+        job.state.udName = connection.getUDName() || job.state.udName;
+    }
+
+    private async sendSecure(job: CoilJob) {
+        const commands = getCoilCommands(job.coil);
+        await commands.sendCommand('\r');
+        await commands.setKill();
+        await commands.busOff();
+    }
+
+    /** Recovery: the UD3 is in its bootloader already (a failed update), only the raw serial port is opened */
+    private async openBootloader(job: CoilJob) {
+        this.setPhase(job, 'connecting', 'Opening the serial port…');
+        const connection = await createUD3Connection(
+            job.coil, {...job.options, connectionType: UD3ConnectionType.serial_plain} as UD3ConnectionOptions,
+        );
+        job.connection = connection;
+        setConnectionState(job.coil, new UpdaterState(connection, job.options));
+        await withTimeout(connection.connect(), CONNECT_TIMEOUT_MS, 'Opening the serial port');
+        this.addLog('info', 'Serial port open. The UD3 is in its bootloader, so it can\'t report its bus.', job);
+    }
+
+    private async waitDischarged(job: CoilJob) {
+        const start = Date.now();
+        let lastSecure = start;
+        this.setPhase(job, 'discharging', 'Waiting for the bus to discharge…');
+        for (;;) {
+            this.throwIfCancelled();
+            const now = Date.now();
+            const inBootloader = job.request.alreadyInBootloader;
+            if (!inBootloader && now - getResponseTime(job.coil) > LOST_AFTER_MS) {
+                throw new Error('The connection was lost');
+            }
+            const ud3 = getUD3State(job.coil);
+            const stateKnown = !inBootloader && ud3 !== job.unknownState;
+            // A gauge without a value yet would read 0 V: it doesn't count
+            const gauge = inBootloader ? undefined : ipcs.meters(job.coil)?.findValue('Voltage', 'Bus voltage');
+            const meter = gauge?.received ? gauge : undefined;
+            job.state.busVolts = meter?.value;
+            if (stateKnown) {
+                job.state.killSet = ud3.killBitSet;
+                job.state.busActive = ud3.busActive;
+            }
+            // Old firmware without the state report: the commands were sent, the voltage has to tell
+            const secured = stateKnown ? ud3.killBitSet && !ud3.busActive : inBootloader || now - start > STATE_WAIT_MS;
+            if (stateKnown && !secured && now - lastSecure > RESEND_SECURE_MS) {
+                lastSecure = now;
+                await this.sendSecure(job);
+            }
+            if (secured && meter !== undefined && meter.value < DISCHARGED_VOLTS) {
+                job.state.confirmReason = undefined;
+                this.setPhase(job, 'ready', `Safe, bus at ${meter.value.toFixed(0)} V`);
+                this.addLog('ok', `Bus discharged (${meter.value.toFixed(0)} V)`, job);
+                return;
+            }
+            if (secured && job.confirmed) {
+                job.state.confirmReason = undefined;
+                this.setPhase(job, 'ready', 'Safe (confirmed by you)');
+                return;
+            }
+            if (job.state.phase !== 'confirm') {
+                if (meter === undefined && (inBootloader || now - start > TELEMETRY_WAIT_MS)) {
+                    job.state.confirmReason = 'noTelemetry';
+                    this.setPhase(job, 'confirm', 'Can\'t read the bus voltage: check that the bus is discharged');
+                    this.addLog('warn', 'No bus voltage reading. Waiting for you to confirm the bus is discharged.', job);
+                } else if (meter !== undefined && now - start > DISCHARGE_TIMEOUT_MS) {
+                    job.state.confirmReason = 'stillCharged';
+                    this.setPhase(job, 'confirm', `The bus is still at ${meter.value.toFixed(0)} V`);
+                    this.addLog(
+                        'warn', `The bus is still at ${meter.value.toFixed(0)} V after ` +
+                        `${DISCHARGE_TIMEOUT_MS / 1000} s. Waiting for it, or for you to confirm.`, job,
+                    );
+                } else if (meter !== undefined) {
+                    job.state.step = secured ?
+                        `Waiting for the bus to discharge: ${meter.value.toFixed(0)} V` :
+                        'Waiting for the coil to report kill bit and bus off…';
+                }
+            }
+            this.scheduleSend();
+            await sleep(200);
+        }
+    }
+
+    private throwIfCancelled() {
+        if (this.cancelled) {
+            throw new Cancelled();
+        }
+    }
+
+    // ---- Updating ----
+
+    private async update(job: CoilJob, ud3?: number[], fibernet?: number[]) {
+        if (job.state.method === 'serial') {
+            await this.flashSerial(job, ud3);
+            return;
+        }
+        if (job.installUD3 && ud3) {
+            await this.flashUD3OverFTP(job, ud3);
+        }
+        if (job.installFibernet && fibernet) {
+            await this.flashFibernet(job, fibernet);
+        }
+    }
+
+    /** Right before flashing: the coil still reports kill bit and bus off (it gets them again for up to 5 s) */
+    private async checkStillSafe(job: CoilJob) {
+        if (job.request.alreadyInBootloader) {
+            return;
+        }
+        const start = Date.now();
+        for (;;) {
+            if (Date.now() - getResponseTime(job.coil) > LOST_AFTER_MS) {
+                throw new Error('The connection was lost before the update');
+            }
+            const ud3 = getUD3State(job.coil);
+            if (ud3 === job.unknownState || (ud3.killBitSet && !ud3.busActive)) {
+                return;
+            }
+            if (Date.now() - start > 5000) {
+                throw new Error('The coil no longer reports kill bit and bus off, so it was not flashed');
+            }
+            await this.sendSecure(job);
+            await sleep(1000);
+        }
+    }
+
+    /** While an update runs: coils waiting for their turn get kill bit and bus off again if they report otherwise */
+    private guardWaiting(jobs: CoilJob[]) {
+        for (const job of jobs) {
+            if (job.state.phase !== 'ready' || !job.connection || job.request.alreadyInBootloader) {
+                continue;
+            }
+            const gauge = ipcs.meters(job.coil)?.findValue('Voltage', 'Bus voltage');
+            if (gauge?.received) {
+                job.state.busVolts = gauge.value;
+            }
+            const ud3 = getUD3State(job.coil);
+            if (ud3 === job.unknownState) {
+                continue;
+            }
+            job.state.killSet = ud3.killBitSet;
+            job.state.busActive = ud3.busActive;
+            if (!ud3.killBitSet || ud3.busActive) {
+                if (!job.guardWarned) {
+                    job.guardWarned = true;
+                    this.addLog('warn', 'Reports the kill bit reset or the bus on while waiting: sending kill bit and ' +
+                        'bus off again', job);
+                }
+                this.sendSecure(job).catch(() => {});
+            } else {
+                job.guardWarned = false;
+            }
+        }
+        this.scheduleSend();
+    }
+
+    private async flashSerial(job: CoilJob, image: number[]) {
+        await this.checkStillSafe(job);
+        const connection = job.connection;
+        if (!(connection instanceof BootloadableConnection)) {
+            throw new Error('This connection can\'t be used for the bootloader');
+        }
+        this.setPhase(job, 'flashing', 'Starting the bootloader…');
+        job.state.progress = 0;
+        if (!job.request.alreadyInBootloader) {
+            // Not acknowledged: the UD3 restarts into its bootloader right away
+            connection.sendTelnet(Buffer.from('\rbootloader\r'), TerminalHandle.automatic).catch(() => {});
+            await sleep(3000);
+        }
+        const loader = new Bootloader();
+        await loader.loadCyacd(image);
+        connection.enterBootloaderMode((data) => loader.onDataReceived([...data]));
+        loader.set_info_cb((text) => {
+            const line = text.replace(/^\s*(INFO:\s*)?/, '').trim();
+            if (line) {
+                this.addLog('info', line, job);
+            }
+        });
+        loader.set_progress_cb((percent) => {
+            job.state.progress = percent / 100;
+            this.setPhase(job, 'flashing', `Writing the firmware: ${percent} %`);
+        });
+        loader.set_write_cb((data) => connection.sendBootloaderData(data));
+        this.setPhase(job, 'flashing', 'Connecting to the bootloader…');
+        await loader.connectAndProgram(5);
+        job.state.progress = 1;
+        this.addLog('ok', 'Firmware written', job);
+        await this.release(job);
+        await this.verify(job, 2000, VERIFY_SERIAL_MS, 'Waiting for the UD3 to start the new firmware…');
+    }
+
+    private ftpAddress(job: CoilJob) {
+        const connection = job.connection;
+        const address = connection instanceof BootloadableConnection ? connection.getFTPAddress() : undefined;
+        if (!address) {
+            throw new Error('No Fibernet address for this connection');
+        }
+        return address;
+    }
+
+    private async flashUD3OverFTP(job: CoilJob, image: number[]) {
+        await this.checkStillSafe(job);
+        const address = this.ftpAddress(job);
+        job.state.progress = undefined;
+        this.setPhase(job, 'flashing', `Uploading the firmware to Fibernet (${address})…`);
+        await withTimeout(uploadUD3FirmwareFTP(address, image), 60_000, 'FTP upload').catch((e) => {
+            throw ftpError(e, address);
+        });
+        this.addLog('ok', 'Firmware uploaded. Fibernet is writing it to the UD3.', job);
+        await this.release(job);
+        this.setPhase(job, 'flashing', 'Fibernet is writing the firmware to the UD3…');
+        await this.verify(job, 8000, VERIFY_FTP_MS, 'Fibernet is writing the firmware, waiting for the UD3…');
+    }
+
+    private async flashFibernet(job: CoilJob, image: number[]) {
+        await this.checkStillSafe(job);
+        const connection = job.connection;
+        if (!(connection instanceof BootloadableConnection)) {
+            throw new Error('Not a Fibernet connection');
+        }
+        this.ftpAddress(job);
+        job.state.progress = undefined;
+        this.setPhase(job, 'flashing', 'Uploading the Fibernet firmware…');
+        await withTimeout(uploadFibernetFirmware(connection, image), 60_000, 'Fibernet upload').catch((e) => {
+            throw ftpError(e, this.ftpAddress(job));
+        });
+        this.addLog('ok', 'Fibernet firmware uploaded. Fibernet restarts to install it.', job);
+        await this.release(job);
+        await this.verify(job, 8000, VERIFY_FIBERNET_MS, 'Fibernet is installing its new firmware…');
+    }
+
+    /** Opens the coil again until it answers (the new firmware runs), and makes it safe again */
+    private async verify(job: CoilJob, initialWaitMs: number, timeoutMs: number, waitText: string) {
+        this.setPhase(job, 'verifying', waitText);
+        job.state.progress = undefined;
+        job.request = {...job.request, alreadyInBootloader: false};
+        await sleep(initialWaitMs);
+        const start = Date.now();
+        let lastError = '';
+        for (;;) {
+            try {
+                await this.open(job, 8000);
+                this.setPhase(job, 'verifying', 'Running again');
+                const name = job.state.udName;
+                this.addLog('ok', name ? `The UD3 runs again, as "${name}"` : 'The UD3 runs again', job);
+                return;
+            } catch (e) {
+                lastError = errorText(e);
+                await this.release(job);
+            }
+            if (Date.now() - start > timeoutMs) {
+                throw new Error(`The UD3 did not come back within ${timeoutMs / 1000} s (${lastError})`);
+            }
+            this.setPhase(job, 'verifying', waitText);
+            await sleep(2000);
+        }
+    }
+
+    private async release(job: CoilJob) {
+        const connection = job.connection;
+        job.connection = undefined;
+        if (!connection) {
+            return;
+        }
+        // No more ticks on the closed connection
+        setConnectionState(job.coil, new Idle(job.options));
+        try {
+            if (!(connection instanceof BootloadableConnection && connection.isBootloading())) {
+                await withTimeout(connection.disconnect(), 1500, 'Disconnect');
+            } else {
+                connection.releaseResources();
+            }
+        } catch (e) {
+            console.warn('Firmware update: while closing a connection', e);
+            try {
+                connection.releaseResources();
+            } catch {
+                // Already closed
+            }
+        }
+    }
+
+    // ---- State and log ----
+
+    private setPhase(job: CoilJob, phase: FirmwareCoilState['phase'], step: string) {
+        job.state.phase = phase;
+        job.state.step = step;
+        this.scheduleSend();
+    }
+
+    private addLog(level: FirmwareLogLine['level'], text: string, job?: CoilJob) {
+        this.log = [...this.log, {coil: job?.index, level, text, time: Date.now()}].slice(-MAX_LOG_LINES);
+        this.scheduleSend();
+    }
+
+    /** At most ten updates a second (progress and voltages change often) */
+    private scheduleSend() {
+        if (!this.sendTimer) {
+            this.sendTimer = setTimeout(() => this.sendState(), 100);
+        }
+    }
+}
+
+const updater = new FirmwareUpdater();
+
+export function registerFirmwareIPC(ipc: MainIPC) {
+    const channels = IPC_CONSTANTS_TO_MAIN.firmware;
+    ipc.on(channels.requestState, () => updater.sendState());
+    ipc.onAsync(channels.chooseFile, (kind) => updater.chooseFile(kind));
+    ipc.on(channels.loadFile, ([kind, file]) => updater.loadFile(kind, file));
+    ipc.on(channels.clearFile, (kind) => updater.clearFile(kind));
+    ipc.onAsync(channels.start, (request) => updater.start(request));
+    ipc.on(channels.cancel, () => updater.cancel());
+    ipc.on(channels.confirmDischarged, (index) => updater.confirmDischarged(index));
+    ipc.on(channels.reset, () => updater.reset());
+}

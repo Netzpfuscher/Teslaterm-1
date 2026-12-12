@@ -26,6 +26,8 @@ import {CoilEntry, CoilList, entryDisplayName, findFavourite} from "./CoilList";
 import {Favourites} from "./Favourites";
 import {SetupPicker} from "./SetupPicker";
 import {DeviceSuggestions} from "./TargetForm";
+import {FirmwareUpdate, isFirmwareUpdateRunning, useFirmwareState} from "./FirmwareUpdate";
+import {PopOutWindow} from "../PopOutWindow";
 
 // Opening the coils takes longer than this: the dialog offers to go back
 const OPENING_SLOW_MS = 15_000;
@@ -74,9 +76,33 @@ function useDeviceSuggestions(): DeviceSuggestions {
     return useMemo(() => ({serialPorts, udpDevices}), [serialPorts, udpDevices]);
 }
 
-function TopBar(props: ConnectScreenProps) {
+interface TopBarProps extends ConnectScreenProps {
+    firmwareOpen: boolean;
+    firmwareRunning: boolean;
+    openFirmware: () => any;
+}
+
+function TopBar(props: TopBarProps) {
     const dark = props.config.darkMode;
     return <header className={'tt-connect-topbar'}>
+        <Hint
+            hint={props.firmwareRunning ?
+                'A firmware update is running. Click to show its window.' :
+                'Update the firmware of your coils (UD3 over USB/serial or Fibernet, Fibernet itself over the ' +
+                'network). Opens its own window: the coils are made safe (kill bit, bus off and discharged) first.'}
+            placement={'bottom'}
+        >
+            <Button
+                variant={props.firmwareRunning ? 'warning' : 'outline-secondary'}
+                size={'sm'}
+                active={props.firmwareOpen}
+                onClick={props.openFirmware}
+            >
+                {props.firmwareRunning ?
+                    <><span className={'spinner-border spinner-border-sm'} role={'status'}/> Firmware update running…</> :
+                    <><Icon name={'cpu'}/> Firmware update…</>}
+            </Button>
+        </Hint>
         <Hint
             hint={'Open a flight recording (.zip file) to look at the telemetry and events of an earlier session, ' +
                 'e.g. after a fault. Recordings are saved while connected via Commands → Export Flight Recording.'}
@@ -118,7 +144,12 @@ export function ConnectScreen(props: ConnectScreenProps) {
     const [activeSetupId, setActiveSetupId] = useState<string>();
     const [renamingFavId, setRenamingFavId] = useState<string>();
     const [confirmDialog, confirm] = useConfirm();
+    const [firmwareOpen, setFirmwareOpen] = useState(false);
+    const firmwareRunning = isFirmwareUpdateRunning(useFirmwareState());
 
+    // The firmware updater uses the coils itself
+    const firmwareBlock = firmwareRunning ? 'A firmware update is running. Connect once it is finished.' :
+        firmwareOpen ? 'Close the firmware update window first' : undefined;
     const firstProblem = (() => {
         for (let i = 0; i < entries.length; ++i) {
             const problem = getTargetProblem(entries[i].target);
@@ -177,6 +208,9 @@ export function ConnectScreen(props: ConnectScreenProps) {
     const connect = (targets: ConnectionTarget[], advancedOptions: AdvancedOptions) => {
         if (opening && !opening.error) {
             // Already opening: a second click (or Enter) would open every coil twice
+            return;
+        }
+        if (firmwareBlock) {
             return;
         }
         setOpening({count: targets.length, names: targets.map((t) => entryDisplayName(config.favourites, t)),
@@ -323,7 +357,20 @@ export function ConnectScreen(props: ConnectScreenProps) {
     const multiple = entries.length > 1;
     const connectLabel = multiple ? `Connect ${entries.length} coils` : 'Connect';
     return <div className={'tt-connect-screen'}>
-        <TopBar {...props}/>
+        <TopBar
+            {...props}
+            firmwareOpen={firmwareOpen}
+            firmwareRunning={firmwareRunning}
+            openFirmware={() => setFirmwareOpen(true)}
+        />
+        {firmwareOpen && <PopOutWindow
+            title={'Teslaterm – Firmware update'}
+            width={860}
+            height={780}
+            onClose={() => setFirmwareOpen(false)}
+        >
+            <FirmwareUpdate listTargets={entries.map((entry) => entry.target)} favourites={config.favourites}/>
+        </PopOutWindow>}
         <main className={'tt-connect-layout'}>
             <section className={'tt-card tt-coils-card'} aria-label={'Coils to connect'}>
                 <div className={'tt-card-heading'}>
@@ -375,11 +422,11 @@ export function ConnectScreen(props: ConnectScreenProps) {
                             <strong>Show mode:</strong> all coils are controlled together, with a mixer.
                         </span></>}
                     </div>
-                    <Hint hint={firstProblem} placement={'top-end'}>
+                    <Hint hint={firmwareBlock || firstProblem} placement={'top-end'}>
                         <Button
                             size={'lg'}
                             className={'tt-connect-button'}
-                            disabled={!!firstProblem || (!!opening && !opening.error)}
+                            disabled={!!firstProblem || !!firmwareBlock || (!!opening && !opening.error)}
                             onClick={() => connect(entries.map((entry) => entry.target), advanced)}
                         >
                             <Icon name={'plug-fill'}/> {connectLabel}

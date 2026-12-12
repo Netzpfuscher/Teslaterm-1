@@ -52,21 +52,29 @@ export class Idle implements IConnectionState {
 
     private async createConnection(coil: CoilID): Promise<UD3Connection | undefined> {
         resetAlarms(coil);
-        const type = this.options.connectionType;
-        switch (type) {
-            case UD3ConnectionType.serial_plain:
-                return connectSerial(coil, this.options.options, createPlainSerialConnection);
-            case UD3ConnectionType.serial_min:
-                return connectSerial(coil, this.options.options, createMinSerialConnection);
-            case UD3ConnectionType.udp_min:
-                return connectUDP(coil, this.options.options);
-            default:
-                ipcs.connectionUI.sendConnectionError(
-                    coil,
-                    `Connection type "${CONNECTION_TYPE_DESCS.get(type)}" (${type}) is currently not supported`,
-                );
-                return undefined;
+        try {
+            return await createUD3Connection(coil, this.options);
+        } catch (e) {
+            ipcs.connectionUI.sendConnectionError(coil, e instanceof Error ? e.message : String(e));
+            return undefined;
         }
+    }
+}
+
+/** The connection object for these options (not connected yet). Throws if the device can't be found */
+export async function createUD3Connection(coil: CoilID, options: UD3ConnectionOptions): Promise<UD3Connection> {
+    const type = options.connectionType;
+    switch (type) {
+        case UD3ConnectionType.serial_plain:
+            return connectSerial(coil, options.options, createPlainSerialConnection);
+        case UD3ConnectionType.serial_min:
+            return connectSerial(coil, options.options, createMinSerialConnection);
+        case UD3ConnectionType.udp_min:
+            return connectUDP(coil, options.options);
+        default:
+            throw new Error(
+                `Connection type "${CONNECTION_TYPE_DESCS.get(type)}" (${type}) is currently not supported`,
+            );
     }
 }
 
@@ -83,15 +91,14 @@ async function connectSerial(
     coil: CoilID,
     options: SerialConnectionOptions,
     create: (coil: CoilID, port: string, baudrate: number) => UD3Connection,
-): Promise<UD3Connection | undefined> {
+): Promise<UD3Connection> {
     if (options.autoconnect && options.autoVendorID && options.autoProductID) {
         for (const port of await collectSerialConnectionSuggestions()) {
             if (port.vendorID === options.autoVendorID && port.productID === options.autoProductID) {
                 return create(coil, port.path, options.baudrate);
             }
         }
-        ipcs.connectionUI.sendConnectionError(coil, "Did not find device with specified product/vendor ID");
-        return undefined;
+        throw new Error("Did not find device with specified product/vendor ID");
     } else {
         return create(coil, options.serialPort, options.baudrate);
     }
@@ -104,8 +111,7 @@ async function connectUDP(coil: CoilID, options: UDPConnectionOptions) {
                 return createMinUDPConnection(coil, options.udpMinPort, port.remoteIP);
             }
         }
-        ipcs.connectionUI.sendConnectionError(coil, "Did not find UD3 with specified name");
-        return undefined;
+        throw new Error("Did not find UD3 with specified name");
     } else {
         return createMinUDPConnection(coil, options.udpMinPort, addressFromString(options.remoteIP));
     }

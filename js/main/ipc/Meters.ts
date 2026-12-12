@@ -45,12 +45,16 @@ export class MetersIPC {
         this.processIPC.send(this.renderIPCs.meters.setValue, {values: this.lastScaledValues});
     }
 
-    /** The current value of the first telemetry gauge with one of these names (case ignored), with its range */
-    public findValue(...names: string[]): {value: number, min: number, max: number} | undefined {
+    /**
+     * The current value of the first telemetry gauge with one of these names (case ignored), with its range. received:
+     * false while the gauge is configured but has no value yet (value is 0 then)
+     */
+    public findValue(...names: string[]): {value: number, min: number, max: number, received: boolean} | undefined {
         for (const name of names) {
             const config = this.configs.find((cfg) => cfg && cfg.name.toLowerCase() === name.toLowerCase());
             if (config) {
-                return {max: config.max, min: config.min, value: this.lastScaledValues[config.meterId] ?? 0};
+                const last = this.lastScaledValues[config.meterId];
+                return {max: config.max, min: config.min, received: last !== undefined, value: last ?? 0};
             }
         }
         return undefined;
