@@ -54,23 +54,30 @@ export class TraceConfig {
 export class TraceStats {
     public readonly min: number;
     public readonly max: number;
+    public readonly samples: number;
+    private readonly sum: number;
     private readonly squareSum: number;
-    private readonly samples: number;
 
     constructor(
         min: number = Number.POSITIVE_INFINITY,
         max: number = Number.NEGATIVE_INFINITY,
         squareSum: number = 0,
         samples: number = 0,
+        sum: number = 0,
     ) {
         this.min = min;
         this.max = max;
         this.squareSum = squareSum;
         this.samples = samples;
+        this.sum = sum;
     }
 
     public get rms() {
         return Math.sqrt(this.squareSum / this.samples);
+    }
+
+    public get mean() {
+        return this.sum / this.samples;
     }
 
     public withValue(newValue: number): TraceStats {
@@ -79,6 +86,7 @@ export class TraceStats {
             Math.max(this.max, newValue),
             this.squareSum + newValue * newValue,
             this.samples + 1,
+            this.sum + newValue,
         );
     }
 }

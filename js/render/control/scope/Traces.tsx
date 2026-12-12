@@ -1,4 +1,5 @@
 import {CanvasComponent} from "./CanvasComponent";
+import {CursorState, valueToY} from "./Measurements";
 import {cssColor, NUM_VERTICAL_DIVS, OscilloscopeTrace, TraceConfig} from "./Trace";
 
 const PIXELS_PER_HORIZONTAL_DIV = 100;
@@ -9,6 +10,54 @@ export interface TraceProps {
     markerFromRight?: number;
     // Trigger level, drawn as a dashed line in the channel's colour
     level?: {config: TraceConfig, value: number};
+    // Measurement cursors (Measurements.tsx)
+    cursors?: CursorState;
+    // Called with the drawing width (= samples on the screen) when it changes
+    onWidth?: (width: number) => void;
+}
+
+function drawCursors(ctx: CanvasRenderingContext2D, width: number, height: number, props: TraceProps) {
+    const cursors = props.cursors;
+    if (!cursors) {
+        return;
+    }
+    ctx.save();
+    ctx.lineWidth = 1;
+    ctx.setLineDash([6, 3]);
+    ctx.font = '11px ' + (cssColor('--tt-font-mono', 'monospace') || 'monospace');
+    const label = (text: string, x: number, y: number, color: string) => {
+        const w = ctx.measureText(text).width + 6;
+        ctx.fillStyle = cssColor('--tt-scope-panel', '#111318');
+        ctx.fillRect(x, y - 11, w, 14);
+        ctx.fillStyle = color;
+        ctx.fillText(text, x + 3, y);
+    };
+    if (cursors.time) {
+        const color = cssColor('--tt-scope-cursor', cssColor('--tt-accent', '#ff7000'));
+        cursors.time.forEach((fromRight, i) => {
+            const x = width - fromRight;
+            ctx.strokeStyle = color;
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, height);
+            ctx.stroke();
+            label('X' + (i + 1), Math.min(x + 2, width - 26), 14, color);
+        });
+    }
+    const levelTrace = cursors.level && props.traces.find((t) => t.config.name === cursors.level.channel);
+    if (levelTrace) {
+        const color = levelTrace.config.wavecolor;
+        cursors.level.values.forEach((value, i) => {
+            const y = valueToY(levelTrace.config, value, height);
+            ctx.strokeStyle = color;
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(width, y);
+            ctx.stroke();
+            label('Y' + (i + 1), 4, Math.max(13, Math.min(height - 3, y - 3)), color);
+        });
+    }
+    ctx.restore();
 }
 
 function drawTriggerMarks(ctx: CanvasRenderingContext2D, width: number, height: number, props: TraceProps) {
@@ -185,6 +234,8 @@ export function Traces(props: TraceProps) {
                 drawTrace(trace.config, trace.data, ctx, width, height);
             }
             drawTriggerMarks(ctx, width, height, props);
+            drawCursors(ctx, width, height, props);
+            props.onWidth?.(width);
         }}
         renderDeps={[props]}
     />;

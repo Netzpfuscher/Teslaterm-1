@@ -15,7 +15,8 @@
     background: var(--tt-scope-bg);
 }
 
-.tt-scope { height: 100%; grid-template-rows: auto minmax(0, 1fr) auto; }
+/* The picture keeps at least 140 px; in a smaller panel the scope scrolls */
+.tt-scope { height: 100%; grid-template-rows: auto minmax(140px, 1fr) auto; overflow-y: auto; }
 .tt-fr-scope { gap: 8px; padding: 8px; grid-template-rows: minmax(0, 1fr) auto; }
 
 .tt-scope-toolbar {
@@ -315,4 +316,78 @@
     padding: 1px 6px;
     font-family: var(--tt-font-mono);
     font-size: 12px;
+}
+
+/* Measurement cursors and the measurement table (scope/Measurements.tsx) */
+.tt-scope-cursor-layer { position: absolute; inset: 0; touch-action: none; }
+
+.tt-scope-measure { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+
+.tt-scope-measure-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    min-width: 0;
+    font-size: 12px;
+}
+
+.tt-scope-measure-bar .form-select.tt-scope-select {
+    width: auto;
+    max-width: 170px;
+    min-height: 0;
+    padding: 1px 26px 1px 6px;
+    font-size: 12px;
+}
+
+.tt-scope-measure-readouts {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-family: var(--tt-font-mono);
+    font-size: 12px;
+}
+
+.tt-scope-measure-readouts b, .tt-scope-measure-label {
+    margin-right: 3px;
+    color: var(--tt-scope-muted);
+    font-weight: 400;
+}
+
+.tt-scope-measure-range { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.tt-scope-measure-group { display: inline-flex; gap: 3px; }
+.btn.tt-scope-measure-values { min-height: 0; padding: 0 8px; font-size: 12px; line-height: 22px; }
+
+/* The picture keeps its room: the table scrolls when there are many channels */
+.tt-scope-measure-table-wrap { max-height: 92px; overflow-y: auto; }
+
+.tt-scope-measure-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--tt-font-mono);
+    font-size: 11px;
+}
+
+.tt-scope-measure-table caption {
+    caption-side: top;
+    padding: 0;
+    color: var(--tt-scope-muted);
+    font-size: 11px;
+}
+
+.tt-scope-measure-table th, .tt-scope-measure-table td {
+    padding: 1px 8px;
+    border-bottom: 1px solid var(--tt-scope-border);
+    text-align: right;
+    white-space: nowrap;
+}
+
+.tt-scope-measure-table thead th { color: var(--tt-scope-muted); font-weight: 400; }
+
+.tt-scope-measure-table tbody th {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: 400;
+    text-align: left;
 }

@@ -17,7 +17,7 @@ import {ControlledDraw, ControlledDrawProps, DrawCommand} from "./ControlledDraw
 import {MediaProgress} from "./MediaProgress";
 import {QCWRamp} from "./QCWRamp";
 import {ScopeSettings} from "./ScopeSettings";
-import {ScopeStatistics} from "./ScopeStatistics";
+import {CursorOverlay, CursorState, MeasurementPanel, useMeasurementSettings} from "./Measurements";
 import {OscilloscopeTrace, TraceConfig} from "./Trace";
 import {Traces} from "./Traces";
 import {formatTimebase, TriggerControls, useTickRate, useTrigger} from "./Trigger";
@@ -226,6 +226,10 @@ function MainOscilloscope(props: {
     sources?: NumericTelemetryMetadata[], selected?: string[], onSelectSource?: (channel: number, name: string) => any,
 }) {
     const [hidden, setHidden] = useState(new Set<string>());
+    const [cursors, setCursors] = useState<CursorState>({});
+    const measureSettings = useMeasurementSettings();
+    // Samples on the screen (one per pixel): the width of the picture
+    const [screenSamples, setScreenSamples] = useState(600);
     const realTraces = props.traces.filter(t => t !== undefined);
     const trigger = useTrigger(realTraces, props.totalTicks);
     const tickRate = useTickRate(props.totalTicks);
@@ -267,7 +271,10 @@ function MainOscilloscope(props: {
                     traces={shown}
                     markerFromRight={trigger.state.phase === 'triggered' ? trigger.state.markerFromRight : undefined}
                     level={triggerTrace ? {config: triggerTrace.config, value: trigger.state.settings.level} : undefined}
+                    cursors={cursors}
+                    onWidth={setScreenSamples}
                 />
+                <CursorOverlay cursors={cursors} setCursors={setCursors} traces={shown}/>
             </div>
             <ScopeSettings
                 configs={realTraces.map((t) => t.config)}
@@ -279,7 +286,15 @@ function MainOscilloscope(props: {
                 onSelectSource={props.onSelectSource}
             />
         </div>
-        <ScopeStatistics traces={shown} clearStats={props.clearStats}/>
+        <MeasurementPanel
+            traces={shown}
+            cursors={cursors}
+            setCursors={setCursors}
+            settings={measureSettings}
+            screenSamples={screenSamples}
+            ticksPerSecond={tickRate}
+            clearStats={props.clearStats}
+        />
     </div>;
 }
 

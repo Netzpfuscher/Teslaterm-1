@@ -19,7 +19,8 @@ export enum TelemetryEvent {
     UNKNOWN,
 }
 
-export const UNITS: string[] = ['', 'V', 'A', 'W', 'Hz', '°C', 'kW', 'RPM'];
+// The UD3's TT_UNIT_* codes (helper/teslaterm.h)
+export const UNITS: string[] = ['', 'V', 'A', 'W', 'Hz', '°C', 'kW', 'RPM', '%', 'mV', 'kHz'];
 
 export const DATA_TYPE = 0;
 export const DATA_NUM = 1;
