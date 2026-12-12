@@ -56,3 +56,24 @@ export type TelemetryFrame = MeasuredValue |
     StateSync |
     { type: TelemetryEvent.CONFIG_GET | TelemetryEvent.EVENT, data: string } |
     {type: TelemetryEvent.UNKNOWN, data: number[]};
+
+/** Numeric telemetry metadata delivered to the renderer. */
+export interface NumericTelemetryMetadata {
+    id: number;
+    frameId: number;
+    offset: number;
+    type: number;
+    size: number;
+    divider: number;
+    min: number;
+    max: number;
+    name: string;
+    unit: string;
+}
+
+export interface TelemetryState {
+    coil: number;
+    revision: number;
+    metadata: NumericTelemetryMetadata[];
+    values: {[id: number]: number};
+}

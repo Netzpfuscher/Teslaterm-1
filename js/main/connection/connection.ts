@@ -1,6 +1,7 @@
 import {resetMasterOntime} from "../ipc/sliders";
 import {getUD3State, setUD3State} from "./telemetry/UD3State";
 import {checkCoilVMS, coilDisconnected, startupFileChanged} from "../vms/SessionVMS";
+import {startTelemetryStream, stopTelemetryStream} from "../ipc/telemetry";
 import {getOfflineSimulatedCoils} from "../preview/PreviewState";
 import {CoilID} from "../../common/constants";
 import {FlightEventType} from "../../common/FlightRecorderTypes";
@@ -115,6 +116,7 @@ export function setConnectionState(coil: CoilID, newState: IConnectionState) {
         getFlightRecorder(coil).addEvent(FlightEventType.connection_state_change, [newStatus]);
         previewRouter.connectionChanged(coil);
         if (newStatus !== ConnectionStatus.CONNECTED) {
+            stopTelemetryStream(coil);
             coilDisconnected(coil);
         }
     }
@@ -139,6 +141,7 @@ export async function startConf(coil: CoilID) {
     await commands.resetKill();
     connectStep(coil, 'telemetry');
     await commands.startTelemetry();
+    startTelemetryStream(coil);
     getMixer()?.sendVolumesTo(coil);
     // Does the coil hold the session's VMS presets?
     checkCoilVMS(coil);

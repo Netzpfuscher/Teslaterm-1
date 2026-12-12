@@ -10,6 +10,7 @@ import {TTConfig} from "./TTConfig";
 import {SyncedUIConfig} from "./UIConfig";
 import {FullVMSData} from "./vms/VMS";
 import {SignalStatePayload} from "./SignalTypes";
+import {TelemetryState} from "./TelemetryTypes";
 import {StereoSettings} from "./Stereo";
 import {LevelMeterState, SurfaceAction} from "./SurfaceTypes";
 
@@ -96,6 +97,9 @@ export function getToRenderIPCPerCoil(coil: CoilID) {
             setValue: makeCoilKey<SetMeters>('meter-set-value'),
         },
         qcwRamp: makeCoilKey<number[]>('qcw-ramp'),
+        telemetry: {
+            state: makeCoilKey<TelemetryState>('telemetry-state'),
+        },
         scope: {
             addValues: makeCoilKey<ScopeValues>('scope-values'),
             configure: makeCoilKey<ScopeTraceConfig>('scope-config'),
@@ -127,6 +131,8 @@ export interface MeterConfig {
     readonly max: number;
     readonly scale: number;
     readonly name: string;
+    // Unit string from the new telemetry metadata; legacy meters use their name mapping
+    readonly unit?: string;
 }
 
 export interface CentralTelemetryValue {

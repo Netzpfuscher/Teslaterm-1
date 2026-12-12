@@ -2157,3 +2157,24 @@ body {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+/* Scope source picker (right-click a channel): a themed dropdown menu like the track menu */
+.tt-scope-source-menu {
+    position: fixed;
+    z-index: 1080;
+    min-width: 210px;
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
+}
+
+.tt-scope-source-menu .dropdown-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.tt-scope-source-unit {
+    color: var(--tt-muted);
+    font-size: 11px;
+}

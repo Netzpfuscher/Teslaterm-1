@@ -30,6 +30,8 @@ export const NUM_VERTICAL_DIVS = 10;
 
 export class TraceConfig {
     public readonly wavecolor: string;
+    // Channel number the UD3 (or the telemetry source picker) gave this trace
+    public readonly id: number;
     public readonly name: string;
     public readonly unit: string;
     public readonly perDiv: number;
@@ -40,6 +42,7 @@ export class TraceConfig {
     public constructor(cfg: ScopeTraceConfig) {
         const perDiv = (cfg.max - cfg.min) / NUM_VERTICAL_DIVS;
         this.wavecolor = traceColor(cfg.name, cfg.id);
+        this.id = cfg.id;
         this.name = cfg.name;
         this.unit = cfg.unit;
         this.perDiv = perDiv;

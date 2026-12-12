@@ -216,6 +216,15 @@ function gaugeKey(meter: MeterValue) {
     return meter.config.name;
 }
 
+// The UD3's registered telemetry (newer firmware, meters with a unit) has every value, also the data rates and internal
+// ones: only the gauges the old telemetry showed are on by default, the rest can be switched on in the gauge picker.
+// Meters from the old telemetry (no unit) and Teslaterm's own are always on by default.
+const DEFAULT_UD3_GAUGES = new Set(['Voltage', 'Temp1', 'Power', 'Current', 'Primary', 'Voices', 'Dutycycle']);
+
+function shownByDefault(meter: MeterValue) {
+    return meter.config.unit === undefined || DEFAULT_UD3_GAUGES.has(meter.config.name);
+}
+
 // Gauges Teslaterm knows itself (docs 02: real ontime, interrupter frequency, volume); the rest comes from the UD3
 const REAL_ONTIME = 'Real ontime';
 const INTERRUPTER_FREQUENCY = 'Interrupter frequency';
@@ -277,7 +286,7 @@ function MeterGauge(props: {coil: CoilInfo, meter: MeterValue, showCoil: boolean
         value={meter.value}
         min={meter.config.min}
         max={meter.config.max}
-        unit={unitFor(meter.config.name)}
+        unit={meter.config.unit ?? unitFor(meter.config.name)}
         color={coilColor(coil.index)}
         arcColor={hot ? 'var(--tt-warn-strong)' : undefined}
         coilName={props.showCoil ? coilName(coil) : undefined}
@@ -289,8 +298,8 @@ export function GaugeSidebar(props: {
     pinned: boolean, setPinned: (p: boolean) => any,
 }) {
     const {model} = props;
-    // Hidden gauges per coil ("<coil>:<gauge>"): the picker is a checklist for one coil and a matrix for All. The coil
-    // tabs and the All tab each have their own choice.
+    // Gauges per coil ("<coil>:<gauge>") switched from their default (shownByDefault): the picker is a checklist for
+    // one coil and a matrix for All. The coil tabs and the All tab each have their own choice.
     const [hiddenAll, setHiddenAll] = useState(new Set<string>());
     const [hiddenCoil, setHiddenCoil] = useState(new Set<string>());
     const [choosing, setChoosing] = useState(false);
@@ -307,14 +316,21 @@ export function GaugeSidebar(props: {
     const selectedCoil = props.selected === 'all' ? undefined : model.coils.find((c) => c.id === props.selected);
     const hidden = selectedCoil ? hiddenCoil : hiddenAll;
     const setHidden = selectedCoil ? setHiddenCoil : setHiddenAll;
-    const isShown = (coil: CoilID, name: string) => !hidden.has(`${coil}:${name}`);
+    const isShown = (coil: CoilID, name: string) => {
+        const meter = (meters.get(coil) || []).find((m) => gaugeKey(m) === name);
+        return (!meter || shownByDefault(meter)) !== hidden.has(`${coil}:${name}`);
+    };
     const shown = allNames.filter((n) => model.coils.some((c) => isShown(c.id, n)));
     const coilsWith = (name: string) =>
         model.coils.filter((coil) => (meters.get(coil.id) || []).some((m) => gaugeKey(m) === name));
     // Show or hide one gauge on every coil at once
     const setRow = (name: string, show: boolean) => {
         const next = new Set(hidden);
-        coilsWith(name).forEach((coil) => show ? next.delete(`${coil.id}:${name}`) : next.add(`${coil.id}:${name}`));
+        coilsWith(name).forEach((coil) => {
+            const meter = (meters.get(coil.id) || []).find((m) => gaugeKey(m) === name);
+            const key = `${coil.id}:${name}`;
+            show === (!meter || shownByDefault(meter)) ? next.delete(key) : next.add(key);
+        });
         setHidden(next);
     };
     const chip = (key: CoilID | 'all', label: string, color?: string) => <button
