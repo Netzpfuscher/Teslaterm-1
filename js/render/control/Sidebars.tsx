@@ -219,7 +219,9 @@ function gaugeKey(meter: MeterValue) {
 // The UD3's registered telemetry (newer firmware, meters with a unit) has every value, also the data rates and internal
 // ones: only the gauges the old telemetry showed are on by default, the rest can be switched on in the gauge picker.
 // Meters from the old telemetry (no unit) and Teslaterm's own are always on by default.
-const DEFAULT_UD3_GAUGES = new Set(['Voltage', 'Temp1', 'Power', 'Current', 'Primary', 'Voices', 'Dutycycle']);
+const DEFAULT_UD3_GAUGES = new Set([
+    'Voltage', 'Temp1', 'Power', 'Current', 'Primary', 'Primary_RMS', 'Voices', 'Dutycycle',
+]);
 
 function shownByDefault(meter: MeterValue) {
     return meter.config.unit === undefined || DEFAULT_UD3_GAUGES.has(meter.config.name);
@@ -255,7 +257,8 @@ function displayName(name: string) {
         case 'Voltage': return 'Bus voltage';
         case 'Temp1': return 'Temperature';
         case 'Temp2': return 'Temperature 2';
-        case 'Primary': return 'Primary current';
+        case 'Primary': return 'Primary peak current';
+        case 'Primary_RMS': return 'Primary RMS current';
         case 'Current': return 'Supply current';
         case 'Dutycycle': return 'Duty cycle';
         case 'Voices': return 'MIDI voices';

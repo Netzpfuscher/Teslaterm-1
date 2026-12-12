@@ -16,7 +16,13 @@ export interface ShowModeOptions {
     precount: PrecountSettings;
     skipInitialSilence: boolean;
     saveMixerToMIDI: boolean;
+    // X-Touch: fader moves count without a touch (its touch sensing fails near running coils); no value display then
+    ignoreFaderTouch?: boolean;
+    // Averaging time of the calculated primary RMS current gauge, in seconds (default PRIMARY_RMS_DEFAULT_TIME_S)
+    primaryRmsTimeS?: number;
 }
+
+export const PRIMARY_RMS_DEFAULT_TIME_S = 3;
 
 
 export interface SimpleQCWUIConfig {

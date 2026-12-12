@@ -63,6 +63,11 @@ const FADER_RETURN_RETRY_MS = [1000, 2000, 5000, 10_000];
 // control through that (the value follows, the motor doesn't pull). Only a fader left alone this long is "let go"
 const FADER_RELEASE_GRACE_MS = 1000;
 
+/** Playback options: fader moves count without a touch (the touch sensing fails near running coils) */
+function ignoreFaderTouch() {
+    return getUIConfig().syncedConfig.showmodeOptions.ignoreFaderTouch === true;
+}
+
 // Not connected this long after starting (or losing the device): a warning in the alarm list says what to check
 const NOT_CONNECTED_WARN_MS = 8000;
 
@@ -547,6 +552,10 @@ export class XTouchSurface {
      * the strip number, then the percent with one decimal. undefined if no fader is touched.
      */
     private touchedFaderText() {
+        if (ignoreFaderTouch()) {
+            // Moves without a touch: no value display, the play time stays
+            return undefined;
+        }
         const format = (percent: number) => `${percent.toFixed(1).replace('.', '')}`.padStart(4);
         const now = Date.now();
         // Several held: the one whose touch started last
@@ -603,14 +612,22 @@ export class XTouchSurface {
         }
     }
 
-    /** A hand is on the fader: touched, or its touch ended less than FADER_RELEASE_GRACE_MS ago (or it moved since) */
+    /**
+     * A hand is on the fader: touched, or its touch ended less than FADER_RELEASE_GRACE_MS ago (or it moved since).
+     * With "ignore fader touch": moved less than FADER_RELEASE_GRACE_MS ago
+     */
     private isHeld(index: number, now: number) {
-        return this.touched[index] || now < (this.releaseGraceUntil[index] ?? 0);
+        return (this.touched[index] && !ignoreFaderTouch()) || now < (this.releaseGraceUntil[index] ?? 0);
     }
 
     private onFader(index: number, value: number) {
         const now = Date.now();
-        if (!this.touched[index]) {
+        if (ignoreFaderTouch()) {
+            // Every move counts (touch sensing that fails near running coils): the fader counts as held while it
+            // moves, so the motor doesn't pull against the hand
+            this.faderReturns.delete(index);
+            this.releaseGraceUntil[index] = now + FADER_RELEASE_GRACE_MS;
+        } else if (!this.touched[index]) {
             if (now < (this.releaseGraceUntil[index] ?? 0)) {
                 // The touch dropped out (interference) while the hand still moves it: still held, the value follows
                 this.releaseGraceUntil[index] = now + FADER_RELEASE_GRACE_MS;
@@ -645,6 +662,10 @@ export class XTouchSurface {
 
     private onButton(note: number, pressed: boolean) {
         if (note >= Note.FADER_TOUCH && note <= Note.FADER_TOUCH + MASTER_FADER) {
+            if (ignoreFaderTouch()) {
+                // Touch is ignored altogether (playback options)
+                return;
+            }
             const index = note - Note.FADER_TOUCH;
             if (pressed && index < STRIPS && !this.stripFader(index)) {
                 // A strip without a value: the touch is ignored

@@ -6,8 +6,15 @@ import {
     MeterConfig,
     PerCoilRenderIPCs,
 } from "../../common/IPCConstantsToRenderer";
+import {PRIMARY_RMS_DEFAULT_TIME_S} from "../../common/UIConfig";
 import {getUIConfig} from "../UIConfigHandler";
 import {TemporaryIPC} from "./TemporaryIPC";
+
+/** Meter ID of the calculated primary RMS current (above every ID the UD3 can use: gauge slots, value IDs 0-254) */
+export const PRIMARY_RMS_METER_ID = 1000;
+export const PRIMARY_RMS_METER_NAME = 'Primary_RMS';
+// Shown with one decimal (stored in 0.1 A)
+const PRIMARY_RMS_SCALE = 10;
 
 /**
  * The meters (gauges) of one coil. They come from one of two sources, never both:
@@ -20,6 +27,9 @@ export class MetersIPC {
     private lastScaledValues: number[] = [];
     private configs: MeterConfig[] = [];
     private registered = false;
+    // Mean of the squared primary RMS current (exponential average) and when it was last updated
+    private primaryMeanSquare = 0;
+    private primaryRmsUpdatedAt: number | undefined;
     private readonly processIPC: TemporaryIPC;
     private readonly coil: CoilID;
     private readonly renderIPCs: PerCoilRenderIPCs;
@@ -106,6 +116,7 @@ export class MetersIPC {
     }
 
     public tick() {
+        this.updatePrimaryRms();
         const update: { [id: number]: number } = {};
         this.rawValues.forEach((value, id) => {
             const scaled = value / scaleOf(this.configs[id]);
@@ -140,13 +151,56 @@ export class MetersIPC {
         this.configs[meterId] = config;
     }
 
+    /**
+     * The primary RMS current, calculated: the UD3 only measures the peak current of the pulses. Each pulse is taken as
+     * a pure sine with that peak (RMS during the pulse = peak / sqrt 2); the measured duty cycle (the UD3's own count
+     * of the gate on-time) gives the fraction of time that current flows, so RMS = peak / sqrt 2 * sqrt(duty). The
+     * square of it is averaged exponentially with the time set in the playback options.
+     */
+    private updatePrimaryRms() {
+        const primary = this.configs.find((cfg) => cfg && cfg.name === 'Primary');
+        const duty = this.configs.find((cfg) => cfg && cfg.name === 'Dutycycle');
+        if (!primary || !duty || primary.meterId === PRIMARY_RMS_METER_ID) {
+            this.primaryRmsUpdatedAt = undefined;
+            return;
+        }
+        const max = rmsCurrent(primary.max, duty.max > 0 ? duty.max : 100);
+        const current = this.configs[PRIMARY_RMS_METER_ID];
+        if (!current || current.max !== max) {
+            this.configure(PRIMARY_RMS_METER_ID, 0, max, PRIMARY_RMS_SCALE, PRIMARY_RMS_METER_NAME, 'A');
+        }
+        const peakRaw = this.rawValues[primary.meterId];
+        const dutyRaw = this.rawValues[duty.meterId];
+        if (peakRaw === undefined || dutyRaw === undefined) {
+            return;
+        }
+        const instant = rmsCurrent(peakRaw / scaleOf(primary), dutyRaw / scaleOf(duty));
+        const now = Date.now();
+        if (this.primaryRmsUpdatedAt === undefined) {
+            this.primaryMeanSquare = instant * instant;
+        } else {
+            const timeS = getUIConfig().syncedConfig.showmodeOptions.primaryRmsTimeS ?? PRIMARY_RMS_DEFAULT_TIME_S;
+            const dtS = Math.max(0, now - this.primaryRmsUpdatedAt) / 1000;
+            const alpha = timeS > 0 ? 1 - Math.exp(-dtS / timeS) : 1;
+            this.primaryMeanSquare += alpha * (instant * instant - this.primaryMeanSquare);
+        }
+        this.primaryRmsUpdatedAt = now;
+        this.rawValues[PRIMARY_RMS_METER_ID] = Math.sqrt(this.primaryMeanSquare) * PRIMARY_RMS_SCALE;
+    }
+
     private clear() {
+        this.primaryRmsUpdatedAt = undefined;
         this.rawValues = [];
         this.lastScaledValues = [];
         this.configs = [];
         this.processIPC.send(this.renderIPCs.meters.reset, undefined);
         this.sendCentralTelemetry();
     }
+}
+
+/** RMS of a sine with this peak that flows dutyPercent of the time */
+function rmsCurrent(peak: number, dutyPercent: number) {
+    return Math.abs(peak) / Math.SQRT2 * Math.sqrt(Math.max(0, Math.min(100, dutyPercent)) / 100);
 }
 
 /** The divider of a meter. 0 or a missing one means the raw value (the UD3 sends 0 for its data rates). */
