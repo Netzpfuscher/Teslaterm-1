@@ -244,7 +244,9 @@ function UDPFields(props: TargetFormProps & {openBrowser: () => any}) {
             </div>
             <datalist id={`${id}-name-list`}>
                 {props.suggestions.udpDevices.filter((dev) => dev.desc).map((dev) => (
-                    <option key={dev.remoteIP} value={dev.desc}>{dev.remoteIP}</option>
+                    <option key={dev.remoteIP} value={dev.desc}>
+                        {dev.remoteIP}{dev.networkName ? ` · ${dev.networkName}` : ''}
+                    </option>
                 ))}
             </datalist>
         </Field> :
@@ -261,7 +263,9 @@ function UDPFields(props: TargetFormProps & {openBrowser: () => any}) {
             </div>
             <datalist id={`${id}-ip-list`}>
                 {props.suggestions.udpDevices.map((dev) => (
-                    <option key={dev.remoteIP} value={dev.remoteIP}>{dev.desc}</option>
+                    <option key={dev.remoteIP} value={dev.remoteIP}>
+                        {dev.desc}{dev.networkName ? ` · ${dev.networkName}` : ''}
+                    </option>
                 ))}
             </datalist>
         </Field>;
@@ -310,10 +314,18 @@ export function TargetForm(props: TargetFormProps) {
     const browser = isUDP ?
         <ConnectedDevices
             title={'UD3s found on the network'}
-            emptyText={'No UD3 found. Make sure it is powered and on the same network as this computer.'}
-            columnTitles={['Name', 'IP address']}
+            emptyText={'No UD3 found. Make sure it is powered and on the same network as one of the network cards ' +
+                'of this computer (all cards are searched).'}
+            columnTitles={['Name', 'IP address', 'Found on']}
             rows={props.suggestions.udpDevices.map((dev) => ({
-                columns: [dev.desc || '(no name)', dev.remoteIP],
+                columns: [
+                    dev.desc || '(no name)',
+                    dev.remoteIP,
+                    dev.networkName ?
+                        `${dev.networkName} (${dev.localAddress})` +
+                        (dev.otherSubnet ? " · not in this card's network" : '') :
+                        '',
+                ],
                 key: dev.remoteIP,
                 select: () => props.setTarget({
                     ...props.target,

@@ -1,9 +1,15 @@
-import os from "os";
+import * as dgram from "dgram";
 import {SerialPort} from "serialport";
 import {AvailableSerialPort, IUDPConnectionSuggestion} from "../../../common/IPCConstantsToRenderer";
 import {convertArrayBufferToString, sleep} from "../../../common/helper";
 import {ipcs} from "../../ipc/IPCProvider";
-import {computeBroadcastAddress, createBroadcastSocket} from "../udp_helper";
+import {
+    computeBroadcastAddress,
+    createBroadcastSocket,
+    isInSubnet,
+    LocalInterface,
+    localIPv4Interfaces,
+} from "../udp_helper";
 
 export function sendConnectionSuggestions() {
     Promise.all([sendSerialConnectionSuggestions(), sendUDPConnectionSuggestions()])
@@ -14,44 +20,87 @@ async function sendUDPConnectionSuggestions() {
     ipcs.connectionUI.suggestUDP(await collectUDPConnectionSuggestions());
 }
 
-export async function collectUDPConnectionSuggestions() {
-    const suggestions: IUDPConnectionSuggestion[] = [];
-    const udpSocket = await createBroadcastSocket();
-    udpSocket.on('message', (msg, rinfo) => {
-        const asString = convertArrayBufferToString(msg);
-        if (asString.startsWith("FIND=1;")) {
-            const parts = asString.split(";");
-            let name: string;
-            let isUD3 = false;
-            for (const field of parts) {
-                const eq = field.indexOf("=");
-                if (eq >= 0) {
-                    const fieldName = field.substring(0, eq);
-                    const fieldValue = field.substring(eq + 1);
-                    if (fieldName === "deviceType") {
-                        isUD3 = fieldValue === "UD3";
-                    } else if (fieldName === "DeviceName") {
-                        name = fieldValue;
-                    }
-                }
-            }
-            if (isUD3) {
-                const existing = suggestions.find((old) => old.remoteIP === rinfo.address && old.desc === name);
-                if (existing === undefined) {
-                    suggestions.push({remoteIP: rinfo.address, desc: name});
-                }
+/** What a Fibernet answers to "FINDReq": the name if it is a UD3, undefined otherwise */
+function parseFindReply(msg: Buffer): {isUD3: boolean, name?: string} | undefined {
+    const asString = convertArrayBufferToString(msg);
+    if (!asString.startsWith("FIND=1;")) {
+        return undefined;
+    }
+    let name: string;
+    let isUD3 = false;
+    for (const field of asString.split(";")) {
+        const eq = field.indexOf("=");
+        if (eq >= 0) {
+            const fieldName = field.substring(0, eq);
+            const fieldValue = field.substring(eq + 1);
+            if (fieldName === "deviceType") {
+                isUD3 = fieldValue === "UD3";
+            } else if (fieldName === "DeviceName") {
+                name = fieldValue;
             }
         }
-    });
+    }
+    return {isUD3, name};
+}
 
-    for (const netInterface of Object.values(os.networkInterfaces()).flat()) {
-        if (netInterface.family === 'IPv4') {
-            udpSocket.send("FINDReq=1;\0", 50022, computeBroadcastAddress(netInterface));
+const DISCOVERY_PORT = 50022;
+const DISCOVERY_REQUEST = "FINDReq=1;\0";
+
+/**
+ * Asks every network card's network for UD3s (Fibernet). One socket per card, bound to its address, so the request
+ * leaves through each card even if several have a default gateway (e.g. workshop network and show network), and
+ * every answer is known to have come in on that card. Besides the network's own broadcast address the request also
+ * goes to 255.255.255.255, so a UD3 with an address outside the card's network still answers (shown as such).
+ */
+export async function collectUDPConnectionSuggestions() {
+    const suggestions: IUDPConnectionSuggestion[] = [];
+    const sockets: dgram.Socket[] = [];
+    const listen = (socket: dgram.Socket, netInterface: LocalInterface) => socket.on('message', (msg, rinfo) => {
+        const reply = parseFindReply(msg);
+        if (!reply?.isUD3) {
+            return;
+        }
+        const found: IUDPConnectionSuggestion = {
+            desc: reply.name,
+            localAddress: netInterface.address,
+            networkName: netInterface.name,
+            otherSubnet: !isInSubnet(netInterface, rinfo.address),
+            remoteIP: rinfo.address,
+        };
+        const index = suggestions.findIndex((old) => old.remoteIP === rinfo.address && old.desc === reply.name);
+        if (index < 0) {
+            suggestions.push(found);
+        } else if (suggestions[index].otherSubnet && !found.otherSubnet) {
+            // Seen on two cards (the 255.255.255.255 request): the card in its network is the right one
+            suggestions[index] = found;
+        }
+    });
+    for (const netInterface of localIPv4Interfaces()) {
+        try {
+            const socket = await createBroadcastSocket(netInterface.address);
+            sockets.push(socket);
+            listen(socket, netInterface);
+            for (const target of [computeBroadcastAddress(netInterface), '255.255.255.255']) {
+                socket.send(DISCOVERY_REQUEST, DISCOVERY_PORT, target, (err) => {
+                    if (err) {
+                        console.debug(`UD3 search via ${netInterface.name} to ${target}:`, err.message);
+                    }
+                });
+            }
+        } catch (err) {
+            // The card went away or has no usable address right now
+            console.debug(`UD3 search: can't use ${netInterface.name} (${netInterface.address}):`, err);
         }
     }
 
     await sleep(1000);
-    udpSocket.close();
+    for (const socket of sockets) {
+        try {
+            socket.close();
+        } catch {
+            // Already closed after an error
+        }
+    }
     return suggestions;
 }
 

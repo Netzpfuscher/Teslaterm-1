@@ -264,6 +264,11 @@ export interface ISliderState {
 export interface IUDPConnectionSuggestion {
     remoteIP: string;
     desc?: string;
+    // The network card of this computer it answered on, e.g. "Ethernet 2", and that card's address
+    networkName?: string;
+    localAddress?: string;
+    // The UD3 answered, but its address is not in that card's network: connecting will likely fail
+    otherSubnet?: boolean;
 }
 
 export enum ConnectionStatus {

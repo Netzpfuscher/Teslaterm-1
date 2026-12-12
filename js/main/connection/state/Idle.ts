@@ -108,7 +108,7 @@ async function connectUDP(coil: CoilID, options: UDPConnectionOptions) {
     if (options.useDesc) {
         for (const port of await collectUDPConnectionSuggestions()) {
             if (port.desc === options.remoteDesc) {
-                return createMinUDPConnection(coil, options.udpMinPort, port.remoteIP);
+                return createMinUDPConnection(coil, options.udpMinPort, port.remoteIP, port.localAddress);
             }
         }
         throw new Error("Did not find UD3 with specified name");

@@ -35,6 +35,17 @@ interface CurrentStep {
 }
 
 const current = new Map<CoilID, CurrentStep>();
+// Said in addition when a step of this coil is stuck (e.g. no network card is in the coil's network)
+const hints = new Map<CoilID, string>();
+
+/** An extra hint for this coil if connecting gets stuck; undefined removes it */
+export function setConnectHint(coil: CoilID, hint: string | undefined) {
+    if (hint) {
+        hints.set(coil, hint);
+    } else {
+        hints.delete(coil);
+    }
+}
 
 function send(coil: CoilID, text: string | undefined) {
     processIPC.send(IPC_CONSTANTS_TO_RENDERER.connectStep, {coil, text});
@@ -48,6 +59,7 @@ export function connectStep(coil: CoilID, step: ConnectStep) {
 
 /** Connected, failed or given up: no step any more */
 export function connectDone(coil: CoilID) {
+    hints.delete(coil);
     if (current.delete(coil)) {
         send(coil, undefined);
     }
@@ -61,7 +73,10 @@ export function checkConnectStep(coil: CoilID) {
     }
     step.warned = true;
     const [text, whenStuck] = STEP_TEXTS[step.step];
+    const hint = hints.get(coil);
     ipcs.coilMisc(coil).openToast(
-        'Connecting', `Still waiting after ${STUCK_MS / 1000} s: ${text}. ${whenStuck}`, ToastSeverity.warning,
+        'Connecting',
+        `Still waiting after ${STUCK_MS / 1000} s: ${text}. ${hint ? hint + ' ' : ''}${whenStuck}`,
+        ToastSeverity.warning,
     );
 }
