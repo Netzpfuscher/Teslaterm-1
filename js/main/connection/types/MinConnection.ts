@@ -7,6 +7,7 @@ import {SynthType} from "../../../common/MediaTypes";
 import {config} from "../../init";
 import {ipcs} from "../../ipc/IPCProvider";
 import * as microtime from "../../microtime";
+import {LatestValueLane} from "../../min/LatestValueLane";
 import {get4ByteBigEndian, MINDataBuffer} from "../../min/MINConstants";
 import {MINTransceiver} from "../../min/MINTransceiver";
 import {ISidConnection} from "../../sid/ISidConnection";
@@ -77,12 +78,16 @@ export interface NewTelemetryState {
 // connecting to it takes longer.
 const HANDSHAKE_ATTEMPTS = 2;
 const HANDSHAKE_TIMEOUT_MS = 1000;
+// SID commands (fader volumes) on the link at once, all channels together; the SID frames keep the rest of the window
+const MAX_SID_COMMANDS_IN_FLIGHT = 2;
 
 export abstract class MinConnection extends BootloadableConnection {
     private min_wrapper: MINTransceiver | undefined;
     private readonly sidConnection: UD3FormattedConnection;
     private mediaFramesForBatching: Buffer[] = [];
     private mediaFramesForBatchingSID: Buffer[] = [];
+    // SID commands (channel volumes, noise volume, Hypervoice): newest value per command and channel, see tick()
+    private readonly sidCommands = new LatestValueLane<number>(MAX_SID_COMMANDS_IN_FLIGHT);
     private actualUDFeatures: Map<string, string>;
     private connectionsToSetTTerm: TerminalHandle[] = [];
     private udName: string = undefined;
@@ -180,6 +185,7 @@ export abstract class MinConnection extends BootloadableConnection {
         this.newTelemetryQueryResolve = undefined;
         this.newTelemetryQueryPromise = undefined;
         this.newTelemetryListeners.clear();
+        this.sidCommands.clear('Connection released');
         this.min_wrapper = undefined;
     }
 
@@ -537,6 +543,12 @@ export abstract class MinConnection extends BootloadableConnection {
             this.sidConnection.tick();
             this.batchFrames(this.mediaFramesForBatching, maxPerFrame, false, UD3MinIDs.MEDIA);
             this.batchFrames(this.mediaFramesForBatchingSID, maxPerFrame, true, UD3MinIDs.SID);
+            // After the SID frames: they keep playing while a fader moves, the volume follows when there is room
+            const minWrapper = this.min_wrapper;
+            this.sidCommands.drain(
+                () => minWrapper.get_relative_fifo_size() < 1,
+                (payload) => minWrapper.enqueueFrame(this.sidMINChannel, payload),
+            );
             this.min_wrapper.tick();
         }
     }
@@ -619,7 +631,10 @@ export abstract class MinConnection extends BootloadableConnection {
 
     private async sendSID(data: Buffer, direct: boolean) {
         if (this.min_wrapper) {
-            if (direct) {
+            if (direct && data.length === 5 && data[0] === 0) {
+                // A SID command (frame count 0, command, channel, value): the newest value per command and channel
+                await this.sidCommands.put((data[1] << 8) | data[2], data);
+            } else if (direct) {
                 await this.min_wrapper.enqueueFrame(this.sidMINChannel, data);
             } else {
                 this.mediaFramesForBatchingSID.push(data);

@@ -24,6 +24,8 @@ import {Playlist} from "./Playlist";
 import {buildShowBundle, LoadedShow} from "./ShowBundle";
 
 export const UD3_MAX_VOLUME = (1 << 15) - 1;
+// A volume send that got no answer in this time (connection lost) no longer holds back its fader's next value
+const VOLUME_SEND_TIMEOUT_MS = 1000;
 
 export class MixerState {
     private programByVoice: Map<ChannelID, number> = new Map<ChannelID, number>();
@@ -38,6 +40,10 @@ export class MixerState {
     private songLoads = 0;
     private currentLayer: MixerLayer = 'coilMaster';
     private readonly changedVolumes = new Map<VolumeChannel, Set<CoilID>>();
+    // Volumes marked since the last tick (changedVolumes also holds the ones waiting for an earlier send)
+    private volumesChanged = false;
+    // Volume sends not yet confirmed by the coil, per coil and channel: when they started
+    private readonly sendingVolumes = new Map<string, number>();
     private readonly playlist = new Playlist();
     private readonly physicalMixer: PhysicalMixer;
     private readonly panThrottle = new SendThrottle<ChannelID>();
@@ -446,6 +452,7 @@ export class MixerState {
     }
 
     private markForUpdate(changedKey: VolumeKey) {
+        this.volumesChanged = true;
         if (!this.changedVolumes.has(changedKey.channel)) {
             this.changedVolumes.set(changedKey.channel, new Set<CoilID>());
         }
@@ -457,19 +464,39 @@ export class MixerState {
         }
     }
 
+    /**
+     * Sends the volumes changed since the last tick, the newest value of each. A fader whose last value is still on its
+     * way to the coil (slow link, Fibernet resends) waits for the next tick: values in between are skipped instead of
+     * queueing up in front of the music.
+     */
     private processVolumeUpdates() {
-        if (this.changedVolumes.size > 0) {
+        if (this.volumesChanged) {
+            this.volumesChanged = false;
             this.updatePhysicalMixer();
             this.syncFaderStatesToRenderer();
             notifyPreviewVolumesChanged();
         }
+        const now = Date.now();
         const promises: Array<Promise<any>> = [];
         for (const [channel, updatedCoils] of this.changedVolumes) {
             for (const coil of updatedCoils) {
-                promises.push(this.sendVolume(coil, channel));
+                const key = `${coil}:${channel}`;
+                const since = this.sendingVolumes.get(key);
+                if (since !== undefined && now - since < VOLUME_SEND_TIMEOUT_MS) {
+                    continue;
+                }
+                updatedCoils.delete(coil);
+                this.sendingVolumes.set(key, now);
+                promises.push(this.sendVolume(coil, channel).finally(() => {
+                    if (this.sendingVolumes.get(key) === now) {
+                        this.sendingVolumes.delete(key);
+                    }
+                }));
+            }
+            if (updatedCoils.size === 0) {
+                this.changedVolumes.delete(channel);
             }
         }
-        this.changedVolumes.clear();
         return Promise.all(promises);
     }
 
