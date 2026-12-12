@@ -328,7 +328,12 @@ function SetupCoil(props: SetupCoilProps) {
                     props.hasFiles ?
                         <span className={'tt-coil-problem'}><Icon name={'info-circle'}/> Nothing to install on this coil</span> :
                         <span className={'tt-muted-text'}>Choose a firmware file above</span>}
-            {!network && <Hint hint={'Use this if an earlier update failed and the UD3 is stuck in its bootloader (it ' +
+            <Hint hint={network ?
+                'Use this if an earlier update failed and the UD3 is stuck in its bootloader (Fibernet answers, but ' +
+                'the UD3 doesn\'t connect). Teslaterm then only talks to Fibernet, which writes the firmware to the ' +
+                'UD3 again. The kill bit and bus checks are skipped: the bootloader doesn\'t run the coil, but you ' +
+                'have to confirm the bus is discharged. A Fibernet firmware can\'t be installed this way.' :
+                'Use this if an earlier update failed and the UD3 is stuck in its bootloader (it ' +
                 'doesn\'t connect normally). The kill bit and bus checks are skipped: the bootloader doesn\'t run ' +
                 'the coil, but you have to confirm the bus is discharged.'}>
                 <Form.Check
@@ -339,7 +344,7 @@ function SetupCoil(props: SetupCoilProps) {
                     checked={props.inBootloader}
                     onChange={(ev) => props.setInBootloader(ev.target.checked)}
                 />
-            </Hint>}
+            </Hint>
         </div>}
     </li>;
 }
@@ -396,7 +401,8 @@ export function FirmwareUpdate(props: FirmwareUpdateProps) {
     const chosen = candidates.filter((c) => selected.has(c.key));
     const installsFor = (c: Candidate) => [
         hasUD3 && 'the UD3 firmware',
-        hasFibernet && isNetwork(c.target) && 'the Fibernet firmware',
+        // Fibernet is restarted through the UD3: not while the UD3 is in its bootloader
+        hasFibernet && isNetwork(c.target) && !inBootloader.has(c.key) && 'the Fibernet firmware',
     ].filter((s): s is string => !!s);
     const problemFor = (c: Candidate) => {
         for (const other of chosen) {
@@ -427,7 +433,8 @@ export function FirmwareUpdate(props: FirmwareUpdateProps) {
             return `${duplicate.name}: ${problemFor(duplicate)}`;
         }
         if (chosen.some((c) => installsFor(c).length === 0)) {
-            return 'A selected coil gets nothing (a Fibernet firmware needs a network connection): deselect it';
+            return 'A selected coil gets nothing (a Fibernet firmware needs a network connection and a running ' +
+                'UD3): deselect it';
         }
         return undefined;
     })();
@@ -436,7 +443,7 @@ export function FirmwareUpdate(props: FirmwareUpdateProps) {
         const request: FirmwareUpdateRequest = {
             fibernet: hasFibernet,
             targets: chosen.map((c) => ({
-                alreadyInBootloader: !isNetwork(c.target) && inBootloader.has(c.key),
+                alreadyInBootloader: inBootloader.has(c.key),
                 name: c.name,
                 target: c.target,
             })),

@@ -20,7 +20,17 @@ import {ipcs, MainIPC, processIPC} from "../../ipc/IPCProvider";
 import {mainWindow} from "../../main_electron";
 import {BootloadableConnection} from "../bootloader/bootloadable_connection";
 import {Bootloader, parseCyacd} from "../bootloader/bootloader";
-import {uploadFibernetFirmware, uploadUD3FirmwareFTP} from "../bootloader/FibernetFTP";
+import {
+    FIBERNET_DONE_NAME,
+    FIBERNET_IMAGE_NAME,
+    FibernetFTP,
+    flashUD3,
+    FlashResult,
+    prepareCyacdForFibernet,
+    prepareHexForFibernet,
+    storeVerified,
+    UD3_IMAGE_NAME,
+} from "../bootloader/FibernetFTP";
 import {
     beginUtilitySession,
     endUtilitySession,
@@ -30,7 +40,7 @@ import {
 } from "../connection";
 import {getResponseTime, resetResponseTimeout} from "../state/Connected";
 import {IConnectionState} from "../state/IConnectionState";
-import {createUD3Connection, Idle} from "../state/Idle";
+import {createUD3Connection, Idle, resolveUDPAddress} from "../state/Idle";
 import * as telemetry from "../telemetry";
 import {getUD3State, setUD3State} from "../telemetry/UD3State";
 import {TerminalHandle, UD3Connection} from "../types/UD3Connection";
@@ -65,7 +75,9 @@ const LOST_AFTER_MS = 5_000;
 const RESEND_SECURE_MS = 3_000;
 // Starting the new firmware: serial bootloader / Fibernet writing the UD3 / Fibernet restarting itself
 const VERIFY_SERIAL_MS = 30_000;
-const VERIFY_FTP_MS = 180_000;
+const VERIFY_FTP_MS = 90_000;
+// Fibernet writing the UD3 (answers when done; a full image took well under a minute so far)
+const FLASH_TIMEOUT_MS = 600_000;
 const VERIFY_FIBERNET_MS = 120_000;
 const MAX_LOG_LINES = 600;
 
@@ -119,6 +131,8 @@ class UpdaterState implements IConnectionState {
 
 interface CoilJob {
     index: number;
+    // Network coils: the Fibernet address for FTP
+    ftpHost?: string;
     request: FirmwareTargetRequest;
     options: UD3ConnectionOptions;
     coil: CoilID;
@@ -136,6 +150,8 @@ interface CoilJob {
 interface LoadedFile {
     info: FirmwareFileInfo;
     bytes: number[];
+    // The file as it is uploaded to Fibernet (checked, line ends normalised)
+    ftpData: Uint8Array;
 }
 
 function errorText(e: unknown) {
@@ -151,18 +167,6 @@ function ftpError(e: unknown, address: string) {
             `interface (${text})`);
     }
     return new Error('FTP upload failed: ' + text);
-}
-
-/** Intel HEX check for Fibernet images: every line a record, ends with the end-of-file record */
-function checkIntelHex(bytes: number[]) {
-    const lines = new TextDecoder().decode(new Uint8Array(bytes)).split(/\r?\n/).filter((line) => line.trim() !== '');
-    if (lines.length === 0 || !lines.every((line) => /^:[0-9A-Fa-f]{10,}$/.test(line.trim()))) {
-        throw new Error('Not an Intel HEX file');
-    }
-    if (!/^:00000001FF$/i.test(lines[lines.length - 1].trim())) {
-        throw new Error('The file is incomplete (no end record)');
-    }
-    return lines.length;
 }
 
 class FirmwareUpdater {
@@ -213,16 +217,20 @@ class FirmwareUpdater {
         }
         try {
             let detail: string;
+            let ftpData: Uint8Array;
             if (kind === 'ud3') {
                 const parsed = parseCyacd(file.bytes);
+                ftpData = prepareCyacdForFibernet(file.bytes).data;
                 detail = `Chip-ID ${parsed.chipID} · ${parsed.rows.length} flash rows`;
             } else {
-                detail = `${checkIntelHex(file.bytes)} records`;
+                const prepared = prepareHexForFibernet(file.bytes);
+                ftpData = prepared.data;
+                detail = `${prepared.records} records`;
             }
             const info: FirmwareFileInfo = {
                 detail, kind, name: file.name, path: file.path || file.name, sizeBytes: file.bytes.length,
             };
-            this.files[kind] = {bytes: file.bytes, info};
+            this.files[kind] = {bytes: file.bytes, ftpData, info};
             delete this.fileErrors[kind];
         } catch (e) {
             delete this.files[kind];
@@ -307,7 +315,7 @@ class FirmwareUpdater {
                 const cancelledByUser = results.every((r) => r.status === 'fulfilled' || r.reason instanceof Cancelled);
                 this.addLog('error', cancelledByUser ?
                     'Cancelled. Nothing was flashed.' :
-                    'Not every coil could be made safe, so nothing was flashed.');
+                    'Not every coil could be made ready (see above), so nothing was flashed.');
                 this.addLog('info', 'The kill bit stays set until the coils are connected in the main window again.');
                 this.phase = 'aborted';
                 return;
@@ -318,7 +326,7 @@ class FirmwareUpdater {
             guard = setInterval(() => this.guardWaiting(toUpdate), 1000);
             for (const job of toUpdate) {
                 try {
-                    await this.update(job, ud3?.bytes, fibernet?.bytes);
+                    await this.update(job, ud3, fibernet);
                     this.setPhase(job, 'done', job.state.udName ? `Updated, running as "${job.state.udName}"` : 'Updated');
                     this.addLog('ok', 'Update done', job);
                 } catch (e) {
@@ -355,7 +363,8 @@ class FirmwareUpdater {
             coil: -1,
             confirmed: false,
             index,
-            installFibernet: fibernet && network,
+            // Fibernet is restarted through the UD3's terminal: not while the UD3 is in its bootloader
+            installFibernet: fibernet && network && !request.alreadyInBootloader,
             installUD3: ud3,
             options: toUD3Options(request.target),
             request,
@@ -370,7 +379,9 @@ class FirmwareUpdater {
         };
         if (!job.installUD3 && !job.installFibernet) {
             job.state.phase = 'skipped';
-            job.state.step = 'Nothing to install (a Fibernet firmware needs a network connection)';
+            job.state.step = request.alreadyInBootloader ?
+                'Nothing to install (a Fibernet firmware needs the UD3 running)' :
+                'Nothing to install (a Fibernet firmware needs a network connection)';
         }
         return job;
     }
@@ -380,11 +391,18 @@ class FirmwareUpdater {
     private async secure(job: CoilJob) {
         try {
             job.coil = makeUtilityCoilID();
-            if (job.request.alreadyInBootloader) {
+            const network = job.state.method === 'fibernet';
+            if (job.request.alreadyInBootloader && network) {
+                await this.openFibernetRecovery(job);
+            } else if (job.request.alreadyInBootloader) {
                 await this.openBootloader(job);
             } else {
                 await this.open(job, CONNECT_TIMEOUT_MS);
                 this.addLog('info', 'Kill bit set, bus off', job);
+                if (network) {
+                    job.ftpHost = this.ftpAddress(job);
+                    await this.checkFTP(job);
+                }
             }
             await this.waitDischarged(job);
         } catch (e) {
@@ -448,6 +466,39 @@ class FirmwareUpdater {
         setConnectionState(job.coil, new UpdaterState(connection, job.options));
         await withTimeout(connection.connect(), CONNECT_TIMEOUT_MS, 'Opening the serial port');
         this.addLog('info', 'Serial port open. The UD3 is in its bootloader, so it can\'t report its bus.', job);
+    }
+
+    /** Recovery over the network: the UD3 doesn't answer, only Fibernet (FTP) is used */
+    private async openFibernetRecovery(job: CoilJob) {
+        this.setPhase(job, 'connecting', 'Looking for Fibernet…');
+        if (job.options.connectionType !== UD3ConnectionType.udp_min) {
+            throw new Error('Not a network connection');
+        }
+        job.ftpHost = (await resolveUDPAddress(job.options.options)).address;
+        await this.checkFTP(job);
+        this.addLog('info', 'The UD3 is in its bootloader, so it can\'t report its bus.', job);
+    }
+
+    /**
+     * Before anything is changed: Fibernet's FTP server answers and can open a data connection to this PC (a firewall
+     * would block it). Also reports leftovers of earlier updates.
+     */
+    private async checkFTP(job: CoilJob) {
+        const host = job.ftpHost!;
+        this.setPhase(job, 'connecting', `Checking the FTP connection to Fibernet (${host})…`);
+        const ftp = await FibernetFTP.open(host).catch((e) => {
+            throw ftpError(e, host);
+        });
+        try {
+            const files = await ftp.list();
+            this.addLog('info', `Fibernet FTP at ${host} works (${files.size} files on its SD card)`, job);
+            if (files.has(FIBERNET_IMAGE_NAME)) {
+                this.addLog('warn', `${FIBERNET_IMAGE_NAME} is on the SD card already: Fibernet would install it ` +
+                    'at its next start', job);
+            }
+        } finally {
+            ftp.close();
+        }
     }
 
     private async waitDischarged(job: CoilJob) {
@@ -519,16 +570,18 @@ class FirmwareUpdater {
 
     // ---- Updating ----
 
-    private async update(job: CoilJob, ud3?: number[], fibernet?: number[]) {
+    private async update(job: CoilJob, ud3?: LoadedFile, fibernet?: LoadedFile) {
         if (job.state.method === 'serial') {
-            await this.flashSerial(job, ud3);
+            if (ud3) {
+                await this.flashSerial(job, ud3.bytes);
+            }
             return;
         }
         if (job.installUD3 && ud3) {
-            await this.flashUD3OverFTP(job, ud3);
+            await this.flashUD3OverFTP(job, ud3.ftpData);
         }
         if (job.installFibernet && fibernet) {
-            await this.flashFibernet(job, fibernet);
+            await this.flashFibernet(job, fibernet.ftpData);
         }
     }
 
@@ -620,6 +673,9 @@ class FirmwareUpdater {
     }
 
     private ftpAddress(job: CoilJob) {
+        if (job.ftpHost) {
+            return job.ftpHost;
+        }
         const connection = job.connection;
         const address = connection instanceof BootloadableConnection ? connection.getFTPAddress() : undefined;
         if (!address) {
@@ -628,35 +684,161 @@ class FirmwareUpdater {
         return address;
     }
 
-    private async flashUD3OverFTP(job: CoilJob, image: number[]) {
-        await this.checkStillSafe(job);
-        const address = this.ftpAddress(job);
-        job.state.progress = undefined;
-        this.setPhase(job, 'flashing', `Uploading the firmware to Fibernet (${address})…`);
-        await withTimeout(uploadUD3FirmwareFTP(address, image), 60_000, 'FTP upload').catch((e) => {
-            throw ftpError(e, address);
+    private async openFTP(job: CoilJob) {
+        const host = this.ftpAddress(job);
+        return FibernetFTP.open(host).catch((e) => {
+            throw ftpError(e, host);
         });
-        this.addLog('ok', 'Firmware uploaded. Fibernet is writing it to the UD3.', job);
-        await this.release(job);
-        this.setPhase(job, 'flashing', 'Fibernet is writing the firmware to the UD3…');
-        await this.verify(job, 8000, VERIFY_FTP_MS, 'Fibernet is writing the firmware, waiting for the UD3…');
     }
 
-    private async flashFibernet(job: CoilJob, image: number[]) {
+    private ftpLog(job: CoilJob) {
+        return (level: 'info' | 'ok' | 'warn', text: string) => this.addLog(level, text, job);
+    }
+
+    /**
+     * The image goes to Fibernet's SD card (checked), then Fibernet writes it to the UD3 (FLASH) and reports how that
+     * went in its log. The UD3's own connection is closed before: it restarts into its bootloader.
+     */
+    private async flashUD3OverFTP(job: CoilJob, image: Uint8Array) {
         await this.checkStillSafe(job);
-        const connection = job.connection;
-        if (!(connection instanceof BootloadableConnection)) {
-            throw new Error('Not a Fibernet connection');
+        const host = this.ftpAddress(job);
+        job.state.progress = undefined;
+        this.setPhase(job, 'flashing', `Uploading the firmware to Fibernet (${host})…`);
+        const ftp = await this.openFTP(job);
+        try {
+            await storeVerified(ftp, UD3_IMAGE_NAME, image, this.ftpLog(job));
+            await this.checkStillSafe(job);
+            await this.release(job);
+            for (let attempt = 1; ; ++attempt) {
+                const result = await this.runFlash(job, host, ftp);
+                if (result.log?.ok) {
+                    this.addLog('ok', `Fibernet wrote the firmware: ${result.log.rowsWritten} rows, ` +
+                        `"${result.log.result}"`, job);
+                    break;
+                }
+                if (result.log && !result.log.complete) {
+                    // Not known how it went: whether the UD3 starts tells. No second flash on a guess.
+                    this.addLog('warn', `Could not read Fibernet's whole log (${result.log.result}, ` +
+                        `${result.log.rowsWritten} rows written in the part read). Checking whether the UD3 runs.`, job);
+                    break;
+                }
+                const problem = this.flashProblem(result);
+                // The UD3 bootloader took part: the UD3 may be stuck in it now, so try once more right away
+                const retry = attempt === 1 && !!result.log?.bootloaderAnswered;
+                if (!retry && result.log && !result.log.bootloaderAnswered) {
+                    // Nothing was written: is the UD3 still running its old firmware, or waiting in its bootloader?
+                    const runs = await this.verify(job, 3000, 30_000, 'Checking whether the UD3 still runs…')
+                        .then(() => true, () => false);
+                    throw new Error(runs ?
+                        `The UD3 bootloader did not answer Fibernet ("${result.log.result}"). Nothing was written, ` +
+                        'the UD3 runs its old firmware.' : problem);
+                }
+                if (!retry) {
+                    throw new Error(problem);
+                }
+                this.addLog('warn', `Fibernet reported "${result.log!.result}" after writing ` +
+                    `${result.log!.rowsWritten} rows. The UD3 waits in its bootloader: trying once more.`, job);
+            }
+        } finally {
+            ftp.close();
         }
-        this.ftpAddress(job);
+        await this.verify(job, 3000, VERIFY_FTP_MS, 'Waiting for the UD3 to start the new firmware…');
+    }
+
+    private async runFlash(job: CoilJob, host: string, ftp: FibernetFTP) {
+        const start = Date.now();
+        const text = () => `Fibernet is writing the firmware to the UD3 (${Math.round((Date.now() - start) / 1000)} s)…`;
+        this.setPhase(job, 'flashing', text());
+        const ticker = setInterval(() => this.setPhase(job, 'flashing', text()), 1000);
+        try {
+            this.addLog('info', 'Fibernet is writing the firmware to the UD3', job);
+            return await flashUD3(host, ftp, FLASH_TIMEOUT_MS, this.ftpLog(job), () => false);
+        } finally {
+            clearInterval(ticker);
+        }
+    }
+
+    /** What went wrong (in words, with what to do), for a flash that didn't report success */
+    private flashProblem(result: FlashResult): string {
+        const log = result.log;
+        const said = result.messages.length > 0 ? ` (Fibernet: "${result.messages.join(' / ')}")` : '';
+        if (result.unfinished) {
+            return `Fibernet did not report back within ${FLASH_TIMEOUT_MS / 60_000} minutes${said}. If the UD3 ` +
+                'doesn\'t connect, restart the coil and update it again with "Already in the bootloader" switched on.';
+        }
+        if (!log) {
+            return `Fibernet did not write the firmware${said}. The UD3 was not changed.`;
+        }
+        if (!log.bootloaderAnswered) {
+            return `The UD3 bootloader did not answer Fibernet: "${log.result}". Nothing was written. If the UD3 ` +
+                'doesn\'t connect any more, it waits in its bootloader: update it again with "Already in the bootloader" ' +
+                'switched on.';
+        }
+        return `Fibernet reported "${log.result}" after writing ${log.rowsWritten} rows. The UD3 waits in its ` +
+            'bootloader: update it again with "Already in the bootloader" switched on (Fibernet can still reach it).';
+    }
+
+    /**
+     * The Fibernet firmware goes to its SD card as boot.hex (checked). Fibernet is then restarted: its bootloader
+     * installs boot.hex, and the new firmware renames it to bootDone.hex.
+     */
+    private async flashFibernet(job: CoilJob, image: Uint8Array) {
+        await this.checkStillSafe(job);
+        if (!job.connection) {
+            throw new Error('Fibernet is restarted through the UD3, which is not connected');
+        }
         job.state.progress = undefined;
         this.setPhase(job, 'flashing', 'Uploading the Fibernet firmware…');
-        await withTimeout(uploadFibernetFirmware(connection, image), 60_000, 'Fibernet upload').catch((e) => {
-            throw ftpError(e, this.ftpAddress(job));
-        });
-        this.addLog('ok', 'Fibernet firmware uploaded. Fibernet restarts to install it.', job);
+        const ftp = await this.openFTP(job);
+        try {
+            // An old bootDone.hex keeps the new firmware from renaming boot.hex: it would install it at every start
+            if (await ftp.sizeOf(FIBERNET_DONE_NAME) !== undefined) {
+                await ftp.remove(FIBERNET_DONE_NAME);
+                if (await ftp.sizeOf(FIBERNET_DONE_NAME) !== undefined) {
+                    throw new Error(`Could not delete ${FIBERNET_DONE_NAME} on the Fibernet SD card, so the firmware ` +
+                        'was not uploaded');
+                }
+            }
+            await storeVerified(ftp, FIBERNET_IMAGE_NAME, image, this.ftpLog(job));
+        } finally {
+            ftp.close();
+        }
+        await this.checkStillSafe(job);
+        this.addLog('info', 'Restarting Fibernet: its bootloader installs the new firmware', job);
+        const commands = getCoilCommands(job.coil);
+        await commands.sendCommand('debug fn\r');
+        // Restart Fibernet and leave its terminal (Ctrl+C) in one frame
+        await commands.sendCommand('reset\r\u0003').catch((e) => console.warn('During Fibernet reset', e));
         await this.release(job);
         await this.verify(job, 8000, VERIFY_FIBERNET_MS, 'Fibernet is installing its new firmware…');
+        await this.checkFibernetInstalled(job, image.length);
+    }
+
+    /** After the restart: boot.hex was installed and renamed to bootDone.hex */
+    private async checkFibernetInstalled(job: CoilJob, size: number) {
+        this.setPhase(job, 'verifying', 'Checking that Fibernet installed its new firmware…');
+        const ftp = await this.openFTP(job);
+        try {
+            // The new firmware renames boot.hex once it has started its SD card: give it a moment
+            const start = Date.now();
+            while (await ftp.sizeOf(FIBERNET_IMAGE_NAME) !== undefined && Date.now() - start < 30_000) {
+                await sleep(2000);
+            }
+            if (await ftp.sizeOf(FIBERNET_IMAGE_NAME) !== undefined) {
+                // Rejected by the bootloader, or not renamed: don't leave it for a surprise install at a later start
+                const removed = await ftp.remove(FIBERNET_IMAGE_NAME);
+                throw new Error(`Fibernet still has ${FIBERNET_IMAGE_NAME} after restarting: its bootloader did not ` +
+                    `install it (or Fibernet did not restart). ${removed ? 'The file was deleted.' :
+                        `Could not delete it: Fibernet will try to install it at its next start.`}`);
+            }
+            if (await ftp.sizeOf(FIBERNET_DONE_NAME) !== size) {
+                this.addLog('warn', `Fibernet restarted, but ${FIBERNET_DONE_NAME} is not the uploaded file`, job);
+            } else {
+                this.addLog('ok', 'Fibernet installed its new firmware', job);
+            }
+        } finally {
+            ftp.close();
+        }
     }
 
     /** Opens the coil again until it answers (the new firmware runs), and makes it safe again */

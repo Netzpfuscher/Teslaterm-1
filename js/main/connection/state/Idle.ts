@@ -104,15 +104,21 @@ async function connectSerial(
     }
 }
 
-async function connectUDP(coil: CoilID, options: UDPConnectionOptions) {
+/** The address of a network UD3 (by name: found by the UD3 search, with the card it answered on). Throws if not found */
+export async function resolveUDPAddress(options: UDPConnectionOptions): Promise<{address: string, foundOn?: string}> {
     if (options.useDesc) {
         for (const port of await collectUDPConnectionSuggestions()) {
             if (port.desc === options.remoteDesc) {
-                return createMinUDPConnection(coil, options.udpMinPort, port.remoteIP, port.localAddress);
+                return {address: port.remoteIP, foundOn: port.localAddress};
             }
         }
         throw new Error("Did not find UD3 with specified name");
     } else {
-        return createMinUDPConnection(coil, options.udpMinPort, addressFromString(options.remoteIP));
+        return {address: addressFromString(options.remoteIP)};
     }
+}
+
+async function connectUDP(coil: CoilID, options: UDPConnectionOptions) {
+    const {address, foundOn} = await resolveUDPAddress(options);
+    return createMinUDPConnection(coil, options.udpMinPort, address, foundOn);
 }
