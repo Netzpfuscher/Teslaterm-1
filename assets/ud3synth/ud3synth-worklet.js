@@ -35,6 +35,11 @@ const LEVEL_FULL_MEAN = 0.0625;
 // No message is meant to play further ahead than this (normally about 60 ms): one that is (a clock mapping that went
 // wrong, e.g. after the audio clock stood still) plays right away instead of seconds late
 const MAX_AHEAD_S = 1;
+// Timed messages less than this apart keep the order they arrived in. Each message's time is mapped from the page clock
+// on its own (PreviewEngine.audioTimeOf), and that mapping moves by nanoseconds between two messages: "note off, note on"
+// of a repeated note at the same song time came out the other way round about 9 times in 10, and the note-off then
+// ended the new note at once. The engine runs in 1 ms steps, so this doesn't change any timing
+const ORDER_TOLERANCE_S = 0.001;
 
 function makeWasi(state) {
     let lineBuffer = '';
@@ -148,10 +153,11 @@ class UD3SynthProcessor extends AudioWorkletProcessor {
             // Far too far ahead: everything waiting goes first (keeps the order), then this one
             this.flushTimed();
             this.apply(message);
-        } else if (typeof message.time === 'number' && message.time > currentTime) {
-            // Insert after every message with the same or an earlier time, so the order is kept
+        } else if (typeof message.time === 'number' && (message.time > currentTime || this.timed.length > 0)) {
+            // Insert after every message with the same or an earlier time (within ORDER_TOLERANCE_S), so the order is
+            // kept. Also a message that is already due goes behind ones still waiting that arrived before it
             let i = this.timed.length;
-            while (i > 0 && this.timed[i - 1].time > message.time) {
+            while (i > 0 && this.timed[i - 1].time > message.time + ORDER_TOLERANCE_S) {
                 --i;
             }
             this.timed.splice(i, 0, message);
