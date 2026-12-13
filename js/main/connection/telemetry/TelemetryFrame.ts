@@ -145,8 +145,10 @@ export class TelemetryFrameParser {
                     return {type, packedState: this.data[1]};
                 }
             case TelemetryEvent.CONFIG_GET:
-            case TelemetryEvent.EVENT:
                 return {data: convertBufferToString(this.data.slice(1)), type};
+            case TelemetryEvent.EVENT:
+                // UTF-8: newer firmware sends units such as °C (plain ASCII from older firmware reads the same)
+                return {data: utf8UntilNull(this.data.slice(1)), type};
             default:
                 console.warn(`Unknown telemetry event: ${this.data}`);
                 return {type: TelemetryEvent.UNKNOWN, data: this.data};
@@ -154,12 +156,23 @@ export class TelemetryFrameParser {
     }
 }
 
+function utf8UntilNull(bytes: number[]): string {
+    const end = bytes.indexOf(0);
+    return Buffer.from(end < 0 ? bytes : bytes.slice(0, end)).toString('utf8');
+}
+
+/**
+ * An event from the UD3: "level;timestamp;message;value", value "NULL" if it has none. Newer firmware sends scaled
+ * values as decimals ("53.2") and the unit as a fifth field ("°C"); older firmware a whole number and no unit.
+ */
 export function ud3ToTTAlarm(data: string): UD3Alarm {
-    const [levelStr, timestampStr, message, valueStr] = data.split(';');
+    const [levelStr, timestampStr, message, valueStr, unitStr] = data.split(';');
     const level = Number.parseInt(levelStr, 10) as UD3AlarmLevel;
     const timestamp = Number.parseInt(timestampStr, 10);
-    const value = valueStr === 'NULL' ? undefined : Number.parseInt(valueStr, 10);
-    return {message, value, level, timestamp};
+    const parsed = valueStr === undefined || valueStr === 'NULL' ? NaN : Number.parseFloat(valueStr);
+    const value = Number.isFinite(parsed) ? parsed : undefined;
+    const unit = unitStr?.trim() || undefined;
+    return {level, message, timestamp, unit, value};
 }
 
 export function sendTelemetryFrame(frame: TelemetryFrame, coil: CoilID, initializing: boolean) {

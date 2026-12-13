@@ -1,7 +1,7 @@
 import React from "react";
 import {Button} from "react-bootstrap";
 import {UD3AlarmLevel} from "../../common/constants";
-import {UD3Alarm} from "../../common/IPCConstantsToRenderer";
+import {formatAlarmValue, UD3Alarm} from "../../common/IPCConstantsToRenderer";
 import {TTComponent} from "../TTComponent";
 
 export interface AlarmProps {
@@ -152,10 +152,7 @@ export class Alarms extends TTComponent<AlarmProps, AlarmState> {
                 <div className={'tt-alarm-message'}>{alarm.message}</div>
                 <div className={'tt-alarm-meta'}>
                     <span>T+{formatTimestamp(alarm.timestamp)}</span>
-                    {alarm.value !== undefined &&
-                        <span>Value: {typeof alarm.value === 'number'
-                            ? alarm.value.toLocaleString()
-                            : alarm.value}</span>}
+                    {alarm.value !== undefined && <span>Value: {formatAlarmValue(alarm)}</span>}
                 </div>
             </div>
         </div>;

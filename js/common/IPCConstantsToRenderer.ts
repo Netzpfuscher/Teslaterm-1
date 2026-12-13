@@ -378,7 +378,19 @@ export interface UD3Alarm {
     message: string;
     level: UD3AlarmLevel;
     timestamp: number;
+    // Already scaled by the UD3 (newer firmware sends e.g. 53.2; older firmware the raw number, e.g. 532)
     value?: number;
+    // Unit of the value, if the UD3 sends one (newer firmware only)
+    unit?: string;
+}
+
+/** An alarm's value for display ("53.2 °C"), undefined if it has none */
+export function formatAlarmValue(alarm: UD3Alarm): string | undefined {
+    if (alarm.value === undefined) {
+        return undefined;
+    }
+    const value = typeof alarm.value === 'number' ? alarm.value.toLocaleString() : String(alarm.value);
+    return alarm.unit ? `${value} ${alarm.unit}` : value;
 }
 
 export type ChannelID = number;
