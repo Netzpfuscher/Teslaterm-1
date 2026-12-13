@@ -21,6 +21,8 @@ export interface TraceProps {
     view?: ScopeView;
     // Called with the drawing size when it changes
     onSize?: (width: number, height: number) => void;
+    // Name of the selected channel: drawn on top, its zero tag outlined
+    selected?: string;
 }
 
 function monoFont(size: number) {
@@ -162,7 +164,7 @@ function drawCursors(ctx: CanvasRenderingContext2D, width: number, height: numbe
     if (levelTrace) {
         const color = levelTrace.config.wavecolor;
         cursors.level.values.forEach((value, i) => {
-            const y = valueToY(levelTrace.config, value, height, view);
+            const y = valueToY(levelTrace.config, value, height);
             ctx.strokeStyle = color;
             ctx.beginPath();
             ctx.moveTo(0, y);
@@ -182,7 +184,7 @@ function drawTriggerMarks(ctx: CanvasRenderingContext2D, width: number, height: 
     ctx.lineWidth = 1;
     if (props.level) {
         const {config, value} = props.level;
-        const y = valueToY(config, value, height, view);
+        const y = valueToY(config, value, height);
         ctx.strokeStyle = config.wavecolor;
         ctx.beginPath();
         ctx.moveTo(0, y);
@@ -204,23 +206,40 @@ function drawTriggerMarks(ctx: CanvasRenderingContext2D, width: number, height: 
     ctx.restore();
 }
 
-/** Each channel's zero (or its lowest level, when zero is off its range) as a numbered tag at the left edge */
+/** Where a channel's zero tag sits: at its zero, kept on the screen when zero is off it */
+export function zeroTagY(config: TraceConfig, height: number) {
+    return Math.max(7, Math.min(height - 7, valueToY(config, 0, height)));
+}
+
+export const ZERO_TAG_WIDTH = 26;
+
+/** The traces in drawing order: the selected channel last, so it is on top */
+function inDrawingOrder(traces: OscilloscopeTrace[], selected?: string) {
+    return [...traces.filter((t) => t.config.name !== selected), ...traces.filter((t) => t.config.name === selected)];
+}
+
+/**
+ * Each channel's zero as a numbered tag at the left edge. Tags at the same level lie on top of each other, as on a
+ * bench scope; the selected channel's is on top and outlined.
+ */
 function drawChannelTags(ctx: CanvasRenderingContext2D, height: number, props: TraceProps) {
     const view = props.view || DEFAULT_VIEW;
-    const tags = props.traces.map((trace) => {
-        const zero = valueToY(trace.config, 0, height, view);
-        return {color: trace.config.wavecolor, text: channelLabel(trace.config), y: Math.max(7, Math.min(height - 7, zero))};
-    }).sort((a, b) => a.y - b.y);
-    // Tags at the same level would hide each other: stack them
-    for (let i = 1; i < tags.length; ++i) {
-        if (tags[i].y - tags[i - 1].y < 14) {
-            tags[i].y = tags[i - 1].y + 14;
+    for (const trace of inDrawingOrder(props.traces, props.selected)) {
+        const y = zeroTagY(trace.config, height);
+        if (trace.config.name === props.selected) {
+            // Outline: the same tag a little larger in the screen's text colour behind it
+            ctx.save();
+            ctx.shadowColor = cssColor('--tt-scope-text', '#e8e8e8');
+            ctx.shadowBlur = 0;
+            for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+                ctx.shadowOffsetX = dx * 1.5;
+                ctx.shadowOffsetY = dy * 1.5;
+                drawTag(ctx, channelLabel(trace.config), 20, y, trace.config.wavecolor, 'right');
+            }
+            ctx.restore();
         }
+        drawTag(ctx, channelLabel(trace.config), 20, y, trace.config.wavecolor, 'right');
     }
-    const overflow = tags.length > 0 ? tags[tags.length - 1].y - (height - 7) : 0;
-    tags.forEach((tag) => {
-        drawTag(ctx, tag.text, 20, overflow > 0 ? tag.y - overflow : tag.y, tag.color, 'right');
-    });
 }
 
 export type Interval = [number, number];
@@ -322,7 +341,7 @@ function drawTrace(trace: OscilloscopeTrace, ctx: CanvasRenderingContext2D, widt
         return;
     }
     const config = trace.config;
-    const y = (value: number) => valueToY(config, value, height, view);
+    const y = (value: number) => valueToY(config, value, height);
     // Samples back from the newest one that are kept at full resolution; older ones only as min/max blocks
     const exactFromRight = trace.memory.total - 1 - trace.memory.oldestExact;
     const oldestFromRight = history - 1;
@@ -432,7 +451,7 @@ export function Traces(props: TraceProps) {
             const view = props.view || DEFAULT_VIEW;
             drawGraticule(ctx, width, height);
             drawResolutionEdge(ctx, width, height, props);
-            for (const trace of props.traces) {
+            for (const trace of inDrawingOrder(props.traces, props.selected)) {
                 drawTrace(trace, ctx, width, height, view);
             }
             drawChannelTags(ctx, height, props);

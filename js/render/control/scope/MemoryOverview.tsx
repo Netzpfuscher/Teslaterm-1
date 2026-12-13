@@ -29,9 +29,10 @@ function draw(ctx: CanvasRenderingContext2D, width: number, height: number, prop
     const toX = (fromRight: number) => width - fromRight / history * width;
     ctx.save();
     for (const trace of props.traces) {
-        const span = trace.config.perDiv * NUM_VERTICAL_DIVS || 1;
+        // Always the channel's full range, whatever scale the screen shows
+        const span = trace.config.basePerDiv * NUM_VERTICAL_DIVS || 1;
         const y = (value: number) => {
-            const relative = (value - trace.config.visualOffset) / span;
+            const relative = (value - trace.config.baseOffset) / span;
             return height - 2 - Math.max(0, Math.min(1, relative)) * (height - 4);
         };
         ctx.strokeStyle = trace.config.wavecolor;

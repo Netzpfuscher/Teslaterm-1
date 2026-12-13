@@ -17,7 +17,9 @@ import {QCWRamp} from "./QCWRamp";
 import {ScopeSettings} from "./ScopeSettings";
 import {CursorOverlay, CursorState, MeasurementPanel, useMeasurementSettings} from "./Measurements";
 import {MemoryOverview} from "./MemoryOverview";
-import {DEFAULT_VIEW, isDefaultView, ScopeView, withClampedView, xToSample} from "./ScopeView";
+import {
+    ChannelScale, DEFAULT_VIEW, isDefaultView, nextScaleStep, rescaleChannel, ScopeView, withClampedView, xToSample,
+} from "./ScopeView";
 import {ScopeStore, useScopeStore, useStoredRef, useStoredState} from "./ScopeStore";
 import {NUM_HORIZONTAL_DIVS, OscilloscopeTrace} from "./Trace";
 import {Traces} from "./Traces";
@@ -133,12 +135,47 @@ function MainOscilloscope(props: {
     const [view, setRawView] = useStoredState<ScopeView>(store, 'view', DEFAULT_VIEW);
     // STOP pressed: the picture is held (the memory keeps recording)
     const [stopped, setStopped] = useStoredState(store, 'stopped', false);
+    // Selected channel (click a trace, a zero tag or a measurement card): drawn on top, highlighted
+    const [selected, setSelected] = useStoredState<string | undefined>(store, 'selected', undefined);
     // Size of the picture in pixels
     const [size, setSize] = useState({height: 400, width: 600});
-    const realTraces = props.traces.filter(t => t !== undefined);
+    // Vertical scale and offset per channel (zoomed or moved by the user); the default shows its full range
+    const [scales, setScales] = useStoredState<{[key: string]: ChannelScale}>(store, 'scales', {});
+    const scaleKey = (config: {id: number, name: string}) => `${config.id}:${config.name}`;
+    const realTraces = props.traces.filter(t => t !== undefined).map((trace) => {
+        const scale = scales[scaleKey(trace.config)];
+        return scale ? trace.withScale(scale.perDiv, scale.offset) : trace;
+    });
+    const setScale = (name: string, scale: ChannelScale) => {
+        const trace = realTraces.find((t) => t.config.name === name);
+        if (trace && scale.perDiv > 0 && Number.isFinite(scale.perDiv) && Number.isFinite(scale.offset)) {
+            setScales((old) => ({...old, [scaleKey(trace.config)]: scale}));
+        }
+    };
+    const resetScale = (name: string) => {
+        const trace = realTraces.find((t) => t.config.name === name);
+        if (trace) {
+            setScales((old) => {
+                const next = {...old};
+                delete next[scaleKey(trace.config)];
+                return next;
+            });
+        }
+    };
+    const zoomChannel = (name: string, direction: 1 | -1) => {
+        const trace = realTraces.find((t) => t.config.name === name);
+        const perDiv = trace && nextScaleStep(trace.config.perDiv, direction);
+        if (perDiv) {
+            setScale(name, rescaleChannel(trace.config, perDiv, size.height));
+        }
+    };
     const history = realTraces.reduce((most, t) => Math.max(most, t.history), 0);
     const setView = (next: ScopeView) => setRawView(withClampedView(next, size.width, history));
-    const resetView = () => setRawView(DEFAULT_VIEW);
+    // Double-click or "Default": time and every channel back to the default scale
+    const resetView = () => {
+        setRawView(DEFAULT_VIEW);
+        setScales({});
+    };
     const trigger = useTrigger(realTraces, props.totalTicks, store);
     const tickRate = useTickRate(props.totalTicks);
     const held = stopped || trigger.state.phase === 'triggered';
@@ -212,13 +249,12 @@ function MainOscilloscope(props: {
             <div className={'tt-scope-toolbar-meta'}>
                 <MediaProgress {...props.media}/>
             </div>
-            <Hint hint={isDefaultView(view) ? 'Default scale. Zoom with the mouse wheel in the picture ' +
-                '(Ctrl+wheel: levels), scroll by dragging it or with Shift+wheel.' :
-                'Back to the default scale: the newest samples at the right edge, one sample per pixel, each ' +
-                'channel over its full range (or double-click the picture)'}>
+            <Hint hint={'Back to the default scale: the newest samples at the right edge, one sample per pixel, each ' +
+                'channel over its full range (or double-click the picture). Zoom in time with the mouse wheel in the ' +
+                'picture, each channel with the buttons in its box below (or Ctrl+wheel for the selected channel).'}>
                 <button
                     type={'button'}
-                    className={'tt-scope-box tt-scope-box-btn-wide' + (isDefaultView(view) ? '' : ' tt-scope-box-on')}
+                    className={'tt-scope-box tt-scope-box-btn-wide' + (isDefaultView(view) && realTraces.every((t) => t.config.isDefaultScale) ? '' : ' tt-scope-box-on')}
                     onClick={resetView}
                     aria-label={'Default scale'}
                 ><Icon name={'aspect-ratio'}/> Default</button>
@@ -242,6 +278,7 @@ function MainOscilloscope(props: {
                     level={triggerTrace ? {config: triggerTrace.config, value: trigger.state.settings.level} : undefined}
                     cursors={cursors}
                     view={view}
+                    selected={selected}
                     onSize={(width, height) => {
                         if (width !== size.width || height !== size.height) {
                             setSize({height, width});
@@ -257,6 +294,9 @@ function MainOscilloscope(props: {
                     resetView={resetView}
                     ticksPerSecond={tickRate}
                     history={history}
+                    selected={selected}
+                    onSelect={setSelected}
+                    setScale={setScale}
                 />
             </div>
             <MeasurementPanel
@@ -267,10 +307,22 @@ function MainOscilloscope(props: {
                 screen={screen}
                 ticksPerSecond={tickRate}
                 clearStats={props.clearStats}
+                selected={selected}
+                onSelect={setSelected}
             />
         </div>
         <ScopeSettings
             variant={'bar'}
+            selectedChannel={selected}
+            onSelectChannel={setSelected}
+            onZoom={zoomChannel}
+            onOffset={(name, offset) => {
+                const trace = realTraces.find((t) => t.config.name === name);
+                if (trace) {
+                    setScale(name, {offset, perDiv: trace.config.perDiv});
+                }
+            }}
+            onResetScale={resetScale}
             configs={realTraces.map((t) => t.config)}
             hidden={hidden}
             toggle={toggle}

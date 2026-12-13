@@ -583,3 +583,59 @@ button.tt-scope-box:hover { border-color: var(--tt-scope-muted); }
     .tt-scope-middle-row .tt-scope-stats.tt-scope-measure-cards { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
     .tt-scope-box-sub { display: none; }
 }
+
+/* Selected channel: highlighted box below the screen and measurement card */
+.tt-scope-channel-bar .tt-scope-channel-card.tt-scope-channel-selected,
+.tt-scope-middle-row .tt-scope-stat-card.tt-scope-stat-card-selected {
+    border-color: var(--tt-channel-color);
+    box-shadow: 0 0 0 1px var(--tt-channel-color), 0 0 8px color-mix(in srgb, var(--tt-channel-color) 45%, transparent);
+}
+
+.tt-scope-middle-row .tt-scope-stat-card { cursor: pointer; }
+.tt-scope-middle-row .tt-scope-stat-card:hover { border-color: var(--tt-scope-muted); }
+.tt-scope-middle-row .tt-scope-stat-card.tt-scope-stat-card-selected:hover { border-color: var(--tt-channel-color); }
+.tt-scope-middle-row .tt-scope-stat-card:focus-visible { outline: 2px solid var(--tt-accent); outline-offset: 1px; }
+
+/* Channel tiles below the screen: name and value, then scale (zoom out / per div / zoom in) and offset */
+.tt-scope-channel-bar .tt-scope-channel-tile { flex: 1 1 250px; max-width: 320px; padding: 3px 6px 3px 0; cursor: pointer; }
+.tt-scope-channel-tile .tt-scope-channel-letter { border: 0; color: var(--tt-scope-bg); cursor: pointer; }
+.tt-scope-channel-tile .tt-scope-channel-letter:hover { filter: brightness(1.15); }
+.tt-scope-channel-hidden .tt-scope-channel-letter { opacity: 0.6; }
+.tt-scope-channel-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tt-scope-channel-row .tt-scope-channel-name { flex: 1 1 auto; min-width: 0; }
+.tt-scope-tile-controls { gap: 2px; margin-top: 2px; }
+
+.tt-scope-tile-btn {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 20px;
+    padding: 0;
+    border: 1px solid var(--tt-scope-border-strong);
+    border-radius: 3px;
+    color: var(--tt-scope-text);
+    background: var(--tt-scope-bg);
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.tt-scope-tile-btn:hover { border-color: var(--tt-scope-muted); }
+.tt-scope-tile-scale { min-width: 72px; padding: 0 2px; font-family: var(--tt-font-mono); font-size: 11px; text-align: center; white-space: nowrap; cursor: ns-resize; }
+
+.tt-scope-tile-offset { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; }
+
+.tt-scope-tile-offset .form-control {
+    width: 66px;
+    height: 20px;
+    min-height: 0;
+    padding: 0 4px;
+    border-color: var(--tt-scope-border-strong);
+    background-color: var(--tt-scope-bg);
+    font-family: var(--tt-font-mono);
+    font-size: 11px;
+    text-align: right;
+}
+
+.tt-scope-tile-unit { color: var(--tt-scope-muted); font-family: var(--tt-font-mono); font-size: 11px; }

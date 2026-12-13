@@ -32,8 +32,12 @@ export class TraceConfig {
     public readonly id: number;
     public readonly name: string;
     public readonly unit: string;
+    // Shown scale: units per division, and the value at the bottom edge of the screen
     public readonly perDiv: number;
     public readonly visualOffset: number;
+    // The default scale (the channel's full range over the screen), for the memory strip and "reset"
+    public readonly basePerDiv: number;
+    public readonly baseOffset: number;
     public readonly divider: number;
 
     public constructor(cfg: ScopeTraceConfig) {
@@ -44,7 +48,18 @@ export class TraceConfig {
         this.unit = cfg.unit;
         this.perDiv = perDiv;
         this.visualOffset = cfg.offset;
+        this.basePerDiv = perDiv;
+        this.baseOffset = cfg.offset;
         this.divider = cfg.div;
+    }
+
+    /** The same channel shown with another scale and offset */
+    public withScale(perDiv: number, offset: number): TraceConfig {
+        return Object.assign(Object.create(TraceConfig.prototype), this, {perDiv, visualOffset: offset});
+    }
+
+    public get isDefaultScale() {
+        return this.perDiv === this.basePerDiv && this.visualOffset === this.baseOffset;
     }
 }
 
@@ -81,6 +96,11 @@ export class OscilloscopeTrace {
     constructor(config: TraceConfig, memory: ChannelMemory = new ChannelMemory()) {
         this.config = config;
         this.memory = memory;
+    }
+
+    /** The same channel (same memory) shown with another scale and offset */
+    public withScale(perDiv: number, offset: number) {
+        return new OscilloscopeTrace(this.config.withScale(perDiv, offset), this.memory);
     }
 
     public static fromSamples(config: TraceConfig, samples: ArrayLike<number>) {

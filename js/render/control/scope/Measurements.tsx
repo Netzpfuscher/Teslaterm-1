@@ -3,10 +3,11 @@ import {Dropdown, Form} from "react-bootstrap";
 import {TTDropdown} from "../../TTDropdown";
 import {Hint, Icon} from "../../TTWidgets";
 import {
-    panBy, sampleToX, ScopeView, valueToY, xToSample, yToValue, zoomLevel, zoomTime,
+    moveChannel, panBy, rescaleChannel, sampleToX, ScopeView, valueToY, xToSample, yToValue, zoomTime, ChannelScale,
 } from "./ScopeView";
 import {BLOCK} from "./ScopeMemory";
 import {Measured, measuredFrom, NUM_VERTICAL_DIVS, OscilloscopeTrace} from "./Trace";
+import {ZERO_TAG_WIDTH, zeroTagY} from "./Traces";
 
 /*
  * Scope measurements and cursors. Positions in time are counted in samples from the newest sample (ScopeView.ts maps
@@ -169,11 +170,19 @@ export function CursorOverlay(props: {
     view: ScopeView, setView: (v: ScopeView) => void, resetView: () => void, ticksPerSecond: number | undefined,
     // Samples in the memory: how far the picture can be zoomed out and scrolled back
     history: number,
+    // Selected channel; a click on a trace or on a zero tag selects that channel. Dragging the picture up or down,
+    // dragging a zero tag and Ctrl+wheel change the scale and offset of a channel (setScale).
+    selected?: string, onSelect: (name: string) => void,
+    setScale: (name: string, scale: ChannelScale) => void,
 }) {
     const ref = useRef<HTMLDivElement>(null);
-    const [dragging, setDragging] = useState<CursorHandle | 'pan'>();
+    // 'pan': drag the picture (in time; up/down moves the selected channel); 'zero': drag a channel's zero tag
+    const [dragging, setDragging] = useState<CursorHandle | 'pan' | 'zero'>();
     const lastPan = useRef<{x: number, y: number}>();
-    const [hover, setHover] = useState<'ew-resize' | 'ns-resize'>();
+    // The press: where it started (without moving it is a click, which selects a channel), what it drags and, for a
+    // zero tag, which channel. A ref, so the release sees it even right after the press.
+    const press = useRef<{x: number, y: number, mode: CursorHandle | 'pan' | 'zero', channel?: string}>();
+    const [hover, setHover] = useState<'ew-resize' | 'ns-resize' | 'pointer'>();
     const [mouse, setMouse] = useState<{
         x: number, y: number, width: number, height: number, clientX: number, clientY: number,
     }>();
@@ -195,11 +204,14 @@ export function CursorOverlay(props: {
             const current = latest.current.view;
             if (ev.shiftKey) {
                 // Scroll in time; up/away: back in time
-                latest.current.setView(panBy(current, -steps * rect.width / 10, 0, rect.width, rect.height,
-                    latest.current.history));
+                latest.current.setView(panBy(current, -steps * rect.width / 10, rect.width, latest.current.history));
             } else if (ev.ctrlKey || ev.altKey) {
-                latest.current.setView(zoomLevel(current, Math.pow(1.25, -steps), y, rect.width, rect.height,
-                    latest.current.history));
+                // Zoom the selected channel's levels about the mouse
+                const trace = latest.current.traces.find((t) => t.config.name === latest.current.selected);
+                if (trace) {
+                    const perDiv = trace.config.perDiv * Math.pow(1.25, steps);
+                    latest.current.setScale(trace.config.name, rescaleChannel(trace.config, perDiv, rect.height, y));
+                }
             } else {
                 latest.current.setView(zoomTime(current, Math.pow(1.25, steps), x, rect.width, latest.current.history));
             }
@@ -219,10 +231,44 @@ export function CursorOverlay(props: {
             consider('x1', Math.abs(sampleToX(props.cursors.time[1], width, view) - x));
         }
         if (props.cursors.level && levelTrace) {
-            consider('y0', Math.abs(valueToY(levelTrace.config, props.cursors.level.values[0], height, view) - y));
-            consider('y1', Math.abs(valueToY(levelTrace.config, props.cursors.level.values[1], height, view) - y));
+            consider('y0', Math.abs(valueToY(levelTrace.config, props.cursors.level.values[0], height) - y));
+            consider('y1', Math.abs(valueToY(levelTrace.config, props.cursors.level.values[1], height) - y));
         }
         return best?.which;
+    };
+    /**
+     * Channels under the mouse: zero tags at the left edge, else traces within a few pixels. Several there (traces
+     * crossing, tags on top of each other): the one after the selected one, so clicking again cycles through them.
+     */
+    const pick = (x: number, y: number, width: number, height: number) => {
+        let hits: Array<{name: string, distance: number}> = [];
+        if (x <= ZERO_TAG_WIDTH) {
+            hits = props.traces.map((t) => ({distance: Math.abs(zeroTagY(t.config, height) - y), name: t.config.name}))
+                .filter((hit) => hit.distance <= 7);
+        }
+        if (hits.length === 0) {
+            for (const trace of props.traces) {
+                // The samples around the mouse (both neighbours when zoomed in): the trace runs between their extremes
+                const newer = Math.max(0, Math.floor(xToSample(x + 3, width, view)));
+                const older = Math.max(newer, Math.ceil(xToSample(x - 3, width, view)));
+                const span = trace.spanFromRight(newer, older);
+                if (!span) {
+                    continue;
+                }
+                const top = valueToY(trace.config, span.max, height);
+                const bottom = valueToY(trace.config, span.min, height);
+                const distance = y < top ? top - y : y > bottom ? y - bottom : 0;
+                if (distance <= GRAB_DISTANCE) {
+                    hits.push({distance, name: trace.config.name});
+                }
+            }
+        }
+        if (hits.length === 0) {
+            return undefined;
+        }
+        hits.sort((a, b) => a.distance - b.distance);
+        const current = hits.findIndex((hit) => hit.name === props.selected);
+        return current >= 0 ? hits[(current + 1) % hits.length].name : hits[0].name;
     };
     const position = (ev: React.PointerEvent) => {
         const rect = ref.current.getBoundingClientRect();
@@ -238,7 +284,7 @@ export function CursorOverlay(props: {
             props.setCursors({...props.cursors, time});
         } else if (levelTrace) {
             const values: [number, number] = [...props.cursors.level.values];
-            values[which === 'y0' ? 0 : 1] = yToValue(levelTrace.config, Math.max(0, Math.min(height, y)), height, view);
+            values[which === 'y0' ? 0 : 1] = yToValue(levelTrace.config, Math.max(0, Math.min(height, y)), height);
             props.setCursors({...props.cursors, level: {...props.cursors.level, values}});
         }
     };
@@ -257,7 +303,7 @@ export function CursorOverlay(props: {
                 {rows.map(({trace, value}) => value !== undefined && <div
                     key={trace.config.name}
                     className={'tt-scope-hover-dot'}
-                    style={{background: trace.config.wavecolor, left: x, top: valueToY(trace.config, value, mouse.height, view)}}
+                    style={{background: trace.config.wavecolor, left: x, top: valueToY(trace.config, value, mouse.height)}}
                 />)}
                 <div className={'tt-scope-hover'} style={hoverPopupStyle(mouse.clientX, mouse.clientY, ref.current?.ownerDocument.defaultView || window)}>
                     <div className={'tt-scope-hover-time'}>
@@ -280,18 +326,25 @@ export function CursorOverlay(props: {
     return <div
         ref={ref}
         className={'tt-scope-cursor-layer'}
-        style={{cursor: dragging === 'pan' ? 'grabbing' :
+        style={{cursor: dragging === 'pan' ? 'grabbing' : dragging === 'zero' ? 'ns-resize' :
             dragging ? (dragging.startsWith('x') ? 'ew-resize' : 'ns-resize') : hover || 'crosshair'}}
-        title={'Wheel: zoom in time · Ctrl+wheel: zoom the levels · Shift+wheel or drag: scroll · ' +
-            'Double-click: back to the default scale'}
+        title={'Click a trace or a zero tag (left edge): select that channel · Drag a zero tag: move that channel · ' +
+            'Wheel: zoom in time · Ctrl+wheel: zoom the selected channel · Drag: scroll in time (up/down: move the ' +
+            'selected channel) · Shift+wheel: scroll · Double-click: back to the default scale'}
         onPointerDown={(ev) => {
             if (ev.button !== 0) {
                 return;
             }
             const p = position(ev);
             const which = grab(p.x, p.y, p.width, p.height);
-            setDragging(which || 'pan');
+            // On a zero tag: drag the one on top (the selected channel when it is there)
+            const tags = which || p.x > ZERO_TAG_WIDTH ? [] : props.traces.filter((t) =>
+                Math.abs(zeroTagY(t.config, p.height) - p.y) <= 7).map((t) => t.config.name);
+            const tag = tags.includes(props.selected) ? props.selected : tags[tags.length - 1];
+            const mode = which || (tag ? 'zero' : 'pan');
+            setDragging(mode);
             lastPan.current = {x: ev.clientX, y: ev.clientY};
+            press.current = {channel: tag, mode, x: ev.clientX, y: ev.clientY};
             try {
                 ref.current.setPointerCapture(ev.pointerId);
             } catch (_) {
@@ -302,27 +355,49 @@ export function CursorOverlay(props: {
         onPointerMove={(ev) => {
             const p = position(ev);
             setMouse(p);
-            if (dragging === 'pan') {
+            const mode = press.current?.mode;
+            if (mode === 'pan' || mode === 'zero') {
                 const dx = ev.clientX - lastPan.current.x;
                 const dy = ev.clientY - lastPan.current.y;
                 lastPan.current = {x: ev.clientX, y: ev.clientY};
-                if (dx !== 0 || dy !== 0) {
-                    props.setView(panBy(view, dx, dy, p.width, p.height, props.history));
+                // Up / down moves a channel: the dragged zero tag's, or the selected one when dragging the picture
+                const channel = mode === 'zero' ? press.current.channel : props.selected;
+                const trace = props.traces.find((t) => t.config.name === channel);
+                if (dy !== 0 && trace) {
+                    props.setScale(trace.config.name, moveChannel(trace.config, dy, p.height));
                 }
-            } else if (dragging) {
-                move(dragging, p.x, p.y, p.width, p.height);
+                if (mode === 'pan' && dx !== 0) {
+                    props.setView(panBy(view, dx, p.width, props.history));
+                }
+            } else if (mode) {
+                move(mode, p.x, p.y, p.width, p.height);
             } else {
                 const which = grab(p.x, p.y, p.width, p.height);
-                setHover(which ? (which.startsWith('x') ? 'ew-resize' : 'ns-resize') : undefined);
+                setHover(which ? (which.startsWith('x') ? 'ew-resize' : 'ns-resize') :
+                    p.x <= ZERO_TAG_WIDTH && pick(p.x, p.y, p.width, p.height) ? 'ns-resize' :
+                    pick(p.x, p.y, p.width, p.height) ? 'pointer' : undefined);
             }
         }}
         onPointerUp={(ev) => {
+            const down = press.current;
+            press.current = undefined;
+            if (down && (down.mode === 'pan' || down.mode === 'zero') &&
+                Math.hypot(ev.clientX - down.x, ev.clientY - down.y) < 4) {
+                const p = position(ev);
+                const name = pick(p.x, p.y, p.width, p.height);
+                if (name) {
+                    props.onSelect(name);
+                }
+            }
             setDragging(undefined);
             if (ref.current.hasPointerCapture(ev.pointerId)) {
                 ref.current.releasePointerCapture(ev.pointerId);
             }
         }}
-        onLostPointerCapture={() => setDragging(undefined)}
+        onLostPointerCapture={() => {
+            press.current = undefined;
+            setDragging(undefined);
+        }}
         onPointerLeave={() => {
             if (!dragging) {
                 setMouse(undefined);
@@ -350,6 +425,8 @@ export function MeasurementPanel(props: {
     traces: OscilloscopeTrace[], cursors: CursorState, setCursors: (c: CursorState) => void,
     settings: MeasurementSettings, screen: [number, number], ticksPerSecond: number | undefined,
     clearStats: () => void,
+    // Selected channel: its card is highlighted; clicking a card selects its channel
+    selected?: string, onSelect?: (name: string) => void,
 }) {
     const {cursors, settings, traces} = props;
     const levelTrace = cursors.level ? traces.find((t) => t.config.name === cursors.level.channel) : undefined;
@@ -460,7 +537,18 @@ export function MeasurementPanel(props: {
             <div className={'tt-scope-stats tt-scope-measure-cards'} aria-label={'Measured ' + rangeLabel}>
                 {traces.map((trace) => {
                     const result = measure(trace, settings.range, cursors, props.screen);
-                    return <div className={'tt-scope-stat-card'} key={trace.config.name}>
+                    const isSelected = trace.config.name === props.selected;
+                    return <div
+                        className={'tt-scope-stat-card' + (isSelected ? ' tt-scope-stat-card-selected' : '')}
+                        key={trace.config.name}
+                        style={{'--tt-channel-color': trace.config.wavecolor} as React.CSSProperties}
+                        role={'button'}
+                        tabIndex={0}
+                        aria-pressed={isSelected}
+                        title={'Click to select this channel (its zero mark comes to the top)'}
+                        onClick={() => props.onSelect?.(trace.config.name)}
+                        onKeyDown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && props.onSelect?.(trace.config.name)}
+                    >
                         <div className={'tt-scope-stat-heading'}>
                             <span className={'tt-scope-stat-swatch'} style={{background: trace.config.wavecolor}}/>
                             <span className={'tt-scope-stat-name'}>{trace.config.name}</span>
