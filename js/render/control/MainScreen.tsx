@@ -20,7 +20,7 @@ import {useDropCallback} from "../ScreenWithDrop";
 import {SongTimeline} from "../../common/SongTimeline";
 import {usePreview} from "../preview/TwinHost";
 import {useIPCListener} from "../TTComponent";
-import {useSurfaceBridge} from "./SurfaceBridge";
+import {useSurfaceBridge, useSurfaceTR} from "./SurfaceBridge";
 import {useConfirm} from "../TTWidgets";
 import {actions} from "./Actions";
 import {CoilPanel} from "./CoilPanel";
@@ -38,7 +38,7 @@ import {VMSSyncDialog} from "./VMSSyncDialog";
 import {VMSUploadBanner} from "./VMSUploadBanner";
 import {FaderBank} from "./FaderBank";
 import {MusicPanel, TrackUIState} from "./playback/MusicPanel";
-import {TRPanel} from "./playback/TRPanel";
+import {startTR, stopTR, TRPanel} from "./playback/TRPanel";
 import {
     AlarmEntry, AlarmLevel, isPaused, isPlaying, PlayMode, positionNow, ScreenModel, TabKey, useOptimistic,
 } from "./ScreenModel";
@@ -378,6 +378,14 @@ export function MainScreen(props: MainScreenProps) {
 
     // X-Touch: its Mute / Solo / Rec keys act on the screen's state, and see it
     useSurfaceBridge(model, trackUI, setTrackUI);
+    // X-Touch Play / Stop in TR mode
+    useSurfaceTR((run) => {
+        if (trRunning || run === 'stop') {
+            stopTR(model);
+        } else {
+            startTR(model, trTargets);
+        }
+    });
 
     // E-stop and flight log (saved from the top bar menu; alarms are common, so there is no prompt to save one)
     const emergencyStop = () => {

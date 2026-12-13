@@ -51,4 +51,6 @@ export type SurfaceAction =
     // Jog wheel while Scrub is held: zoom the song view (ticks, positive = in)
     {kind: 'zoom', ticks: number} |
     // The Flip key
-    {kind: 'flip'};
+    {kind: 'flip'} |
+    // TR mode: Play starts / stops TR on the selected coils, Stop stops it
+    {kind: 'tr', run: 'toggle' | 'stop'};

@@ -34,6 +34,22 @@ function useTickListener(listeners: Set<TickListener>, listener: TickListener, a
     }, [active]);
 }
 
+// TR mode: Play / Stop on the surface
+type TRListener = (run: 'toggle' | 'stop') => any;
+const trListeners = new Set<TRListener>();
+
+export function useSurfaceTR(listener: TRListener) {
+    const latest = useRef(listener);
+    latest.current = listener;
+    useEffect(() => {
+        const wrapped: TRListener = (run) => latest.current(run);
+        trListeners.add(wrapped);
+        return () => {
+            trListeners.delete(wrapped);
+        };
+    }, []);
+}
+
 export function useSurfaceScroll(listener: TickListener, active: boolean) {
     useTickListener(scrollListeners, listener, active);
 }
@@ -118,6 +134,9 @@ export function useSurfaceBridge(
                 return;
             case 'zoom':
                 zoomListeners.forEach((l) => l(action.ticks));
+                return;
+            case 'tr':
+                trListeners.forEach((l) => l(action.run));
                 return;
             case 'toggle':
                 if ('coil' in action) {

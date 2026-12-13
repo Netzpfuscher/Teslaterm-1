@@ -30,6 +30,18 @@ function pauseReason(model: ScreenModel, coil: CoilInfo) {
 
 const DEFAULT_BURST_MS = 500;
 
+/** Starts TR on the target coils (the master ontime limit starts at 0, like after connecting) */
+export function startTR(model: ScreenModel, targets: Set<CoilID>) {
+    const coils = model.coils.filter((c) => targets.has(c.id));
+    model.setMasterOntime(0);
+    model.coils.forEach((c) => actions.setTR(c.id, targets.has(c.id)));
+    model.log('info', `TR started on ${coils.length === 1 ? coilName(coils[0]) : coils.length + ' coils'}`);
+}
+
+export function stopTR(model: ScreenModel) {
+    model.coils.forEach((c) => actions.setTR(c.id, false));
+}
+
 /** Playback tab in TR (transient) mode */
 export function TRPanel(props: TRPanelProps) {
     const {model} = props;
@@ -38,12 +50,8 @@ export function TRPanel(props: TRPanelProps) {
     const [bps, setBps] = useOptimistic(sliders?.bps ?? 20);
     const [masterVolume, setMasterVolume] = useOptimistic(model.mixer.master.volumePercent);
     const targets = model.coils.filter((c) => props.targets.has(c.id));
-    const start = () => {
-        model.setMasterOntime(0);
-        model.coils.forEach((c) => actions.setTR(c.id, props.targets.has(c.id)));
-        model.log('info', `TR started on ${targets.length === 1 ? coilName(targets[0]) : targets.length + ' coils'}`);
-    };
-    const stop = () => model.coils.forEach((c) => actions.setTR(c.id, false));
+    const start = () => startTR(model, props.targets);
+    const stop = () => stopTR(model);
     return <div className={'tt-tr'}>
         <div className={'tt-tr-col tt-tr-targets'}>
             <div className={'tt-section-label'}>TR goes to</div>

@@ -29,6 +29,13 @@ export async function setMasterOntimePercent(percent: number) {
     await setMasterOntime(highest * percent / 100);
 }
 
+/** The master ontime limit as a percentage of the highest ontime any coil allows */
+export function getMasterOntimePercent() {
+    let highest = 0;
+    forEachCoil((coil) => highest = Math.max(highest, ipcs.sliders(coil)?.maxOntime || 0));
+    return highest > 0 ? Math.min(100, 100 * masterOntime / highest) : 0;
+}
+
 // A new connection always starts with the master limit at 0
 export function resetMasterOntime() {
     masterOntime = 0;
@@ -59,6 +66,10 @@ export async function setPlayMode(mode: SliderPlayMode) {
         playMode = mode;
         await resendAllOntimes();
     }
+}
+
+export function getPlayMode() {
+    return playMode;
 }
 
 export function getMasterDuty() {

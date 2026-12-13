@@ -7,7 +7,9 @@ import {PhysicalMixerConfig} from "../../../../common/Options";
 import {SurfaceAction, SurfaceColor, SurfaceStatus, SurfaceToggle} from "../../../../common/SurfaceTypes";
 import {getCoils} from "../../../connection/connection";
 import {IPCListenerRegistration, ipcs, processIPC} from "../../../ipc/IPCProvider";
-import {getMasterDuty, setMasterDuty} from "../../../ipc/sliders";
+import {
+    getMasterDuty, getMasterOntimePercent, getPlayMode, setMasterDuty, setMasterOntimePercent,
+} from "../../../ipc/sliders";
 import {PAN_CENTRE} from "../../../midi/MidiMessages";
 import {getUIConfig} from "../../../UIConfigHandler";
 import {media_state} from "../../media_player";
@@ -461,7 +463,7 @@ export class XTouchSurface {
             }
             colors.push(content.color);
         }
-        fader(MASTER_FADER, this.flipHeld ? getMasterDuty() * 100 :
+        fader(MASTER_FADER, this.flipHeld ? this.flipMasterPercent() :
             this.mixer.getFaderStatesFor('coilMaster').masterVolumePercent);
         if (colors.join() !== this.sentColors || refresh === 2 * STRIPS) {
             this.sentColors = colors.join();
@@ -648,7 +650,11 @@ export class XTouchSurface {
                 return;
             } else if (this.flipHeld) {
                 this.flipChangedDuty = true;
-                setMasterDuty(volumePercent / 100).catch((e) => console.error('X-Touch: master duty', e));
+                if (getPlayMode() === 'tr') {
+                    setMasterOntimePercent(volumePercent).catch((e) => console.error('X-Touch: master ontime', e));
+                } else {
+                    setMasterDuty(volumePercent / 100).catch((e) => console.error('X-Touch: master duty', e));
+                }
             } else {
                 this.mixer.updateVolume({}, {volumePercent}, false);
             }
@@ -753,7 +759,9 @@ export class XTouchSurface {
                 this.page = Math.min(this.pageCount(this.currentBank()) - 1, this.page + 1);
                 break;
             case Note.PLAY:
-                if (this.markerHeld) {
+                if (getPlayMode() === 'tr' && !this.markerHeld) {
+                    this.sendAction({kind: 'tr', run: 'toggle'});
+                } else if (this.markerHeld) {
                     this.toggleCue();
                 } else if (media_state.state === PlayerActivity.playing) {
                     media_state.pausePlaying();
@@ -762,7 +770,9 @@ export class XTouchSurface {
                 }
                 break;
             case Note.STOP:
-                if (this.markerHeld) {
+                if (getPlayMode() === 'tr' && !this.markerHeld) {
+                    this.sendAction({kind: 'tr', run: 'stop'});
+                } else if (this.markerHeld) {
                     this.toggleStopPoint();
                 } else {
                     media_state.stopButton();
@@ -820,6 +830,11 @@ export class XTouchSurface {
      * Held: the master fader sets the master duty (it moves there, and back to the master volume when Flip is let go).
      * Tapped five times quickly: the window turns.
      */
+    /** Flip held: the master fader is the master duty (Music) or the master ontime limit (TR), in percent */
+    private flipMasterPercent() {
+        return getPlayMode() === 'tr' ? getMasterOntimePercent() : getMasterDuty() * 100;
+    }
+
     private onFlip(pressed: boolean) {
         const now = Date.now();
         if (this.flipHeld === pressed) {
@@ -828,7 +843,9 @@ export class XTouchSurface {
         this.flipHeld = pressed;
         // The motor goes to the other value
         this.sentFaders[MASTER_FADER] = undefined;
-        if (this.isHeld(MASTER_FADER, now)) {
+        // Held while Flip changes: its values belong to the other function until it is let go. Not with "move
+        // without a touch": letting go there means a second without moving, so the fader seemed dead meanwhile
+        if (this.isHeld(MASTER_FADER, now) && !ignoreFaderTouch()) {
             this.masterIgnoredUntilRelease = true;
         }
         if (pressed) {
