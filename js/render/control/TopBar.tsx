@@ -5,7 +5,10 @@ import {ColorPalette, MainView} from "../../common/UIConfig";
 import {TTDropdown} from "../TTDropdown";
 import {Hint, Icon} from "../TTWidgets";
 import {actions} from "./Actions";
-import {CoilInfo, coilName, isArmed, isConnected} from "./CoilModel";
+import {busVoltage, CoilInfo, coilName, isArmed, isConnected} from "./CoilModel";
+
+// Above this bus voltage a coil is not safe to touch, armed or not (SELV limit)
+const SELV_LIMIT_V = 50;
 import {HoldButton} from "./Controls";
 import {ShortcutEditor} from "./ShortcutEditor";
 import {killReasons} from "./KillReasons";
@@ -124,6 +127,8 @@ export function TopBar(props: TopBarProps) {
         }
     }, [anyArmedNow]);
     const anyArmed = anyArmedNow && !disarmClicked;
+    // Coils whose bus is above the SELV limit (still charged after disarming, or charged without arming)
+    const charged = model.coils.filter((coil) => (busVoltage(coil)?.value ?? 0) > SELV_LIMIT_V).map((coil) => coilName(coil));
     // A paused song counts too: switching modes would change what Play does when it continues
     const outputRunning = isPlaying(model.media) || isPaused(model.media) || props.trRunning;
     const setMode = (mode: PlayMode) => {
@@ -292,11 +297,12 @@ export function TopBar(props: TopBarProps) {
                     <Icon name={'plug'}/> Disconnect all coils
                 </Dropdown.Item>}
         </TTDropdown>
-        {anyArmedNow ?
-            <Hint placement={'bottom'} hint={'At least one coil is armed (bus charged)'}>
+        {anyArmedNow || charged.length > 0 ?
+            <Hint placement={'bottom'} hint={anyArmedNow ? 'At least one coil is armed (bus charged)' :
+                `Bus above ${SELV_LIMIT_V} V on ${charged.join(', ')}: not safe to touch, even though nothing is armed`}>
                 <div className={'tt-safety tt-safety-live'}><Icon name={'lightning-charge-fill'}/>Energised</div>
             </Hint> :
-            <Hint placement={'bottom'} hint={'No coil is armed'}>
+            <Hint placement={'bottom'} hint={`No coil is armed and every bus is below ${SELV_LIMIT_V} V`}>
                 <div className={'tt-safety tt-safety-safe'}><Icon name={'shield-check'}/>Safe</div>
             </Hint>}
     </div>;
