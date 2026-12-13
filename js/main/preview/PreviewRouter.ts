@@ -530,7 +530,8 @@ class PreviewRouter implements PreviewHooks {
         if (bytes[0] >= 0xf0) {
             return false;
         } else if (this.listen.size === 0) {
-            return this.previewCoils.has(coil);
+            // Coils in preview and simulated ones (simulated twins got no MIDI before: they stayed silent)
+            return this.playsOnPc(coil);
         } else if (type === PROGRAM_CHANGE) {
             return true;
         } else if (type === CONTROLLER && PANIC_CCS.includes(bytes[1])) {
