@@ -50,6 +50,7 @@ import {Toasts} from "./Toasts";
 import {killReasons, useKillReasonWatch} from "./KillReasons";
 import {SetupAssistant} from "./SetupAssistant";
 import {TopBar} from "./TopBar";
+import {getScopeStore} from "./scope/ScopeStore";
 import {isShortcut, ShortcutAction, shortcutText} from "./Shortcuts";
 
 export interface MainScreenProps {
@@ -97,6 +98,8 @@ export function currentPlayMode() {
 export function MainScreen(props: MainScreenProps) {
     const coils = useCoilInfos(props.coils);
     const single = props.coils.length === 1;
+    // The scope records every telemetry value from the start, not only once its tab is opened
+    useEffect(() => props.coils.forEach((coil) => getScopeStore(coil)), [props.coils]);
 
     // UI-only state per coil (keep off, mute, solo)
     const [uiStates, setUIStates] = useState(new Map<CoilID, CoilUIState>());

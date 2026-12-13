@@ -603,6 +603,25 @@ button.tt-scope-box:hover { border-color: var(--tt-scope-muted); }
 .tt-scope-channel-hidden .tt-scope-channel-letter { opacity: 0.6; }
 .tt-scope-channel-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .tt-scope-channel-row .tt-scope-channel-name { flex: 1 1 auto; min-width: 0; }
+
+.tt-scope-source-anchor { flex: 1 1 auto; min-width: 0; }
+
+/* Channel name as the source picker's button: looks like the name, with a small arrow */
+.tt-scope-source-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    max-width: 100%;
+    padding: 0 3px;
+    margin-left: -3px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+}
+
+.tt-scope-source-btn:hover { border-color: var(--tt-scope-muted); }
+.tt-scope-source-btn .bi { flex: 0 0 auto; color: var(--tt-scope-muted); font-size: 9px; }
 .tt-scope-tile-controls { gap: 2px; margin-top: 2px; }
 
 .tt-scope-tile-btn {

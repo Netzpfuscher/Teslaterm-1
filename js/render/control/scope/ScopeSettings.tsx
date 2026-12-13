@@ -15,6 +15,8 @@ export interface ScopeSettingsProps {
     // Selected source name per channel index
     selected?: string[];
     onSelectSource?: (channel: number, sourceName: string) => any;
+    // Newest recorded value of a source (shown in the picker)
+    sourceLatest?: (sourceName: string) => number | undefined;
     // 'bar': channel boxes in a row below the screen (bench scope style); 'list': a column next to it
     variant?: 'bar' | 'list';
     // Selected channel (by name): its box is highlighted; clicking a box selects its channel
@@ -24,6 +26,11 @@ export interface ScopeSettingsProps {
     onZoom?: (name: string, direction: 1 | -1) => any;
     onOffset?: (name: string, offset: number) => any;
     onResetScale?: (name: string) => any;
+}
+
+/** Newest value as the channel boxes show it */
+function formatLatest(value: number, unit: string) {
+    return `${value.toFixed(Math.abs(value) >= 100 ? 0 : 1)} ${unit}`;
 }
 
 /** A number with three significant digits, without trailing zeros (62.5, 50, 0.2) */
@@ -131,10 +138,22 @@ function ChannelTile(props: {
         </Hint>
         <span className={'tt-scope-channel-copy tt-grow'}>
             <span className={'tt-scope-channel-row'} title={'Click to select this channel (its zero tag comes to the ' +
-                'top)' + (props.openMenu ? '. Right-click to choose which UD3 value it shows.' : '')}>
-                <span className={'tt-scope-channel-name'}>{cfg.name}</span>
+                'top)'}>
+                {props.openMenu ? <Hint className={'tt-scope-source-anchor'} hint={'Choose which UD3 value this ' +
+                    'channel shows. Every value is recorded all the time, so after an event you can still switch to ' +
+                    'another value and see what it did.'}>
+                    <button
+                        type={'button'}
+                        className={'tt-scope-channel-name tt-scope-source-btn'}
+                        aria-label={`Channel ${channelLabel(cfg)} shows ${cfg.name}: choose another value`}
+                        onClick={(ev) => {
+                            ev.stopPropagation();
+                            props.openMenu(ev);
+                        }}
+                    >{cfg.name}<Icon name={'caret-down-fill'}/></button>
+                </Hint> : <span className={'tt-scope-channel-name'}>{cfg.name}</span>}
                 {latest !== undefined && <span className={'tt-mono tt-scope-channel-value'}>
-                    {latest.toFixed(Math.abs(latest) >= 100 ? 0 : 1)} {cfg.unit}
+                    {formatLatest(latest, cfg.unit)}
                 </span>}
             </span>
             <span className={'tt-scope-channel-row tt-scope-tile-controls'}>
@@ -177,11 +196,36 @@ function ChannelTile(props: {
     </div>;
 }
 
+interface SourceMenu {
+    channel: number;
+    view: Window;
+    left: number;
+    // Either the top edge (opens downwards) or the bottom edge (opens upwards), and the room it has
+    top?: number;
+    bottom?: number;
+    maxHeight: number;
+}
+
+/** Where the source picker opens: at the mouse (right-click) or below / above the button that opened it */
+function placeMenu(channel: number, ev: React.MouseEvent): SourceMenu {
+    const view = ev.view as unknown as Window;
+    const anchor = ev.type === 'contextmenu' ?
+        {bottom: ev.clientY, left: ev.clientX, top: ev.clientY} :
+        (ev.currentTarget as HTMLElement).getBoundingClientRect();
+    const left = Math.max(4, Math.min(anchor.left, view.innerWidth - 260));
+    const below = view.innerHeight - anchor.bottom - 8;
+    const above = anchor.top - 8;
+    if (below >= 240 || below >= above) {
+        return {channel, left, maxHeight: below, top: anchor.bottom + 2, view};
+    }
+    return {bottom: view.innerHeight - anchor.top + 2, channel, left, maxHeight: above, view};
+}
+
 /** Channel boxes: number tag in the channel's colour, name, scale and the newest value; click to show or hide */
 export function ScopeSettings(props: ScopeSettingsProps) {
     // Source picker (right-click a channel; registered telemetry only). `view`: the window it opened in (the scope can be
     // popped out)
-    const [menu, setMenu] = useState<{channel: number, x: number, y: number, view: Window}>();
+    const [menu, setMenu] = useState<SourceMenu>();
     const menuRef = useRef<HTMLDivElement>(null);
     useEffect(() => {
         if (!menu) {
@@ -208,13 +252,7 @@ export function ScopeSettings(props: ScopeSettingsProps) {
         {props.configs.map((cfg) => {
             const openMenu = canPick ? (ev: React.MouseEvent) => {
                 ev.preventDefault();
-                const view = ev.view as unknown as Window;
-                // Keep the menu on the screen
-                setMenu({
-                    channel: cfg.id, view,
-                    x: Math.max(4, Math.min(ev.clientX, view.innerWidth - 230)),
-                    y: Math.max(4, Math.min(ev.clientY, view.innerHeight - 300)),
-                });
+                setMenu(placeMenu(cfg.id, ev));
             } : undefined;
             if (bar) {
                 return <ChannelTile key={`${cfg.id}-${cfg.name}`} cfg={cfg} settings={props} openMenu={openMenu}/>;
@@ -236,13 +274,7 @@ export function ScopeSettings(props: ScopeSettingsProps) {
                     onContextMenu={(ev) => {
                         if (canPick) {
                             ev.preventDefault();
-                            const view = ev.view as unknown as Window;
-                            // Keep the menu on the screen
-                            setMenu({
-                                channel: cfg.id, view,
-                                x: Math.max(4, Math.min(ev.clientX, view.innerWidth - 230)),
-                                y: Math.max(4, Math.min(ev.clientY, view.innerHeight - 300)),
-                            });
+                            setMenu(placeMenu(cfg.id, ev));
                         }
                     }}
                 >
@@ -256,7 +288,7 @@ export function ScopeSettings(props: ScopeSettingsProps) {
                         </span>
                     </span>
                     {latest !== undefined && <span className={'tt-mono tt-scope-channel-value'}>
-                        {latest.toFixed(Math.abs(latest) >= 100 ? 0 : 1)} {cfg.unit}
+                        {formatLatest(latest, cfg.unit)}
                     </span>}
                 </button>
             </Hint>;
@@ -264,23 +296,38 @@ export function ScopeSettings(props: ScopeSettingsProps) {
         {menu && <div
             ref={menuRef}
             className={'dropdown-menu show tt-scope-source-menu'}
-            style={{left: menu.x, maxHeight: menu.view.innerHeight - menu.y - 8, top: menu.y}}
+            style={{bottom: menu.bottom, left: menu.left, maxHeight: menu.maxHeight, top: menu.top}}
             role={'menu'}
             onContextMenu={(ev) => ev.preventDefault()}
         >
             <div className={'dropdown-header'}>Channel {menu.channel + 1} shows</div>
-            {(props.sources || []).map((source) => <button
-                type={'button'}
-                key={source.id}
-                className={'dropdown-item' + (props.selected?.[menu.channel] === source.name ? ' active' : '')}
-                onClick={() => {
-                    props.onSelectSource?.(menu.channel, source.name);
-                    setMenu(undefined);
-                }}
-            >
-                <span>{source.name}</span>
-                <span className={'tt-scope-source-unit'}>{source.unit}</span>
-            </button>)}
+            <div className={'tt-scope-source-note'}>All values are recorded: the one you pick comes with its past.</div>
+            {(props.sources || []).map((source) => {
+                const latest = props.sourceLatest?.(source.name);
+                // Channels that show this value already
+                const shownIn = props.configs.filter((cfg) => cfg.name === source.name);
+                return <button
+                    type={'button'}
+                    key={source.id}
+                    role={'menuitem'}
+                    className={'dropdown-item' + (props.selected?.[menu.channel] === source.name ? ' active' : '')}
+                    onClick={() => {
+                        props.onSelectSource?.(menu.channel, source.name);
+                        setMenu(undefined);
+                    }}
+                >
+                    <span className={'tt-scope-source-name'}>
+                        {shownIn.map((cfg) => <span key={cfg.id} className={'tt-scope-source-tag'}
+                            style={{background: cfg.wavecolor}} title={'Shown in channel ' + channelLabel(cfg)}>
+                            {channelLabel(cfg)}
+                        </span>)}
+                        {source.name}
+                    </span>
+                    <span className={'tt-mono tt-scope-source-unit'}>
+                        {latest !== undefined ? formatLatest(latest, source.unit) : source.unit}
+                    </span>
+                </button>;
+            })}
         </div>}
     </aside>;
 }

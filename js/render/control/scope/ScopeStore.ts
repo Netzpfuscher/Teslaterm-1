@@ -3,6 +3,7 @@ import {CoilID} from "../../../common/constants";
 import {getToRenderIPCPerCoil, ScopeTraceConfig, ScopeValues} from "../../../common/IPCConstantsToRenderer";
 import {NumericTelemetryMetadata, TelemetryState} from "../../../common/TelemetryTypes";
 import {processIPC} from "../../ipc/IPCProvider";
+import {ChannelMemory} from "./ScopeMemory";
 import {OscilloscopeTrace, TraceConfig} from "./Trace";
 
 /*
@@ -11,7 +12,8 @@ import {OscilloscopeTrace, TraceConfig} from "./Trace";
  * listening the first time a scope of the coil is shown and then keeps listening.
  *
  * Two sources, as before: the UD3's registered telemetry (newer firmware; the user picks which value each of the four
- * channels shows) and the old scope channels the UD3 configures itself.
+ * channels shows) and the old scope channels the UD3 configures itself. Every registered value is recorded, shown or
+ * not: a channel switched to another value after an event shows that value's past too.
  */
 
 export const NUM_TRACES = 7;
@@ -38,6 +40,9 @@ export class ScopeStore {
     // Newest registered telemetry: its metadata are the values the channels can show
     public telemetry?: TelemetryState;
     private telemetryTraces: Array<OscilloscopeTrace | undefined> = new Array(NUM_TRACES).fill(undefined);
+    // Memory of every registered value (by name), with what its samples mean: a value whose unit or scale changes
+    // starts a new memory
+    private readonly recorded = new Map<string, {key: string, memory: ChannelMemory}>();
     private legacyTraces: Array<OscilloscopeTrace | undefined> = new Array(NUM_TRACES).fill(undefined);
     private telemetryTicks = 0;
     private legacyTicks = 0;
@@ -85,7 +90,24 @@ export class ScopeStore {
 
     public clearStats() {
         this.traces.forEach((trace) => trace?.memory.resetStats());
+        this.recorded.forEach(({memory}) => memory.resetStats());
         this.changed();
+    }
+
+    /** Newest recorded value of a registered value (for the source picker) */
+    public latestOf(name: string): number | undefined {
+        const memory = this.recorded.get(name)?.memory;
+        return memory && memory.total > 0 ? memory.value(memory.total - 1) : undefined;
+    }
+
+    private memoryOf(meta: NumericTelemetryMetadata) {
+        const key = `${meta.unit}|${meta.divider}`;
+        let entry = this.recorded.get(meta.name);
+        if (!entry || entry.key !== key) {
+            entry = {key, memory: new ChannelMemory()};
+            this.recorded.set(meta.name, entry);
+        }
+        return entry.memory;
     }
 
     public subscribe = (listener: () => void) => {
@@ -100,7 +122,7 @@ export class ScopeStore {
         this.listeners.forEach((listener) => listener());
     }
 
-    // Channels as the source picker says: a channel that now shows another value starts with an empty memory
+    // Channels as the source picker says: each shows the recorded memory of its value
     private configureTelemetryChannels() {
         const next: Array<OscilloscopeTrace | undefined> = new Array(NUM_TRACES).fill(undefined);
         if (this.usesTelemetry) {
@@ -113,8 +135,7 @@ export class ScopeStore {
                     div: meta.divider, id: channel, max: meta.max, min: meta.min, name: meta.name, offset: 0,
                     unit: meta.unit,
                 });
-                const old = this.telemetryTraces[channel];
-                next[channel] = old ? old.withCfg(cfg) : new OscilloscopeTrace(cfg);
+                next[channel] = new OscilloscopeTrace(cfg, this.memoryOf(meta));
             }
         }
         this.telemetryTraces = next;
@@ -128,18 +149,15 @@ export class ScopeStore {
             this.configureTelemetryChannels();
         }
         if (Object.keys(state.values).length > 0) {
-            this.telemetryTraces.forEach((trace) => {
-                if (!trace) {
-                    return;
-                }
-                const meta = state.metadata.find((item) => item.name === trace.config.name);
-                const value = meta ? state.values[meta.id] : undefined;
+            for (const meta of state.metadata) {
+                const memory = this.memoryOf(meta);
+                const value = state.values[meta.id];
                 if (value === undefined) {
-                    trace.repeatLast();
+                    memory.repeatLast();
                 } else {
-                    trace.addSample(value);
+                    memory.push(value / meta.divider);
                 }
-            });
+            }
             this.telemetryTicks++;
         }
         this.changed();

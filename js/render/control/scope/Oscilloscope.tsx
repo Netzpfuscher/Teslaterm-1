@@ -333,6 +333,7 @@ function MainOscilloscope(props: {
             sources={props.sources}
             selected={props.selected}
             onSelectSource={props.onSelectSource}
+            sourceLatest={(name) => store.latestOf(name)}
         />
     </div>;
 }

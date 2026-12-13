@@ -2179,6 +2179,28 @@ body {
     font-size: 11px;
 }
 
+.tt-scope-source-note {
+    max-width: 260px;
+    padding: 0 16px 6px;
+    color: var(--tt-muted);
+    font-size: 11px;
+}
+
+.tt-scope-source-name { display: inline-flex; align-items: center; gap: 4px; }
+
+/* Channels that already show a value: their number in the channel colour, like the tiles */
+.tt-scope-source-tag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    color: var(--tt-scope-bg);
+    font-size: 10px;
+    font-weight: 800;
+}
+
 /* ── Firmware update window (render/connect/FirmwareUpdate.tsx) ─────────── */
 .tt-fw {
     display: flex;
