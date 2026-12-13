@@ -1,6 +1,7 @@
 import React, {useState} from "react";
 import {Overlay, Popover} from "react-bootstrap";
 import {CoilID} from "../../common/constants";
+import {AlwaysOnTopButton} from "../PopOutControls";
 import {PopOutWindow} from "../PopOutWindow";
 import {Hint, Icon} from "../TTWidgets";
 import {CoilInfo, coilColor, coilName, MeterValue, meterDecimals, meterUnit} from "./CoilModel";
@@ -39,6 +40,7 @@ function Sidebar(props: SidebarProps) {
             </div>
             <PopOutWindow
                 title={props.title}
+                kind={'sidebar-' + props.side}
                 width={props.windowSize.width}
                 height={props.windowSize.height}
                 onClose={() => setUndocked(false)}
@@ -47,6 +49,7 @@ function Sidebar(props: SidebarProps) {
                     <div className={'tt-sidebar-head'}>
                         <span className={'tt-panel-title'}>{props.title}</span>
                         {props.headExtra}
+                        <AlwaysOnTopButton/>
                         <Hint hint={'Back into the main window'}>
                             <button type={'button'} className={'tt-chip-btn'} onClick={() => setUndocked(false)}>
                                 <Icon name={'box-arrow-in-down-left'}/> Dock

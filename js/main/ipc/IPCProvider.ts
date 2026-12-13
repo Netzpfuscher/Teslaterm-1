@@ -16,6 +16,7 @@ import {registerVMSIPC} from "./block";
 import {registerSignalIPC} from "./signals";
 import {registerMidiEditIPC} from "../midi/MidiEdits";
 import {registerShowModeIPC} from "../ShowMode";
+import {registerPopOutIPC} from "../PopOutWindows";
 import {initSessionVMS} from "../vms/SessionVMS";
 import {MetersIPC} from "./Meters";
 import {ByCoilMiscIPC, CommonMiscIPC, sendCoilSync} from "./Misc";
@@ -198,6 +199,7 @@ export function init() {
     registerSignalIPC(processIPC);
     registerMidiEditIPC(processIPC);
     registerShowModeIPC(processIPC);
+    registerPopOutIPC(processIPC);
     registerFirmwareIPC(processIPC);
     initSessionVMS();
 }

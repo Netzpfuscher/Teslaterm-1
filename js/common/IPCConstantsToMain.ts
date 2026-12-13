@@ -23,6 +23,8 @@ function makeKey<Type>(channel: string): IPCToMainKey<Type> {
 export const IPC_CONSTANTS_TO_MAIN = {
     // Show mode on / off (main/ShowMode.ts)
     setShowMode: makeKey<boolean>('set-show-mode'),
+    // A pop-out window (render/PopOutWindow.tsx) in front of all other windows or not (main/PopOutWindows.ts)
+    setPopOutOnTop: makeKey<{frameName: string, onTop: boolean}>('set-pop-out-on-top'),
     // An error in the window (uncaught, or reported by React): written to the error log (main/ErrorLog.ts)
     reportError: makeKey<{source: string, message: string}>('report-error'),
     // Track tools: edits of the loaded MIDI file, undo / redo, save (common/MidiEditTypes.ts)

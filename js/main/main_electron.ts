@@ -7,6 +7,7 @@ import {confirmQuitWithSongSettings} from "./midi/MidiSettingsPrompt";
 import {IPC_CONSTANTS_TO_RENDERER} from "../common/IPCConstantsToRenderer";
 import {askUser} from "./ipc/AppQuestion";
 import {isShowMode} from "./ShowMode";
+import {trackPopOut} from "./PopOutWindows";
 
 export let mainWindow: BrowserWindow;
 
@@ -40,6 +41,8 @@ function createWindow() {
         }
         return {action: 'deny'};
     });
+    // Each pop-out opens with its own frame name, so the window can find its BrowserWindow (always on top)
+    mainWindow.webContents.on('did-create-window', (window, {frameName}) => trackPopOut(window, frameName));
 
     // Unsaved VMS presets and song settings: ask before closing
     let closeConfirmed = false;

@@ -1,5 +1,7 @@
 import React, {createContext, useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
+import {IPC_CONSTANTS_TO_MAIN} from "../common/IPCConstantsToMain";
+import {processIPC} from "./ipc/IPCProvider";
 
 /*
  * Pop-out windows (docs 01/02/06: undocked sidebars, scope and console in their own window). The content stays part
@@ -9,6 +11,17 @@ import {createPortal} from "react-dom";
 
 /** Where tooltips/popovers render: the pop-out window's body instead of the main window's */
 export const OverlayContainerContext = createContext<HTMLElement | undefined>(undefined);
+
+/** Inside a pop-out window: its "always on top" state (render/PopOutControls.tsx shows the button) */
+export interface PopOutState {
+    onTop: boolean;
+    setOnTop: (onTop: boolean) => any;
+}
+
+export const PopOutContext = createContext<PopOutState | undefined>(undefined);
+
+// Every window.open gets its own frame name: the main process finds the window by it (main/PopOutWindows.ts)
+let windowCounter = 0;
 
 // Open pop-outs, closed when the main window reloads or closes (they would be orphaned otherwise)
 const openWindows = new Set<Window>();
@@ -48,6 +61,8 @@ function syncRootAttributes(target: Window) {
 
 export interface PopOutWindowProps {
     title: string;
+    // Which kind of window this is ('scope', 'gauges', ...): "always on top" is remembered per kind
+    kind?: string;
     width: number;
     height: number;
     // The user closed the window (or it couldn't be opened): show the content in the main window again
@@ -59,10 +74,26 @@ export function PopOutWindow(props: PopOutWindowProps) {
     const [container, setContainer] = useState<HTMLElement>();
     const onClose = useRef(props.onClose);
     onClose.current = props.onClose;
+    const frameName = useRef(`tt-popout-${++windowCounter}-${Date.now()}`);
+    const onTopKey = props.kind ? `tt-popout-on-top-${props.kind}` : undefined;
+    const [onTop, setOnTopState] = useState(() => onTopKey !== undefined && localStorage.getItem(onTopKey) === '1');
+    const setOnTop = (on: boolean) => {
+        setOnTopState(on);
+        if (onTopKey) {
+            localStorage.setItem(onTopKey, on ? '1' : '0');
+        }
+    };
+    useEffect(() => {
+        if (container) {
+            processIPC.send(IPC_CONSTANTS_TO_MAIN.setPopOutOnTop, {frameName: frameName.current, onTop});
+        }
+    }, [container, onTop]);
     useEffect(() => {
         const left = window.screenX + Math.max(0, (window.outerWidth - props.width) / 2);
         const top = window.screenY + 60;
-        const child = window.open('', '', `width=${props.width},height=${props.height},left=${left},top=${top}`);
+        const child = window.open(
+            '', frameName.current, `width=${props.width},height=${props.height},left=${left},top=${top}`,
+        );
         if (!child) {
             onClose.current();
             return;
@@ -95,7 +126,9 @@ export function PopOutWindow(props: PopOutWindowProps) {
     }
     return createPortal(
         <OverlayContainerContext.Provider value={container.ownerDocument.body}>
-            {props.children}
+            <PopOutContext.Provider value={{onTop, setOnTop}}>
+                {props.children}
+            </PopOutContext.Provider>
         </OverlayContainerContext.Provider>,
         container,
     );

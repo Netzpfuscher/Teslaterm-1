@@ -2288,6 +2288,15 @@ button.tt-track-flag { border: 0; cursor: pointer; }
 }
 
 .tt-popout-scope > * { flex: 1 1 auto; min-height: 0; }
+
+/* Top bar of the scope and console windows: always on top, dock */
+.tt-popout-bar {
+    display: flex;
+    flex: 0 0 auto;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-bottom: 6px;
+}
 .tt-popout-console .tt-terminal { flex: 1 1 auto; height: 100%; }
 
 .tt-popout-sidebar {

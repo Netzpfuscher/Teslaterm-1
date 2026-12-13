@@ -4,6 +4,7 @@ import {ConnectionStatus, getToRenderIPCPerCoil, UD3ConfigOption} from "../../co
 import {TTConfig} from "../../common/TTConfig";
 import {UIConfigContext} from "../Contexts";
 import {useIPCListener} from "../TTComponent";
+import {PopOutBar} from "../PopOutControls";
 import {PopOutWindow, PoppedOutNote} from "../PopOutWindow";
 import {Hint, Icon} from "../TTWidgets";
 import {actions} from "./Actions";
@@ -193,16 +194,24 @@ export function CoilPanel(props: CoilPanelProps) {
             </div>
             {scopeOut && <PopOutWindow
                 title={`Scope · ${coilName(coil)}`}
+                kind={'scope'}
                 width={960}
                 height={620}
                 onClose={() => setScopeOut(false)}
-            ><div className={'tt-popout-scope'}>{scope}</div></PopOutWindow>}
+            >
+                <PopOutBar onDock={() => setScopeOut(false)}/>
+                <div className={'tt-popout-scope'}>{scope}</div>
+            </PopOutWindow>}
             {consoleOut && <PopOutWindow
                 title={`Console · ${coilName(coil)}`}
+                kind={'console'}
                 width={860}
                 height={540}
                 onClose={() => setConsoleOut(false)}
-            ><div className={'tt-popout-console'}>{terminal}</div></PopOutWindow>}
+            >
+                <PopOutBar onDock={() => setConsoleOut(false)}/>
+                <div className={'tt-popout-console'}>{terminal}</div>
+            </PopOutWindow>}
             {coil.ud.isQCW && sub === 'qcw' && <QCWControls coil={coil.id}/>}
             {sub === 'signals' && (isConnected(coil) ?
                 <SignalPanel coil={coil.id} active={props.visible}/> :
