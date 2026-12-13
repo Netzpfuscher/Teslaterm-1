@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from "react";
 import {Hint, Icon} from "../../TTWidgets";
+import {ScopeStore, useStoredRef, useStoredState} from "./ScopeStore";
 import {channelLabel, OscilloscopeTrace} from "./Trace";
 
 /*
@@ -68,13 +69,13 @@ export function formatDuration(seconds: number | undefined) {
     return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
 
-/** Runs the trigger on the traces; totalTicks counts every sample received */
-export function useTrigger(traces: OscilloscopeTrace[], totalTicks: number) {
-    const [state, setState] = useState<TriggerState>({phase: 'off'});
-    const lastTicks = useRef(totalTicks);
-    const remaining = useRef(0);
+/** Runs the trigger on the traces; totalTicks counts every sample received. Its state is kept in the scope store. */
+export function useTrigger(traces: OscilloscopeTrace[], totalTicks: number, store: ScopeStore) {
+    const [state, setState] = useStoredState<TriggerState>(store, 'trigger', {phase: 'off'});
+    const lastTicks = useStoredRef(store, 'trigger-ticks', totalTicks);
+    const remaining = useStoredRef(store, 'trigger-remaining', 0);
     // Samples to record after the trigger point
-    const post = useRef(0);
+    const post = useStoredRef(store, 'trigger-post', 0);
     useEffect(() => {
         const newTicks = totalTicks - lastTicks.current;
         lastTicks.current = totalTicks;

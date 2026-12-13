@@ -1,15 +1,13 @@
 import React, {useEffect, useRef, useState} from "react";
 import {CloseButton, Nav, Tab} from "react-bootstrap";
 import {CoilID} from "../../../common/constants";
-import {NumericTelemetryMetadata, TelemetryState} from "../../../common/TelemetryTypes";
+import {NumericTelemetryMetadata} from "../../../common/TelemetryTypes";
 import {
     getToRenderIPCPerCoil,
     IPC_CONSTANTS_TO_RENDERER,
     MediaState,
     ScopeLine,
     ScopeText,
-    ScopeTraceConfig,
-    ScopeValues,
 } from "../../../common/IPCConstantsToRenderer";
 import {MediaFileType, PlayerActivity} from "../../../common/MediaTypes";
 import {useIPCListener} from "../../TTComponent";
@@ -20,17 +18,14 @@ import {ScopeSettings} from "./ScopeSettings";
 import {CursorOverlay, CursorState, MeasurementPanel, useMeasurementSettings} from "./Measurements";
 import {MemoryOverview} from "./MemoryOverview";
 import {DEFAULT_VIEW, isDefaultView, ScopeView, withClampedView, xToSample} from "./ScopeView";
-import {NUM_HORIZONTAL_DIVS, OscilloscopeTrace, TraceConfig} from "./Trace";
+import {ScopeStore, useScopeStore, useStoredRef, useStoredState} from "./ScopeStore";
+import {NUM_HORIZONTAL_DIVS, OscilloscopeTrace} from "./Trace";
 import {Traces} from "./Traces";
 import {
     formatTimebase, RunState, RunStopButton, TriggerControls, TriggerSettings, useTickRate, useTrigger,
 } from "./Trigger";
 import {Hint, Icon} from "../../TTWidgets";
 
-const NUM_TRACES = 7;
-const SCOPE_CHANNELS = 4;
-const DEFAULT_SCOPE_SOURCES = ['Voltage', 'Temp1', 'Primary', 'Power'];
-const SOURCE_STORAGE_PREFIX = 'tt-scope-sources-';
 export const TRACE_COLORS: string[] = [
     "#f8fafc",
     "#fb7185",
@@ -53,123 +48,6 @@ export interface OscilloscopeProps {
 }
 
 const STATE_LABEL: {[state in ScopeState]: string} = {idle: 'IDLE', live: 'LIVE', nolink: 'NO LINK'};
-
-function useTelemetryState(coil: CoilID): TelemetryState | undefined {
-    const [state, setState] = useState<TelemetryState>();
-    useIPCListener(getToRenderIPCPerCoil(coil).telemetry.state, setState);
-    return state;
-}
-
-function loadSelectedSources(coil: CoilID): string[] {
-    try {
-        const saved = JSON.parse(localStorage.getItem(SOURCE_STORAGE_PREFIX + coil) || 'null');
-        if (Array.isArray(saved) && saved.every((name) => typeof name === 'string')) {
-            return saved.slice(0, SCOPE_CHANNELS);
-        }
-    } catch (_) {
-        // Ignore invalid local settings.
-    }
-    return DEFAULT_SCOPE_SOURCES.slice();
-}
-
-/** Re-renders the component: the traces' memories are filled in place */
-function useRedraw(): () => void {
-    const [, setVersion] = useState(0);
-    return () => setVersion((v) => v + 1);
-}
-
-function useTelemetryTraces(
-    telemetry: TelemetryState | undefined, selected: string[],
-): [Array<OscilloscopeTrace | undefined>, () => void, number] {
-    const traces = useRef<Array<OscilloscopeTrace | undefined>>(new Array(NUM_TRACES).fill(undefined));
-    const [ticks, setTicks] = useState(0);
-    const redraw = useRedraw();
-    // Channels as the source picker says: a channel that now shows another value starts with an empty memory
-    const configure = () => {
-        const next: Array<OscilloscopeTrace | undefined> = new Array(NUM_TRACES).fill(undefined);
-        if (telemetry && telemetry.metadata.length > 0) {
-            for (let channel = 0; channel < SCOPE_CHANNELS; ++channel) {
-                const meta = telemetry.metadata.find((item) => item.name === selected[channel]);
-                if (!meta) {
-                    continue;
-                }
-                const cfg = new TraceConfig({
-                    div: meta.divider, id: channel, max: meta.max, min: meta.min, name: meta.name, offset: 0,
-                    unit: meta.unit,
-                });
-                const old = traces.current[channel];
-                next[channel] = old ? old.withCfg(cfg) : new OscilloscopeTrace(cfg);
-            }
-        }
-        traces.current = next;
-    };
-    useEffect(() => {
-        configure();
-        if (telemetry && Object.keys(telemetry.values).length > 0) {
-            traces.current.forEach((trace) => {
-                if (!trace) {
-                    return;
-                }
-                const meta = telemetry.metadata.find((item) => item.name === trace.config.name);
-                const value = meta ? telemetry.values[meta.id] : undefined;
-                if (value === undefined) {
-                    trace.repeatLast();
-                } else {
-                    trace.addSample(value);
-                }
-            });
-            setTicks((old) => old + 1);
-        } else {
-            redraw();
-        }
-    }, [telemetry]);
-    useEffect(() => {
-        configure();
-        redraw();
-    }, [selected]);
-    const clearStats = () => {
-        traces.current.forEach((trace) => trace?.memory.resetStats());
-        redraw();
-    };
-    return [traces.current, clearStats, ticks];
-}
-
-function useTraces(coil: CoilID): [Array<OscilloscopeTrace | undefined>, () => void, number] {
-    const traces = useRef<Array<OscilloscopeTrace | undefined>>(new Array(NUM_TRACES).fill(undefined));
-    // Samples received so far (for the timebase readout and the trigger)
-    const [totalTicks, setTotalTicks] = useState(0);
-    const redraw = useRedraw();
-    const channels = getToRenderIPCPerCoil(coil);
-    useIPCListener(channels.scope.configure, (cfg: ScopeTraceConfig) => {
-        const next = [...traces.current];
-        const oldTrace = next[cfg.id];
-        const newTraceCfg = new TraceConfig(cfg);
-        next[cfg.id] = oldTrace ? oldTrace.withCfg(newTraceCfg) : new OscilloscopeTrace(newTraceCfg);
-        traces.current = next;
-        redraw();
-    });
-    useIPCListener(channels.scope.addValues, (values: ScopeValues) => {
-        for (const tickData of values.values) {
-            for (let i = 0; i < NUM_TRACES; ++i) {
-                const trace = traces.current[i];
-                if (!trace) {
-                    continue;
-                }
-                if (tickData[i] !== undefined) {
-                    trace.addSample(tickData[i]);
-                } else {
-                    trace.repeatLast();
-                }
-            }
-        }
-        setTotalTicks((t) => t + values.values.length);
-    });
-    const clearStats = () => {
-        traces.current.forEach((trace) => trace?.memory.resetStats());
-        redraw();
-    };
-    return [traces.current, clearStats, totalTicks];
-}
 
 function useControlledDraw(
     coil: CoilID, setTab: (newTab: number) => void,
@@ -245,27 +123,30 @@ function TabWrapper(props: {tabs: TitledTab[], currentTab: number, setTab: (t: n
 function MainOscilloscope(props: {
     traces: OscilloscopeTrace[], media: MediaState, clearStats: () => void, state: ScopeState, totalTicks: number,
     sources?: NumericTelemetryMetadata[], selected?: string[], onSelectSource?: (channel: number, name: string) => any,
+    // Keeps the samples and the state of the screen, so popping the scope out or back in loses nothing
+    store: ScopeStore,
 }) {
-    const [hidden, setHidden] = useState(new Set<string>());
-    const [cursors, setCursors] = useState<CursorState>({});
+    const store = props.store;
+    const [hidden, setHidden] = useStoredState(store, 'hidden', new Set<string>());
+    const [cursors, setCursors] = useStoredState<CursorState>(store, 'cursors', {});
     const measureSettings = useMeasurementSettings();
-    const [view, setRawView] = useState<ScopeView>(DEFAULT_VIEW);
+    const [view, setRawView] = useStoredState<ScopeView>(store, 'view', DEFAULT_VIEW);
     // STOP pressed: the picture is held (the memory keeps recording)
-    const [stopped, setStopped] = useState(false);
+    const [stopped, setStopped] = useStoredState(store, 'stopped', false);
     // Size of the picture in pixels
     const [size, setSize] = useState({height: 400, width: 600});
     const realTraces = props.traces.filter(t => t !== undefined);
     const history = realTraces.reduce((most, t) => Math.max(most, t.history), 0);
     const setView = (next: ScopeView) => setRawView(withClampedView(next, size.width, history));
     const resetView = () => setRawView(DEFAULT_VIEW);
-    const trigger = useTrigger(realTraces, props.totalTicks);
+    const trigger = useTrigger(realTraces, props.totalTicks, store);
     const tickRate = useTickRate(props.totalTicks);
     const held = stopped || trigger.state.phase === 'triggered';
     const runState: RunState = held ? 'stop' : trigger.state.phase === 'armed' ? 'wait' :
         trigger.state.phase === 'capturing' ? 'triggered' : 'run';
     // A held picture, or one scrolled back: the picture (and the cursors) stay on the samples they show instead of
     // rolling
-    const lastTicks = useRef(props.totalTicks);
+    const lastTicks = useStoredRef(store, 'view-ticks', props.totalTicks);
     useEffect(() => {
         const added = props.totalTicks - lastTicks.current;
         lastTicks.current = props.totalTicks;
@@ -402,20 +283,7 @@ function MainOscilloscope(props: {
 }
 
 export function Oscilloscope(props: OscilloscopeProps) {
-    const telemetry = useTelemetryState(props.coil);
-    const [selectedSources, setSelectedSources] = useState<string[]>(() => loadSelectedSources(props.coil));
-    const [newTraces, clearNewStats, newTotalTicks] = useTelemetryTraces(telemetry, selectedSources);
-    const [legacyTraces, clearLegacyStats, legacyTotalTicks] = useTraces(props.coil);
-    const newTelemetryActive = !!telemetry && telemetry.metadata.length > 0;
-    const traces = newTelemetryActive ? newTraces : legacyTraces;
-    const clearStats = newTelemetryActive ? clearNewStats : clearLegacyStats;
-    const totalTicks = newTelemetryActive ? newTotalTicks : legacyTotalTicks;
-    const selectSource = (channel: number, name: string) => {
-        const next = [...selectedSources];
-        next[channel] = name;
-        setSelectedSources(next);
-        localStorage.setItem(SOURCE_STORAGE_PREFIX + props.coil, JSON.stringify(next));
-    };
+    const store = useScopeStore(props.coil);
     const [currentTabWrapping, setCurrentTab] = useState(0);
     const [mediaState, setMediaState] = useState<MediaState>(
         {progressPercent: 0, state: PlayerActivity.idle, title: "", type: MediaFileType.none},
@@ -423,14 +291,15 @@ export function Oscilloscope(props: OscilloscopeProps) {
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.redrawMedia, setMediaState);
     const tabContents: TitledTab[] = [{
         content: <MainOscilloscope
-            traces={traces}
+            traces={store.traces}
             media={mediaState}
-            clearStats={clearStats}
+            clearStats={() => store.clearStats()}
             state={props.state || 'idle'}
-            totalTicks={totalTicks}
-            sources={newTelemetryActive ? telemetry.metadata : undefined}
-            selected={newTelemetryActive ? selectedSources : undefined}
-            onSelectSource={selectSource}
+            totalTicks={store.totalTicks}
+            sources={store.sources}
+            selected={store.usesTelemetry ? store.selected : undefined}
+            onSelectSource={(channel, name) => store.selectSource(channel, name)}
+            store={store}
         />,
         title: "Telemetry",
     }];
