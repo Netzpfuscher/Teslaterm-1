@@ -13,9 +13,10 @@ interface UploadedFile<T> {
     fileName: string;
 }
 
+/** Lets the user pick a file; undefined if the picker was closed without one */
 function uploadFileInternal<T>(
     extensions: string[], startRead: (reader: FileReader, file: File) => void,
-): Promise<UploadedFile<T>> {
+): Promise<UploadedFile<T> | undefined> {
     const input = document.createElement('input');
     return new Promise((resolve, reject) => {
         input.type = 'file';
@@ -23,21 +24,22 @@ function uploadFileInternal<T>(
         input.addEventListener('change', () => {
             const reader = new FileReader();
             startRead(reader, input.files[0]);
-            reader.addEventListener('abort', reject);
-            reader.addEventListener('error', reject);
+            reader.addEventListener('abort', () => resolve(undefined));
+            reader.addEventListener('error', () => reject(reader.error ?? new Error('Reading the file failed')));
             reader.addEventListener('load', (readerEvent) => {
                 resolve({content: readerEvent.target.result as T, fileName: input.files[0].name});
             });
         });
-        input.addEventListener('cancel', reject);
+        // Closing the picker is no error
+        input.addEventListener('cancel', () => resolve(undefined));
         input.click();
     });
 }
 
-export function uploadFile(extensions: string[]): Promise<UploadedFile<string>> {
+export function uploadFile(extensions: string[]): Promise<UploadedFile<string> | undefined> {
     return uploadFileInternal<string>(extensions, (r, f) => r.readAsText(f));
 }
 
-export function uploadFileRaw(extensions: string[]): Promise<UploadedFile<ArrayBuffer>> {
+export function uploadFileRaw(extensions: string[]): Promise<UploadedFile<ArrayBuffer> | undefined> {
     return uploadFileInternal<ArrayBuffer>(extensions, (r, f) => r.readAsArrayBuffer(f));
 }

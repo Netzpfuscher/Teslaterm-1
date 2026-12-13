@@ -260,6 +260,9 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
 
     private async loadJSON() {
         const file = await uploadFile(['.json']);
+        if (!file) {
+            return;
+        }
         try {
             const jsonData = JSON.parse(file.content);
             const newOptions = [...this.state.current];

@@ -58,6 +58,8 @@ export function FlightRecordingScreen(props: { close: () => any; }) {
 
 export function selectFileForFRViewer() {
     uploadFileRaw(['.zip']).then((file) => {
-        processIPC.send(IPC_CONSTANTS_TO_MAIN.loadFlightRecording, [...new Uint8Array(file.content)]);
-    });
+        if (file) {
+            processIPC.send(IPC_CONSTANTS_TO_MAIN.loadFlightRecording, [...new Uint8Array(file.content)]);
+        }
+    }).catch((e) => console.error('Loading the flight recording', e));
 }

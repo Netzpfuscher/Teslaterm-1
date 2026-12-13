@@ -10,13 +10,16 @@ import {processIPC} from "./ipc/IPCProvider";
  * - beats but no frames while visible: the code ran, but nothing was drawn (graphics);
  * - the window thinks it is hidden although it has the focus: it draws nothing and its timers slow down;
  * - a single task over a second: the window stuttered;
- * - a crashed window or helper process (graphics, network, ...).
+ * - a crashed window or helper process (graphics, network, ...);
+ * - this (main) process blocked: it also passes the mouse and keys on to the window, so clicks wait meanwhile.
  */
 
 const SILENT_MS = 5000;
 const NO_FRAMES_BEATS = 3;
 const LONG_TASK_MS = 1000;
 const SOURCE = 'window hang';
+const MAIN_TICK_MS = 250;
+const MAIN_BLOCKED_MS = 1000;
 
 let lastBeat = Date.now();
 let lastVisible = true;
@@ -24,6 +27,7 @@ let silentSince: number | undefined;
 let beatsWithoutFrames = 0;
 let notDrawingSince: number | undefined;
 let hiddenWithFocusSince: number | undefined;
+let lastMainTick = Date.now();
 
 function seconds(ms: number) {
     return (ms / 1000).toFixed(1) + ' s';
@@ -65,8 +69,28 @@ function onBeat(window: BrowserWindow, beat: WindowHeartbeat) {
     }
 }
 
+/** Notices when this process could not run for a while (its timers come late) */
+function checkMainProcess() {
+    const now = Date.now();
+    const gap = now - lastMainTick - MAIN_TICK_MS;
+    lastMainTick = now;
+    if (gap >= MAIN_BLOCKED_MS) {
+        logError(SOURCE, `Teslaterm's main process was blocked for ${seconds(gap)} (from ` +
+            `${new Date(now - gap).toISOString()}); clicks and keys wait meanwhile`);
+        // The window's beats waited too: that is not the window's fault
+        if (silentSince === undefined) {
+            lastBeat = now;
+        }
+    }
+}
+
 function checkSilence(window: BrowserWindow) {
     if (silentSince !== undefined || window.isDestroyed()) {
+        return;
+    }
+    if (Date.now() - lastMainTick >= MAIN_TICK_MS + MAIN_BLOCKED_MS) {
+        // This process itself was blocked (checkMainProcess logs it): the beats were waiting here
+        checkMainProcess();
         return;
     }
     // Hidden or minimized windows slow their timers down to a beat per minute: that is no hang
@@ -81,7 +105,11 @@ function checkSilence(window: BrowserWindow) {
 export function watchWindow(window: BrowserWindow) {
     processIPC.on(IPC_CONSTANTS_TO_MAIN.windowHeartbeat, (beat) => onBeat(window, beat));
     const timer = setInterval(() => checkSilence(window), 1000);
-    window.on('closed', () => clearInterval(timer));
+    const mainTimer = setInterval(checkMainProcess, MAIN_TICK_MS);
+    window.on('closed', () => {
+        clearInterval(timer);
+        clearInterval(mainTimer);
+    });
     window.webContents.on('render-process-gone', (_event, details) => {
         if (details.reason !== 'clean-exit') {
             logError(SOURCE, `The window's process ended: ${details.reason} (exit code ${details.exitCode})`);
