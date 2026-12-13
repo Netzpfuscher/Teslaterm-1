@@ -166,7 +166,7 @@ function MainOscilloscope(props: {
         const trace = realTraces.find((t) => t.config.name === name);
         const perDiv = trace && nextScaleStep(trace.config.perDiv, direction);
         if (perDiv) {
-            setScale(name, rescaleChannel(trace.config, perDiv, size.height));
+            setScale(name, rescaleChannel(trace.config, perDiv));
         }
     };
     const history = realTraces.reduce((most, t) => Math.max(most, t.history), 0);

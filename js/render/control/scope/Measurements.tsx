@@ -206,11 +206,11 @@ export function CursorOverlay(props: {
                 // Scroll in time; up/away: back in time
                 latest.current.setView(panBy(current, -steps * rect.width / 10, rect.width, latest.current.history));
             } else if (ev.ctrlKey || ev.altKey) {
-                // Zoom the selected channel's levels about the mouse
+                // Zoom the selected channel's levels about its zero tag
                 const trace = latest.current.traces.find((t) => t.config.name === latest.current.selected);
                 if (trace) {
                     const perDiv = trace.config.perDiv * Math.pow(1.25, steps);
-                    latest.current.setScale(trace.config.name, rescaleChannel(trace.config, perDiv, rect.height, y));
+                    latest.current.setScale(trace.config.name, rescaleChannel(trace.config, perDiv));
                 }
             } else {
                 latest.current.setView(zoomTime(current, Math.pow(1.25, steps), x, rect.width, latest.current.history));

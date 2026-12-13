@@ -63,13 +63,11 @@ export function nextScaleStep(perDiv: number, direction: 1 | -1) {
 }
 
 /**
- * New scale of a channel, keeping the value at height `y` (default: the middle of the screen, as bench scopes expand
- * about the centre) where it is
+ * New scale of a channel, keeping its zero (and so its zero tag) where it is on the screen, as bench scopes scale about
+ * a channel's ground marker. The zero's height depends only on offset / perDiv, so the offset scales with perDiv.
  */
-export function rescaleChannel(config: TraceConfig, perDiv: number, height: number, y: number = height / 2): ChannelScale {
-    const anchor = yToValue(config, y, height);
-    const offset = anchor - (height - y) / height * NUM_VERTICAL_DIVS * perDiv;
-    return {offset, perDiv};
+export function rescaleChannel(config: TraceConfig, perDiv: number): ChannelScale {
+    return {offset: config.visualOffset * perDiv / config.perDiv, perDiv};
 }
 
 /** Moves a channel by dy pixels (negative: up) */

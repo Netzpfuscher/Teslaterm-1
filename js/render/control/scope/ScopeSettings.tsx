@@ -142,8 +142,9 @@ function ChannelTile(props: {
                     <button type={'button'} className={'tt-scope-tile-btn'} aria-label={'Zoom out ' + cfg.name}
                         onClick={() => zoom(1)}><Icon name={'zoom-out'}/></button>
                 </Hint>
-                <Hint hint={'Scale of this channel per division (the screen is 8 divisions high). The mouse wheel ' +
-                    'here zooms too; Ctrl+wheel in the picture zooms the selected channel.'}>
+                <Hint hint={'Scale of this channel per division (the screen is 8 divisions high). Zooming keeps the ' +
+                    'channel\'s zero tag in place. The mouse wheel here zooms too; Ctrl+wheel in the picture zooms ' +
+                    'the selected channel.'}>
                     <span ref={wheelRef as React.RefObject<HTMLSpanElement>} className={'tt-scope-tile-scale'}
                         style={{color: cfg.wavecolor}}>
                         {formatScale(cfg.perDiv)} {cfg.unit}/div
