@@ -39,6 +39,18 @@
 		// (it accumulates and made the UI and playback slower and slower over a long session); TT_REACT_DEV=1 for
 		// React's debugging help.
 		process.env.NODE_ENV = process.env.TT_REACT_DEV ? 'development' : 'production';
+		// React's scheduler takes Node's setImmediate when there is one (Node integration) instead of the browser's
+		// MessageChannel. In Electron's window, Node's setImmediate sometimes stops running for a long time
+		// (electron/electron#29261): React's updates then wait until something forces them out (hovering still works,
+		// clicks seem to do nothing, closing asks nothing). Loaded without it, the scheduler uses the browser's
+		// queue like in any browser; everything else keeps Node's setImmediate.
+		const nodeSetImmediate = window.setImmediate;
+		window.setImmediate = undefined;
+		try {
+			require('scheduler');
+		} finally {
+			window.setImmediate = nodeSetImmediate;
+		}
 		require('./js/render/entry_electron');
     </script>
 </head>
