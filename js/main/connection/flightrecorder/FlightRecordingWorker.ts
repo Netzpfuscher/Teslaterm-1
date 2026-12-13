@@ -91,14 +91,14 @@ if (!isMainThread) {
     parentPort.on('message', (
         [oldBuffer, newBuffer, file, scope]: [FlightRecordingBuffer, FlightRecordingBuffer, string, ScopeSnapshot?],
     ) => {
-        sendToastToMain({text: 'Saving the black box to ' + file});
+        sendToastToMain({text: 'Saving to ' + file});
         doExport(file, oldBuffer, newBuffer, scope)
             .then(() => {
-                sendToastToMain({text: 'Saved the black box to ' + file});
+                sendToastToMain({text: 'Saved to ' + file});
             })
             .catch((error) => {
-                console.error('While writing the black box file', error);
-                sendToastToMain({level: ToastSeverity.error, text: 'Could not save the black box file!'});
+                console.error('While writing the black box recording', error);
+                sendToastToMain({level: ToastSeverity.error, text: 'Could not save the black box recording!'});
             });
     });
 }

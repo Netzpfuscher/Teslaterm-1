@@ -104,8 +104,8 @@ function TopBar(props: TopBarProps) {
             </Button>
         </Hint>
         <Hint
-            hint={'Open a black box file (.zip) to look at the telemetry and events of an earlier session, e.g. after ' +
-                'a fault. While connected, save one from the top bar menu: Save black box…'}
+            hint={'Open a black box recording (.zip) to look at the telemetry and events of an earlier session, e.g. ' +
+                'after a fault. While connected, save one from the top bar menu: Save black box recording'}
             placement={'bottom'}
         >
             <Button
@@ -116,7 +116,7 @@ function TopBar(props: TopBarProps) {
                     selectFileForFRViewer();
                 }}
             >
-                <Icon name={'activity'}/> Open black box…
+                <Icon name={'activity'}/> Open black box recording…
             </Button>
         </Hint>
         <Hint hint={dark ? 'Switch to light mode' : 'Switch to dark mode'} placement={'bottom-end'}>

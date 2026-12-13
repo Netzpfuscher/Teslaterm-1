@@ -54,7 +54,7 @@ export class FlightRecorder {
     public constructor(coil: CoilID) {
         this.coil = coil;
         this.worker = makeFlightRecorderWorker(toast => {
-            ipcs.coilMisc(coil).openToast('Black box', toast.text, toast.level || ToastSeverity.info, 'flight-record');
+            ipcs.coilMisc(coil).openToast('Black box recording', toast.text, toast.level || ToastSeverity.info, 'flight-record');
         });
         this.activeBuffer = makeFlightRecordingBuffer(coil);
         this.oldBuffer = makeFlightRecordingBuffer(coil);
