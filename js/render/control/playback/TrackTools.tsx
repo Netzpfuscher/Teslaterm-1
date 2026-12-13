@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useSyncExternalStore} from "react";
+import React, {useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from "react";
 import {IPC_CONSTANTS_TO_MAIN} from "../../../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER} from "../../../common/IPCConstantsToRenderer";
 import {MidiEditRequest, MidiEditState} from "../../../common/MidiEditTypes";
@@ -123,6 +123,20 @@ export function TrackToolsMenu(props: {model: ScreenModel, at: TrackMenuPosition
     const {model, at} = props;
     const state = useMidiEditState();
     const menu = useRef<HTMLDivElement>(null);
+    // Keep the menu on the screen: measured once it is drawn, then moved up / left as far as needed
+    const [shift, setShift] = useState({x: 0, y: 0});
+    useLayoutEffect(() => {
+        const box = menu.current?.getBoundingClientRect();
+        if (!box) {
+            return;
+        }
+        const margin = 4;
+        const x = Math.min(0, window.innerWidth - margin - (box.left - shift.x + box.width));
+        const y = Math.min(0, window.innerHeight - margin - (box.top - shift.y + box.height));
+        if (x !== shift.x || y !== shift.y) {
+            setShift({x, y});
+        }
+    });
     useEffect(() => {
         const onDown = (ev: MouseEvent) => {
             if (!menu.current?.contains(ev.target as Node)) {
@@ -159,10 +173,11 @@ export function TrackToolsMenu(props: {model: ScreenModel, at: TrackMenuPosition
     };
     const header = (text: string) => <div className={'dropdown-header'}>{text}</div>;
     const editHint = stopped ? undefined : 'Stop the song first';
-    // Keep the menu on the screen
     const style: React.CSSProperties = {
-        left: Math.min(at.x, window.innerWidth - 260),
-        top: Math.min(at.y, window.innerHeight - 520),
+        left: Math.max(0, at.x + shift.x),
+        maxHeight: '100vh',
+        overflowY: 'auto',
+        top: Math.max(0, at.y + shift.y),
     };
     return <div ref={menu} className={'dropdown-menu show tt-track-menu'} style={style} role={'menu'}
         onContextMenu={(ev) => ev.preventDefault()}>

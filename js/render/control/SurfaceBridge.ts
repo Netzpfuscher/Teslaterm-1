@@ -156,6 +156,7 @@ export function useSurfaceBridge(
         const ui = model.ui(coil.id);
         const coilStatus = model.status(coil);
         status.coils[coil.id] = {
+            blink: /kill|fault|error/i.test(coilStatus.label),
             color: surfaceColor(coilStatus.color),
             muted: ui.muted,
             name: coilName(coil),

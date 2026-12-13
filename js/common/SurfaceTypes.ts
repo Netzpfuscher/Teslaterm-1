@@ -21,6 +21,8 @@ export interface SurfaceCoilStatus extends SurfaceStripStatus {
     // Short state for the display (at most 7 characters) and its colour, like the status on the screen
     state: string;
     color: SurfaceColor;
+    // Killed or a fault: the LCD blinks in its colour (hot stays solid)
+    blink?: boolean;
 }
 
 /**

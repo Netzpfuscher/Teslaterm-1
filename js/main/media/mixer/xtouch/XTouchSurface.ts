@@ -292,7 +292,8 @@ export class XTouchSurface {
             const duty = sliders?.dutyFraction ?? 0;
             return {
                 bottom: flash ?? coilStatus?.state ?? '',
-                color: this.coilDutyKnobs ? COIL_DUTY_COLOR : coilStatus?.color ?? 'white',
+                color: this.coilDutyKnobs ? COIL_DUTY_COLOR :
+                    coilStatus?.blink && Date.now() % 1000 >= 500 ? 'off' : coilStatus?.color ?? 'white',
                 fader,
                 mute: coilStatus?.muted ?? false,
                 rec: coilStatus?.preview ?? false,
