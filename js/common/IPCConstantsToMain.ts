@@ -10,6 +10,17 @@ import {SyncedUIConfig} from "./UIConfig";
 import {SurfaceStatus} from "./SurfaceTypes";
 import {FirmwareKind, FirmwareUpdateRequest} from "./FirmwareUpdateTypes";
 
+export interface WindowHeartbeat {
+    // Frames the window drew since the last beat (0 while it is visible: it stopped drawing)
+    frames: number;
+    // Longest single task since the last beat in ms (the window could not react for that long)
+    longestTaskMs: number;
+    // When that task started (ms since 1970); the browser reports long tasks a little late
+    longestTaskStart: number;
+    // False while the window is minimized or covered: it draws nothing and its timers slow down, that is no hang
+    visible: boolean;
+}
+
 // The type parameter is purely a compile-time safeguard to make sure both sides agree on what data should be sent over
 // this channel
 export interface IPCToMainKey<Type> {
@@ -27,6 +38,8 @@ export const IPC_CONSTANTS_TO_MAIN = {
     setPopOutOnTop: makeKey<{frameName: string, onTop: boolean}>('set-pop-out-on-top'),
     // An error in the window (uncaught, or reported by React): written to the error log (main/ErrorLog.ts)
     reportError: makeKey<{source: string, message: string}>('report-error'),
+    // Once a second from the window (render/HangWatch.ts): frames drawn and the longest task since the last beat
+    windowHeartbeat: makeKey<WindowHeartbeat>('window-heartbeat'),
     // Track tools: edits of the loaded MIDI file, undo / redo, save (common/MidiEditTypes.ts)
     midiEdit: makeKey<MidiEditRequest>('midi-edit'),
     // Answer to a question shown in Teslaterm's dialog (common/AppQuestion.ts)

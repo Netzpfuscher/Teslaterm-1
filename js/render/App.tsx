@@ -14,6 +14,7 @@ import {useIPCListener} from "./TTComponent";
 import {VmsEditorScreen} from "./vms/editor/VmsEditorScreen";
 import {AppQuestionHost} from "./AppQuestionHost";
 import {currentPlayMode} from "./control/MainScreen";
+import {initHangWatch} from "./HangWatch";
 
 export enum TopScreen {
     connect,
@@ -120,6 +121,7 @@ function reportError(source: string, error: unknown, componentStack?: string) {
 export function init() {
     window.addEventListener('error', (ev) => reportError('uncaught', ev.error ?? ev.message));
     window.addEventListener('unhandledrejection', (ev) => reportError('unhandled rejection', ev.reason));
+    initHangWatch();
     document.addEventListener('DOMContentLoaded', () => {
         const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement, {
             onCaughtError: (error, info) => reportError('React, caught', error, info.componentStack),

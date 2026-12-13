@@ -8,8 +8,15 @@ import {IPC_CONSTANTS_TO_RENDERER} from "../common/IPCConstantsToRenderer";
 import {askUser} from "./ipc/AppQuestion";
 import {isShowMode} from "./ShowMode";
 import {trackPopOut} from "./PopOutWindows";
+import {watchWindow} from "./HangWatch";
 
 export let mainWindow: BrowserWindow;
+
+// Windows: Chromium stops drawing a window it thinks is covered by other windows. It sometimes gets that wrong for a
+// window that is on screen (several monitors, overlays, windows kept on top): the window then shows an old picture,
+// ignores clicks on tabs and its timers slow down, while native dialogs still open. A coil controller must keep
+// drawing; a minimized window still rests.
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 function createWindow() {
     init();
@@ -29,6 +36,8 @@ function createWindow() {
     // mainWindow.webContents.openDevTools();
 
     mainWindow.setMenuBarVisibility(false);
+    // A frozen or stuttering window is written to the error log
+    watchWindow(mainWindow);
 
     // Pop-out windows (undocked sidebars, scope, console) are blank windows filled by the main window's renderer
     // (render/PopOutWindow.tsx); nothing else may open a window
