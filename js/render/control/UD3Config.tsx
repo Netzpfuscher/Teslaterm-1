@@ -1,3 +1,4 @@
+import {compareSettingNames, OTHER_SETTINGS_TITLE, settingGroupIndex, UD3_SETTING_GROUPS} from "../../common/UD3SettingGroups";
 import React from "react";
 import {Button, Form, Tab, Tabs} from "react-bootstrap";
 import {CoilID} from "../../common/constants";
@@ -32,9 +33,12 @@ interface IndexedOption {
     index: number;
 }
 
-const TAB_NAMES = [
-    'General', 'Timing', 'Feedback', 'IP', 'Serial', 'Current', 'NTC', 'Synthesizer',
-];
+const TAB_NAMES = [...UD3_SETTING_GROUPS.map((group) => group.title), OTHER_SETTINGS_TITLE];
+
+/** Settings in alphabetical order, whatever their order in the UD3's list */
+function sortedByName(options: IndexedOption[]) {
+    return [...options].sort((a, b) => compareSettingNames(a.option.name, b.option.name));
+}
 
 export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
     constructor(props: UD3ConfigProps) {
@@ -119,7 +123,7 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
     private makeTabs(): React.JSX.Element {
         const optionsByTab: IndexedOption[][] = [];
         this.state.current.forEach((option, index) => {
-            const tab = this.props.ttConfig.udConfigPages.get(option.name) || 0;
+            const tab = settingGroupIndex(option.name);
             if (!optionsByTab[tab]) {
                 optionsByTab[tab] = [];
             }
@@ -131,7 +135,7 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
             eventKey={String(tabIndex)}
         >
             <div className={'tt-settings-tab-scroll'}>
-                {this.makeOptionGrid(opts)}
+                {this.makeOptionGrid(sortedByName(opts))}
             </div>
         </Tab> : null);
         return <Tabs
@@ -156,7 +160,7 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
             </div>
             {matches.length === 0
                 ? <div className={'tt-settings-empty'}>No settings match “{this.state.search}”.</div>
-                : this.makeOptionGrid(matches)}
+                : this.makeOptionGrid(sortedByName(matches))}
         </div>;
     }
 
