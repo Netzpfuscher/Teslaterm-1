@@ -532,7 +532,8 @@ export abstract class MinConnection extends BootloadableConnection {
 
     public resetWatchdog(): void {
         if (this.min_wrapper) {
-            this.min_wrapper.enqueueFrame(UD3MinIDs.WATCHDOG, []);
+            // A full window (slow link) just skips this watchdog reset; the next one follows shortly
+            this.min_wrapper.enqueueFrame(UD3MinIDs.WATCHDOG, []).catch(() => {});
         }
     }
 

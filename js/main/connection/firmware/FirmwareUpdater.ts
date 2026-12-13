@@ -60,6 +60,8 @@ import {TerminalHandle, UD3Connection} from "../types/UD3Connection";
  */
 
 // The bus counts as discharged below this
+// Share of the progress bar for the FTP upload (the rest: Fibernet writing the image, without progress reports)
+const FTP_UPLOAD_SHARE = 0.9;
 const DISCHARGED_VOLTS = 10;
 // No bus voltage reading after this long: the user has to confirm the bus is discharged
 const TELEMETRY_WAIT_MS = 5_000;
@@ -686,9 +688,15 @@ class FirmwareUpdater {
 
     private async openFTP(job: CoilJob) {
         const host = this.ftpAddress(job);
-        return FibernetFTP.open(host).catch((e) => {
+        const ftp = await FibernetFTP.open(host).catch((e) => {
             throw ftpError(e, host);
         });
+        // The upload fills the bar up to 90 %; Fibernet's own writing reports no progress, the bar stays there
+        ftp.onUploadProgress = (fraction) => {
+            job.state.progress = fraction * FTP_UPLOAD_SHARE;
+            this.scheduleSend();
+        };
+        return ftp;
     }
 
     private ftpLog(job: CoilJob) {

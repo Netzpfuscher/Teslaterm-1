@@ -369,7 +369,11 @@ export function ConnectScreen(props: ConnectScreenProps) {
             height={780}
             onClose={() => setFirmwareOpen(false)}
         >
-            <FirmwareUpdate listTargets={entries.map((entry) => entry.target)} favourites={config.favourites}/>
+            <FirmwareUpdate
+                listTargets={entries.map((entry) => entry.target)}
+                favourites={config.favourites}
+                onClose={() => setFirmwareOpen(false)}
+            />
         </PopOutWindow>}
         <main className={'tt-connect-layout'}>
             <section className={'tt-card tt-coils-card'} aria-label={'Coils to connect'}>

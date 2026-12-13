@@ -379,6 +379,8 @@ export interface FirmwareUpdateProps {
     // The coils of the connect screen's list
     listTargets: ConnectionTarget[];
     favourites: Favourite[];
+    // Closes the update window (back to the connect screen)
+    onClose?: () => any;
 }
 
 export function FirmwareUpdate(props: FirmwareUpdateProps) {
@@ -604,6 +606,15 @@ export function FirmwareUpdate(props: FirmwareUpdateProps) {
                 <Button onClick={() => processIPC.send(channels.reset, undefined)}>
                     <Icon name={'arrow-counterclockwise'}/> {state.phase === 'finished' ? 'New update' : 'Back to setup'}
                 </Button>
+                {state.phase === 'finished' && props.onClose && <Button
+                    variant={'outline-secondary'}
+                    onClick={() => {
+                        processIPC.send(channels.reset, undefined);
+                        props.onClose();
+                    }}
+                >
+                    <Icon name={'plug'}/> Back to connection menu
+                </Button>}
             </>}
         </footer>
     </div>;

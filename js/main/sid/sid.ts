@@ -193,7 +193,12 @@ async function stopPlayingSID() {
     // Silent right away (also the twins of coils in preview), then the song is loaded again at its start
     ++restartRequest;
     await silenceSID();
-    await loadSidFile(media_state.currentFile);
+    // A paused SID that is stopped because another song (e.g. a MIDI file) is being loaded: nothing to reload
+    const file = media_state.currentFile;
+    const extension = file ? path.extname(file.name).substring(1).toLowerCase() : '';
+    if (extension === 'sid' || extension === 'dmp') {
+        await loadSidFile(file);
+    }
 }
 
 function adjustMixerSID(baseState: SavedMixerState): LoadedMixerState {

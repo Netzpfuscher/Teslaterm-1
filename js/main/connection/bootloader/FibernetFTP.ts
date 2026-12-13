@@ -160,6 +160,27 @@ export class FibernetFTP {
         return undefined;
     }
 
+    // Called with the fraction of an upload handed to the network (0..1), for a progress bar
+    public onUploadProgress: ((fraction: number) => void) | undefined;
+
+    /** Sends the upload in pieces so the progress can be reported; ends the data connection after the last one */
+    private writeWithProgress(socket: { write: (chunk: Uint8Array, cb: () => void) => boolean, end: () => void },
+                              data: Uint8Array) {
+        const CHUNK = 8192;
+        let offset = 0;
+        const next = () => {
+            this.onUploadProgress?.(data.length > 0 ? offset / data.length : 1);
+            if (offset >= data.length) {
+                socket.end();
+                return;
+            }
+            const chunk = data.subarray(offset, offset + CHUNK);
+            offset += chunk.length;
+            socket.write(chunk, next);
+        };
+        next();
+    }
+
     public async upload(name: string, data: Uint8Array) {
         await this.transfer('STOR ' + name, data);
     }
@@ -218,7 +239,7 @@ export class FibernetFTP {
                 });
                 socket.on('close', () => res());
                 if (upload) {
-                    socket.end(upload);
+                    this.writeWithProgress(socket, upload);
                 }
             });
         });
