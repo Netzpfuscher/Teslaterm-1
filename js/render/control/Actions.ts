@@ -2,6 +2,7 @@ import {CoilID} from "../../common/constants";
 import {getToMainIPCPerCoil, IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {EndOfSongMode, VolumeKey, VolumeUpdate} from "../../common/MixerTypes";
 import {processIPC} from "../ipc/IPCProvider";
+import {getScopeStore} from "./scope/ScopeStore";
 
 /** Everything the main screen sends to the main process */
 export const actions = {
@@ -10,7 +11,9 @@ export const actions = {
     disarm: (coil: CoilID) => processIPC.send(getToMainIPCPerCoil(coil).commands.setBusState, false),
     disconnect: (coil: CoilID) => processIPC.send(getToMainIPCPerCoil(coil).menu.disconnect, undefined),
     emergencyStop: () => processIPC.send(IPC_CONSTANTS_TO_MAIN.commands.emergencyStop, undefined),
-    exportFlightRecording: (coil: CoilID) => processIPC.send(getToMainIPCPerCoil(coil).dumpFlightRecorder, coil),
+    exportFlightRecording: (coil: CoilID) => processIPC.send(
+        getToMainIPCPerCoil(coil).dumpFlightRecorder, {coil, scope: getScopeStore(coil).snapshot()},
+    ),
     loadSong: (index: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.loadIndex, index),
     stepSong: (step: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.step, step),
     loadNextSong: () => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.loadNext, undefined),

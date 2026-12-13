@@ -1,6 +1,11 @@
 import {Worker} from "worker_threads";
 import {CoilID} from "../../../common/constants";
-import {FlightEventType, FlightRecordingBuffer, FR_HEADER_BYTES} from "../../../common/FlightRecorderTypes";
+import {
+    FlightEventType,
+    FlightRecordingBuffer,
+    FR_HEADER_BYTES,
+    ScopeSnapshot,
+} from "../../../common/FlightRecorderTypes";
 import {ToastSeverity} from "../../../common/IPCConstantsToRenderer";
 import {ipcs} from "../../ipc/IPCProvider";
 import * as microtime from "../../microtime";
@@ -67,13 +72,14 @@ export class FlightRecorder {
         }
     }
 
-    public exportAsFile() {
+    /** Saves the recorded events, and the scope's memory if given, to a file (in a worker thread) */
+    public exportAsFile(scope?: ScopeSnapshot) {
         const now = new Date();
         const two = (n: number) => n.toString().padStart(2, '0');
         const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}_` +
             `${two(now.getHours())}-${two(now.getMinutes())}-${two(now.getSeconds())}`;
         const file = `tt-black-box-${stamp}-coil${this.coil + 1}.zip`;
-        this.worker.postMessage([this.oldBuffer, this.activeBuffer, file]);
+        this.worker.postMessage([this.oldBuffer, this.activeBuffer, file, scope]);
     }
 }
 

@@ -2,11 +2,14 @@ import fs from "fs";
 import JSZip from "jszip";
 import {isMainThread, parentPort, Worker} from "worker_threads";
 import {
+    encodeMemory,
     FlightEventType,
     FlightRecordingBuffer,
     FR_HEADER_BYTES,
     FRMeterConfigs,
     FRScopeConfigs,
+    mapScopeMemories,
+    ScopeSnapshot,
 } from "../../../common/FlightRecorderTypes";
 import {ToastSeverity} from "../../../common/IPCConstantsToRenderer";
 
@@ -54,7 +57,12 @@ function extractEvents(buffer: FlightRecordingBuffer): StoredFlightEvent[] {
     return events;
 }
 
-async function doExport(filename: string, oldBuffer: FlightRecordingBuffer, newBuffer: FlightRecordingBuffer) {
+// The scope's memory (StoredScopeSnapshot), next to data.json; older files have none
+export const SCOPE_FILE = 'scope.json';
+
+async function doExport(
+    filename: string, oldBuffer: FlightRecordingBuffer, newBuffer: FlightRecordingBuffer, scope?: ScopeSnapshot,
+) {
     const eventJSONArray = [...extractEvents(oldBuffer), ...extractEvents(newBuffer)];
     const jsonData: FlightRecorderJSON = {
         events: eventJSONArray,
@@ -64,6 +72,10 @@ async function doExport(filename: string, oldBuffer: FlightRecordingBuffer, newB
     const jsonString = JSON.stringify(jsonData, null, 2);
     const zip = JSZip();
     zip.file('data.json', jsonString);
+    if (scope) {
+        const stored = mapScopeMemories(scope, (memory) => encodeMemory(memory, (bytes) => Buffer.from(bytes).toString('base64')));
+        zip.file(SCOPE_FILE, JSON.stringify(stored));
+    }
     const data = await zip.generateAsync({
         compression: 'DEFLATE',
         type: 'uint8array',
@@ -76,9 +88,11 @@ function sendToastToMain(toast: PassedToast) {
 }
 
 if (!isMainThread) {
-    parentPort.on('message', ([oldBuffer, newBuffer, file]: [FlightRecordingBuffer, FlightRecordingBuffer, string]) => {
+    parentPort.on('message', (
+        [oldBuffer, newBuffer, file, scope]: [FlightRecordingBuffer, FlightRecordingBuffer, string, ScopeSnapshot?],
+    ) => {
         sendToastToMain({text: 'Saving the black box to ' + file});
-        doExport(file, oldBuffer, newBuffer)
+        doExport(file, oldBuffer, newBuffer, scope)
             .then(() => {
                 sendToastToMain({text: 'Saved the black box to ' + file});
             })

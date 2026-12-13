@@ -18,12 +18,12 @@ export class FlightRecorderIPC {
         this.processIPC = processIPC;
     }
 
-    private async loadRecording(data: number[]) {
-        const [flightEvents, initialState] = await parseEventsFromFile(Buffer.from(data));
+    private async loadRecording(data: Uint8Array) {
+        const [flightEvents, initialState, scope] = await parseEventsFromFile(Buffer.from(data));
         const minEvents = parseMINEvents(flightEvents);
         const displayEvents = parseEventsForDisplay(minEvents, false);
         this.processIPC.send(
-            IPC_CONSTANTS_TO_RENDERER.flightRecorder.fullList, {events: displayEvents, initial: initialState},
+            IPC_CONSTANTS_TO_RENDERER.flightRecorder.fullList, {events: displayEvents, initial: initialState, scope},
         );
     }
 }

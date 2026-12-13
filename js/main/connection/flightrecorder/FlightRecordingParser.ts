@@ -1,7 +1,13 @@
 import fs from "fs";
 import {loadZipSafely} from "../../SafeZip";
 import {TelemetryEvent} from "../../../common/constants";
-import {FlightEventType, FRDisplayEventType, InitialFRState, ParsedEvent} from "../../../common/FlightRecorderTypes";
+import {
+    FlightEventType,
+    FRDisplayEventType,
+    InitialFRState,
+    ParsedEvent,
+    StoredScopeSnapshot,
+} from "../../../common/FlightRecorderTypes";
 import {synthTypeToString} from "../../../common/MediaTypes";
 import {TelemetryFrame} from "../../../common/TelemetryTypes";
 import {ACK_BYTE, RESET} from "../../min/MINConstants";
@@ -10,7 +16,7 @@ import {TelemetryChannel} from "../telemetry/TelemetryChannel";
 import {ud3ToTTAlarm} from "../telemetry/TelemetryFrame";
 import {EVENT_GET_INFO, parseEventInfo, SYNTH_CMD_FLUSH, UD3MinIDs} from "../types/UD3MINConstants";
 import {FlightRecorderEvent} from "./FlightRecorder";
-import {FlightRecorderJSON} from "./FlightRecordingWorker";
+import {FlightRecorderJSON, SCOPE_FILE} from "./FlightRecordingWorker";
 
 export interface MINFlightEvent {
     frame: ReceivedMINFrame;
@@ -26,11 +32,16 @@ function arrayOrEmpty(objectOrArray) {
     }
 }
 
-export async function parseEventsFromFile(zipData: Buffer): Promise<[FlightRecorderEvent[], InitialFRState]> {
+export async function parseEventsFromFile(
+    zipData: Buffer,
+): Promise<[FlightRecorderEvent[], InitialFRState, StoredScopeSnapshot | undefined]> {
     const zip = await loadZipSafely(zipData);
     const dataFile = zip.file('data.json');
     const jsonString = await dataFile.async('string');
     const jsonData: FlightRecorderJSON = JSON.parse(jsonString);
+    // The scope's memory (black box files since 2026-12; older ones have none). Decoded by the viewer.
+    const scopeFile = zip.file(SCOPE_FILE);
+    const scope: StoredScopeSnapshot | undefined = scopeFile ? JSON.parse(await scopeFile.async('string')) : undefined;
     return [
         jsonData.events.map(stored => ({
             data: Buffer.from(stored.data, 'base64'),
@@ -41,6 +52,7 @@ export async function parseEventsFromFile(zipData: Buffer): Promise<[FlightRecor
             meterConfigs: arrayOrEmpty(jsonData.initialMeterConfig),
             traceConfigs: arrayOrEmpty(jsonData.initialScopeConfig),
         },
+        scope,
     ];
 }
 

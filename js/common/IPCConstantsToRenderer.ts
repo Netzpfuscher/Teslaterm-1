@@ -1,7 +1,7 @@
 import {AppQuestion} from "./AppQuestion";
 import {MidiEditState} from "./MidiEditTypes";
 import {CoilID, coilSuffix, UD3AlarmLevel} from "./constants";
-import {InitialFRState, ParsedEvent} from "./FlightRecorderTypes";
+import {InitialFRState, ParsedEvent, StoredScopeSnapshot} from "./FlightRecorderTypes";
 import {MediaFileType, PlayerActivity} from './MediaTypes';
 import {AllFaders, EndOfSongMode, MixerLayer, MixerSnapshot} from "./MixerTypes";
 import {PreviewSyncState, TwinMessage} from "./PreviewTypes";
@@ -48,7 +48,8 @@ export const IPC_CONSTANTS_TO_RENDERER = {
         connectFailed: makeKey<string>('connect-failed'),
     },
     flightRecorder: {
-        fullList: makeKey<{events: ParsedEvent[], initial: InitialFRState}>('fr-event-list'),
+        // A black box file was opened: its events, and the scope's memory if the file has it
+        fullList: makeKey<{events: ParsedEvent[], initial: InitialFRState, scope?: StoredScopeSnapshot}>('fr-event-list'),
     },
     menu: {
         setMediaTitle: makeKey<string>('menu-media-title'),

@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from "react";
+import React, {useEffect, useRef, useState, useSyncExternalStore} from "react";
 import {CloseButton, Nav, Tab} from "react-bootstrap";
 import {CoilID} from "../../../common/constants";
 import {NumericTelemetryMetadata} from "../../../common/TelemetryTypes";
@@ -41,7 +41,8 @@ export const TRACE_COLORS: string[] = [
     "#64748b",
 ];
 
-export type ScopeState = 'live' | 'idle' | 'nolink';
+// saved: what a black box file saved (the black box viewer)
+export type ScopeState = 'live' | 'idle' | 'nolink' | 'saved';
 
 export interface OscilloscopeProps {
     coil: CoilID;
@@ -50,7 +51,7 @@ export interface OscilloscopeProps {
     state?: ScopeState;
 }
 
-const STATE_LABEL: {[state in ScopeState]: string} = {idle: 'IDLE', live: 'LIVE', nolink: 'NO LINK'};
+const STATE_LABEL: {[state in ScopeState]: string} = {idle: 'IDLE', live: 'LIVE', nolink: 'NO LINK', saved: 'SAVED'};
 
 function useControlledDraw(
     coil: CoilID, setTab: (newTab: number) => void,
@@ -128,6 +129,8 @@ function MainOscilloscope(props: {
     sources?: NumericTelemetryMetadata[], selected?: string[], onSelectSource?: (channel: number, name: string) => any,
     // Keeps the samples and the state of the screen, so popping the scope out or back in loses nothing
     store: ScopeStore,
+    // Samples per second when known (a saved scope); else measured from the samples coming in
+    rate?: number,
 }) {
     const store = props.store;
     const [hidden, setHidden] = useStoredState(store, 'hidden', new Set<string>());
@@ -178,7 +181,8 @@ function MainOscilloscope(props: {
         setScales({});
     };
     const trigger = useTrigger(realTraces, props.totalTicks, store);
-    const tickRate = useTickRate(props.totalTicks);
+    const measuredRate = useTickRate(props.totalTicks);
+    const tickRate = props.rate ?? measuredRate;
     const held = stopped || trigger.state.phase === 'triggered';
     const runState: RunState = held ? 'stop' : trigger.state.phase === 'armed' ? 'wait' :
         trigger.state.phase === 'capturing' ? 'triggered' : 'run';
@@ -335,6 +339,24 @@ function MainOscilloscope(props: {
             sourceLatest={(name) => store.latestOf(name)}
         />
     </div>;
+}
+
+/** The scope as a black box file saved it: the same screen, on a store that records nothing new */
+export function SavedScope(props: {store: ScopeStore, rate: number}) {
+    const store = props.store;
+    useSyncExternalStore(store.subscribe, store.getVersion);
+    return <MainOscilloscope
+        traces={store.traces}
+        media={{progressPercent: 0, state: PlayerActivity.idle, title: "", type: MediaFileType.none}}
+        clearStats={() => store.clearStats()}
+        state={'saved'}
+        totalTicks={store.totalTicks}
+        sources={store.sources}
+        selected={store.usesTelemetry ? store.selected : undefined}
+        onSelectSource={(channel, name) => store.selectSource(channel, name)}
+        store={store}
+        rate={props.rate}
+    />;
 }
 
 export function Oscilloscope(props: OscilloscopeProps) {

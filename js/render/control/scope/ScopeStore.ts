@@ -1,9 +1,10 @@
 import {useSyncExternalStore} from "react";
 import {CoilID} from "../../../common/constants";
+import {ScopeSnapshot} from "../../../common/FlightRecorderTypes";
 import {getToRenderIPCPerCoil, ScopeTraceConfig, ScopeValues} from "../../../common/IPCConstantsToRenderer";
 import {NumericTelemetryMetadata, TelemetryState} from "../../../common/TelemetryTypes";
 import {processIPC} from "../../ipc/IPCProvider";
-import {ChannelMemory} from "./ScopeMemory";
+import {ChannelMemory, TELEMETRY_RATE} from "./ScopeMemory";
 import {OscilloscopeTrace, TraceConfig} from "./Trace";
 
 /*
@@ -14,6 +15,9 @@ import {OscilloscopeTrace, TraceConfig} from "./Trace";
  * Two sources, as before: the UD3's registered telemetry (newer firmware; the user picks which value each of the four
  * channels shows) and the old scope channels the UD3 configures itself. Every registered value is recorded, shown or
  * not: a channel switched to another value after an event shows that value's past too.
+ *
+ * All of it is saved with the black box (snapshot); the black box viewer shows it in a store made from that snapshot
+ * (fromSnapshot), which records nothing new.
  */
 
 export const NUM_TRACES = 7;
@@ -44,6 +48,8 @@ export class ScopeStore {
     // starts a new memory
     private readonly recorded = new Map<string, {key: string, memory: ChannelMemory}>();
     private legacyTraces: Array<OscilloscopeTrace | undefined> = new Array(NUM_TRACES).fill(undefined);
+    // What the UD3 configured for each old scope channel (for the black box)
+    private legacyConfigs: Array<ScopeTraceConfig | undefined> = new Array(NUM_TRACES).fill(undefined);
     private telemetryTicks = 0;
     private legacyTicks = 0;
     // State of the scope screen (view, cursors, run/stop, trigger ...), kept here so it survives a remount too
@@ -52,9 +58,16 @@ export class ScopeStore {
     private version = 0;
     private readonly listeners = new Set<() => void>();
 
-    constructor(coil: CoilID) {
+    // false: a store shown by the black box viewer (no recording, the picked values are not remembered)
+    private readonly live: boolean;
+
+    constructor(coil: CoilID, live = true) {
         this.coil = coil;
-        this.selected = loadSelectedSources(coil);
+        this.live = live;
+        this.selected = live ? loadSelectedSources(coil) : DEFAULT_SCOPE_SOURCES.slice();
+        if (!live) {
+            return;
+        }
         const channels = getToRenderIPCPerCoil(coil);
         processIPC.on(channels.telemetry.state, (state: TelemetryState) => this.onTelemetry(state));
         processIPC.on(channels.scope.configure, (cfg: ScopeTraceConfig) => this.onConfigure(cfg));
@@ -83,7 +96,9 @@ export class ScopeStore {
         const next = [...this.selected];
         next[channel] = name;
         this.selected = next;
-        localStorage.setItem(SOURCE_STORAGE_PREFIX + this.coil, JSON.stringify(next));
+        if (this.live) {
+            localStorage.setItem(SOURCE_STORAGE_PREFIX + this.coil, JSON.stringify(next));
+        }
         this.configureTelemetryChannels();
         this.changed();
     }
@@ -98,6 +113,48 @@ export class ScopeStore {
     public latestOf(name: string): number | undefined {
         const memory = this.recorded.get(name)?.memory;
         return memory && memory.total > 0 ? memory.value(memory.total - 1) : undefined;
+    }
+
+    /** Everything recorded, for the black box file */
+    public snapshot(): ScopeSnapshot {
+        const result: ScopeSnapshot = {rate: TELEMETRY_RATE, savedAt: Date.now()};
+        if (this.telemetry) {
+            result.telemetry = {
+                metadata: this.telemetry.metadata,
+                selected: this.selected,
+                ticks: this.telemetryTicks,
+                values: [...this.recorded].map(([name, {key, memory}]) => ({key, memory: memory.snapshot(), name})),
+            };
+        }
+        const legacy = this.legacyTraces
+            .map((trace, i) => trace && this.legacyConfigs[i] && {config: this.legacyConfigs[i], memory: trace.memory.snapshot()})
+            .filter((trace) => trace);
+        if (legacy.length > 0) {
+            result.legacy = {ticks: this.legacyTicks, traces: legacy};
+        }
+        return result;
+    }
+
+    /** A store showing what a black box file saved */
+    public static fromSnapshot(snapshot: ScopeSnapshot) {
+        const store = new ScopeStore(-1, false);
+        if (snapshot.telemetry) {
+            const saved = snapshot.telemetry;
+            for (const value of saved.values) {
+                store.recorded.set(value.name, {key: value.key, memory: ChannelMemory.fromSnapshot(value.memory)});
+            }
+            store.selected = saved.selected.slice(0, SCOPE_CHANNELS);
+            store.telemetry = {coil: -1, metadata: saved.metadata, revision: 0, values: {}};
+            store.telemetryTicks = saved.ticks;
+            store.configureTelemetryChannels();
+        }
+        for (const trace of snapshot.legacy?.traces ?? []) {
+            store.legacyConfigs[trace.config.id] = trace.config;
+            store.legacyTraces[trace.config.id] =
+                new OscilloscopeTrace(new TraceConfig(trace.config), ChannelMemory.fromSnapshot(trace.memory));
+        }
+        store.legacyTicks = snapshot.legacy?.ticks ?? 0;
+        return store;
     }
 
     private memoryOf(meta: NumericTelemetryMetadata) {
@@ -169,6 +226,7 @@ export class ScopeStore {
         const newTraceCfg = new TraceConfig(cfg);
         next[cfg.id] = oldTrace ? oldTrace.withCfg(newTraceCfg) : new OscilloscopeTrace(newTraceCfg);
         this.legacyTraces = next;
+        this.legacyConfigs[cfg.id] = cfg;
         this.changed();
     }
 

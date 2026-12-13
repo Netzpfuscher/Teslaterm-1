@@ -2750,3 +2750,23 @@ body {
     flex: 0 0 auto;
     white-space: nowrap;
 }
+
+/* ── Black box viewer: the saved scope ──────────────────────────────────── */
+.tt-fr-saved-scope {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    height: 100%;
+    min-height: 0;
+}
+
+.tt-fr-saved-scope-note {
+    flex: 0 0 auto;
+    color: var(--tt-muted);
+    font-size: 12px;
+}
+
+.tt-fr-saved-scope > .tt-scope {
+    flex: 1 1 auto;
+    min-height: 0;
+}

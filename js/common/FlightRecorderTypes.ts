@@ -1,5 +1,5 @@
 import {MeterConfig, ScopeTraceConfig, UD3Alarm} from "./IPCConstantsToRenderer";
-import {TelemetryFrame} from "./TelemetryTypes";
+import {NumericTelemetryMetadata, TelemetryFrame} from "./TelemetryTypes";
 
 export enum FlightEventType {
     data_from_ud3,
@@ -116,3 +116,93 @@ export interface InitialFRState {
     traceConfigs: FRScopeConfigs;
 }
 
+/**
+ * One scope value's memory as saved in the black box: the blocks older than the full-resolution samples, then those
+ * samples. Nothing is in both. See ChannelMemory (render/control/scope/ScopeMemory.ts). In the file (and on the way
+ * to the viewer) the arrays are base64 of their bytes: StoredMemorySnapshot.
+ */
+export interface MemorySnapshot {
+    // Samples recorded in all (also those no longer kept)
+    total: number;
+    // Number of the first block in the block arrays
+    firstBlock: number;
+    // Position of the first full-resolution sample: a block boundary, where the blocks end
+    rawFrom: number;
+    raw: Float32Array;
+    blockMin: Float32Array;
+    blockMax: Float32Array;
+    blockSum: Float64Array;
+    blockSquares: Float64Array;
+    // Statistics since the last "Reset stats"
+    sinceReset: {min: number, max: number, sum: number, squares: number, count: number};
+}
+
+const MEMORY_ARRAYS = ['raw', 'blockMin', 'blockMax', 'blockSum', 'blockSquares'] as const;
+type MemoryArray = typeof MEMORY_ARRAYS[number];
+
+export type StoredMemorySnapshot = Omit<MemorySnapshot, MemoryArray> & {[key in MemoryArray]: string};
+
+/** The arrays of a memory snapshot as base64 of their bytes; toBase64 gets the bytes of one array */
+export function encodeMemory(memory: MemorySnapshot, toBase64: (bytes: Uint8Array) => string): StoredMemorySnapshot {
+    const result: any = {...memory};
+    for (const key of MEMORY_ARRAYS) {
+        // A typed array, or (sent through socket.io in the browser version) a Buffer of its bytes
+        const array: ArrayBufferView = memory[key];
+        result[key] = toBase64(new Uint8Array(array.buffer, array.byteOffset, array.byteLength));
+    }
+    return result;
+}
+
+/** A memory snapshot from its stored form; fromBase64 gives the bytes */
+export function decodeMemory(stored: StoredMemorySnapshot, fromBase64: (text: string) => Uint8Array): MemorySnapshot {
+    const result: any = {...stored};
+    for (const key of MEMORY_ARRAYS) {
+        const bytes = fromBase64(stored[key]);
+        // Copied, so the array starts on a multiple of its element size
+        const buffer = bytes.slice().buffer;
+        result[key] = key === 'blockSum' || key === 'blockSquares' ? new Float64Array(buffer) : new Float32Array(buffer);
+    }
+    return result;
+}
+
+/**
+ * The scope's memory of one coil, saved with the black box: every recorded value (an hour at full resolution, then
+ * hours as blocks), so the viewer shows the same as the scope did when the black box was saved.
+ */
+export interface ScopeSnapshotOf<Memory> {
+    // When it was saved (ms since 1970): the newest sample
+    savedAt: number;
+    // Samples per second
+    rate: number;
+    // Registered telemetry (newer firmware)
+    telemetry?: {
+        metadata: NumericTelemetryMetadata[];
+        // Value shown on each scope channel
+        selected: string[];
+        ticks: number;
+        values: Array<{name: string, key: string, memory: Memory}>;
+    };
+    // The old scope channels the UD3 configures itself
+    legacy?: {
+        ticks: number;
+        traces: Array<{config: ScopeTraceConfig, memory: Memory}>;
+    };
+}
+
+export type ScopeSnapshot = ScopeSnapshotOf<MemorySnapshot>;
+export type StoredScopeSnapshot = ScopeSnapshotOf<StoredMemorySnapshot>;
+
+/** The same snapshot with each memory converted */
+export function mapScopeMemories<A, B>(snapshot: ScopeSnapshotOf<A>, convert: (memory: A) => B): ScopeSnapshotOf<B> {
+    return {
+        ...snapshot,
+        legacy: snapshot.legacy && {
+            ...snapshot.legacy,
+            traces: snapshot.legacy.traces.map((trace) => ({...trace, memory: convert(trace.memory)})),
+        },
+        telemetry: snapshot.telemetry && {
+            ...snapshot.telemetry,
+            values: snapshot.telemetry.values.map((value) => ({...value, memory: convert(value.memory)})),
+        },
+    };
+}

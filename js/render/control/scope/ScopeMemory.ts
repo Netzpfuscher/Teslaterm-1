@@ -9,6 +9,8 @@
  * absolute sample numbers: 0 is the first sample this memory got.
  */
 
+import {MemorySnapshot} from "../../../common/FlightRecorderTypes";
+
 // The UD3 streams its telemetry every 100 ms (TELEM_STREAM_INTERVAL_MS in tsk_min_telemetry.c)
 export const TELEMETRY_RATE = 10;
 /** Time kept at full resolution in whole seconds */
@@ -67,6 +69,9 @@ export class ChannelMemory {
     private readonly partial = new Accumulator();
     private readonly sinceReset = new Accumulator();
     private count = 0;
+    // Nothing before these is kept (a memory restored from a black box file starts with its oldest data)
+    private rawStart = 0;
+    private blockStart = 0;
 
     /** Capacities in samples (full resolution) and blocks; the defaults are the scope's long memory */
     constructor(rawCapacity: number = RAW_CAPACITY, blockCapacity: number = BLOCK_CAPACITY) {
@@ -95,13 +100,12 @@ export class ChannelMemory {
 
     /** Oldest sample kept at full resolution */
     public get oldestExact() {
-        return Math.max(0, this.count - this.rawCapacity);
+        return Math.max(this.rawStart, this.count - this.rawCapacity);
     }
 
     /** Oldest sample kept at all (at least as part of a block) */
     public get oldest() {
-        const oldestBlock = Math.max(0, this.completeBlocks - this.blockCapacity) * BLOCK;
-        return Math.min(this.oldestExact, oldestBlock);
+        return Math.min(this.oldestExact, this.firstKeptBlock * BLOCK);
     }
 
     /** Samples that can be shown: from the oldest kept one to the newest */
@@ -111,6 +115,70 @@ export class ChannelMemory {
 
     private get completeBlocks() {
         return Math.floor(this.count / BLOCK);
+    }
+
+    private get firstKeptBlock() {
+        return Math.max(this.blockStart, this.completeBlocks - this.blockCapacity);
+    }
+
+    /** Everything kept, for the black box file: the blocks older than the full-resolution samples, then those */
+    public snapshot(): MemorySnapshot {
+        const rawFrom = Math.min(this.count, Math.ceil(this.oldestExact / BLOCK) * BLOCK);
+        const firstBlock = Math.min(this.firstKeptBlock, rawFrom / BLOCK);
+        const blocks = rawFrom / BLOCK - firstBlock;
+        const result: MemorySnapshot = {
+            blockMax: new Float32Array(blocks),
+            blockMin: new Float32Array(blocks),
+            blockSquares: new Float64Array(blocks),
+            blockSum: new Float64Array(blocks),
+            firstBlock,
+            raw: new Float32Array(this.count - rawFrom),
+            rawFrom,
+            sinceReset: {
+                count: this.sinceReset.count, max: this.sinceReset.max, min: this.sinceReset.min,
+                squares: this.sinceReset.squares, sum: this.sinceReset.sum,
+            },
+            total: this.count,
+        };
+        for (let i = 0; i < blocks; ++i) {
+            const slot = (firstBlock + i) % this.blockCapacity;
+            result.blockMin[i] = this.blockMin[slot];
+            result.blockMax[i] = this.blockMax[slot];
+            result.blockSum[i] = this.blockSum[slot];
+            result.blockSquares[i] = this.blockSquares[slot];
+        }
+        for (let i = 0; i < result.raw.length; ++i) {
+            result.raw[i] = this.raw[(rawFrom + i) % this.rawCapacity];
+        }
+        return result;
+    }
+
+    /** A memory as a snapshot saved it (same positions and statistics) */
+    public static fromSnapshot(snapshot: MemorySnapshot) {
+        const blocks = snapshot.blockMin.length;
+        const memory = new ChannelMemory(
+            Math.max(RAW_CAPACITY, snapshot.raw.length), Math.max(BLOCK_CAPACITY, blocks + snapshot.raw.length / BLOCK + 1),
+        );
+        for (let i = 0; i < blocks; ++i) {
+            const slot = (snapshot.firstBlock + i) % memory.blockCapacity;
+            memory.blockMin[slot] = snapshot.blockMin[i];
+            memory.blockMax[slot] = snapshot.blockMax[i];
+            memory.blockSum[slot] = snapshot.blockSum[i];
+            memory.blockSquares[slot] = snapshot.blockSquares[i];
+        }
+        memory.blockStart = blocks > 0 ? snapshot.firstBlock : Math.floor(snapshot.rawFrom / BLOCK);
+        memory.rawStart = snapshot.rawFrom;
+        memory.count = snapshot.rawFrom;
+        // The full-resolution samples make their own blocks again
+        for (let i = 0; i < snapshot.raw.length; ++i) {
+            memory.push(snapshot.raw[i]);
+        }
+        const since = snapshot.sinceReset;
+        Object.assign(memory.sinceReset, {
+            count: since.count, max: since.max ?? Number.NEGATIVE_INFINITY, min: since.min ?? Number.POSITIVE_INFINITY,
+            squares: since.squares, sum: since.sum,
+        });
+        return memory;
     }
 
     public push(value: number) {
@@ -163,7 +231,7 @@ export class ChannelMemory {
         }
         const oldestExact = this.oldestExact;
         const completeBlocks = this.completeBlocks;
-        const firstKeptBlock = Math.max(0, completeBlocks - this.blockCapacity);
+        const firstKeptBlock = this.firstKeptBlock;
         const result: SpanStats = {
             count: 0,
             exact: true,

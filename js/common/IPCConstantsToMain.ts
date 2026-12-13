@@ -9,6 +9,7 @@ import {ChannelID, FaderID} from "./IPCConstantsToRenderer";
 import {SyncedUIConfig} from "./UIConfig";
 import {SurfaceStatus} from "./SurfaceTypes";
 import {FirmwareKind, FirmwareUpdateRequest} from "./FirmwareUpdateTypes";
+import {ScopeSnapshot} from "./FlightRecorderTypes";
 
 export interface WindowHeartbeat {
     // Longest single task since the last beat in ms (the window could not react for that long)
@@ -68,7 +69,7 @@ export const IPC_CONSTANTS_TO_MAIN = {
     loadFile: makeKey<DroppedFile[]>('load-file'),
     // Files dropped onto the window: songs are added to the playlist and the first one is loaded right away
     dropFiles: makeKey<DroppedFile[]>('drop-files'),
-    loadFlightRecording: makeKey<number[]>('load-flight-recording'),
+    loadFlightRecording: makeKey<Uint8Array>('load-flight-recording'),
     menu: {
         startMedia: makeKey<undefined>('start-media'),
         stopMedia: makeKey<undefined>('stop-media'),
@@ -196,7 +197,8 @@ export function getToMainIPCPerCoil(coil: CoilID) {
             setParms: makeCoilKey<Map<string, string>>('set-parms'),
             setTRState: makeCoilKey<boolean>('set-tr-state'),
         },
-        dumpFlightRecorder: makeCoilKey<CoilID>('dump-flight-recorder'),
+        // Save the black box, with the scope's memory of the coil
+        dumpFlightRecorder: makeCoilKey<{coil: CoilID, scope?: ScopeSnapshot}>('dump-flight-recorder'),
         manualCommand: makeCoilKey<string>('manual-command'),
         menu: {
             disconnect: makeCoilKey<undefined>('disconnect-from-coil'),

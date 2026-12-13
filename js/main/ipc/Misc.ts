@@ -43,7 +43,7 @@ export class ByCoilMiscIPC {
         this.renderIPCs = getToRenderIPCPerCoil(this.coil);
         processIPC.on(
             getToMainIPCPerCoil(coil).dumpFlightRecorder,
-            (frCoil) => getFlightRecorder(frCoil).exportAsFile(),
+            (request) => getFlightRecorder(request.coil).exportAsFile(request.scope),
         );
     }
 
