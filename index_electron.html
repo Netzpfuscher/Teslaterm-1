@@ -39,8 +39,8 @@
 		// (it accumulates and made the UI and playback slower and slower over a long session); TT_REACT_DEV=1 for
 		// React's debugging help.
 		process.env.NODE_ENV = process.env.TT_REACT_DEV ? 'development' : 'production';
-		// React's scheduler and react-dom with workarounds for Electron's window losing their scheduled work (a UI
-		// that stopped reacting to clicks now and then): js/render/ReactLoader.ts
+		// react-dom with a guard against Electron's window losing its update microtask (a UI that stopped reacting to
+		// clicks now and then): js/render/ReactLoader.ts
 		require('./js/render/ReactLoader').loadReact();
 		require('./js/render/entry_electron');
     </script>

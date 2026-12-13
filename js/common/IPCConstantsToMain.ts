@@ -11,13 +11,11 @@ import {SurfaceStatus} from "./SurfaceTypes";
 import {FirmwareKind, FirmwareUpdateRequest} from "./FirmwareUpdateTypes";
 
 export interface WindowHeartbeat {
-    // Frames the window drew since the last beat (0 while it is visible: it stopped drawing)
-    frames: number;
     // Longest single task since the last beat in ms (the window could not react for that long)
     longestTaskMs: number;
     // When that task started (ms since 1970); the browser reports long tasks a little late
     longestTaskStart: number;
-    // False while the window is minimized or covered: it draws nothing and its timers slow down, that is no hang
+    // False while the window is minimized: its timers slow down, that is no hang
     visible: boolean;
 }
 
