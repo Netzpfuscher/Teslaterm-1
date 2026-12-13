@@ -270,7 +270,6 @@ function MainOscilloscope(props: {
             history={history}
             setView={setView}
             markerFromRight={markerFromRight}
-            ticksPerSecond={tickRate}
         />
         <div className={'tt-scope-middle-row'}>
             <div className={'tt-scope-canvas-panel'}>

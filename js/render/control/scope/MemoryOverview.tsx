@@ -1,7 +1,7 @@
 import React, {useRef} from "react";
 import {Hint} from "../../TTWidgets";
 import {CanvasComponent} from "./CanvasComponent";
-import {RAW_CAPACITY} from "./ScopeMemory";
+import {RAW_SECONDS, TELEMETRY_RATE} from "./ScopeMemory";
 import {centreOn, samplesPerPixel, ScopeView} from "./ScopeView";
 import {BASE_DIVISIONS, cssColor, OscilloscopeTrace} from "./Trace";
 import {formatDuration} from "./Trigger";
@@ -21,7 +21,6 @@ export interface MemoryOverviewProps {
     history: number;
     setView: (view: ScopeView) => void;
     markerFromRight?: number;
-    ticksPerSecond?: number;
 }
 
 function draw(ctx: CanvasRenderingContext2D, width: number, height: number, props: MemoryOverviewProps) {
@@ -110,9 +109,10 @@ export function MemoryOverview(props: MemoryOverviewProps) {
         const centre = fromRightAt(clientX) + (drag.current?.offset ?? 0);
         props.setView(centreOn(props.view, centre, props.screenWidth, props.history));
     };
-    const seconds = (samples: number) => props.ticksPerSecond ? samples / props.ticksPerSecond : undefined;
+    // At the UD3's fixed rate: the measured rate wobbles a little, and the times would jump with it
+    const seconds = (samples: number) => samples / TELEMETRY_RATE;
     const hint = `Memory: ${formatDuration(seconds(props.history))} (${props.history} samples per channel). ` +
-        `The newest ${formatDuration(seconds(RAW_CAPACITY))} are kept at full resolution, older values as the lowest ` +
+        `The newest ${formatDuration(RAW_SECONDS)} are kept at full resolution, older values as the lowest ` +
         'and highest value of every 16 samples, so no peak is lost. The bright part between the brackets is on the ' +
         'screen: click or drag here to move there.';
     return <div className={'tt-scope-memory'}>

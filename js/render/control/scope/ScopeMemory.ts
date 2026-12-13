@@ -4,13 +4,32 @@
  * sum and sum of squares, so older data has a lower time resolution but no peak is lost. Drawing and measuring long
  * spans use the blocks, so they stay fast however much is kept.
  *
- * At the UD3's telemetry rate (10 samples/s) that is about 54 minutes at full resolution and 7 hours in total, for
- * about 0.6 MB per channel. Positions are absolute sample numbers: 0 is the first sample this memory got.
+ * The full-resolution time is chosen once at startup from the computer's memory (RAW_SECONDS: 45 minutes, less on
+ * small machines), so it does not change while Teslaterm runs; the blocks add about 7 hours. A channel takes about
+ * 0.1 MB at full resolution and 0.4 MB of blocks. Positions are absolute sample numbers: 0 is the first sample this
+ * memory got.
  */
 
-export const RAW_CAPACITY = 1 << 15;
+// The UD3 streams its telemetry every 100 ms (TELEM_STREAM_INTERVAL_MS in tsk_min_telemetry.c)
+export const TELEMETRY_RATE = 10;
+/** Time kept at full resolution in whole seconds, chosen at startup */
+export const RAW_SECONDS = fullResolutionSeconds();
+export const RAW_CAPACITY = RAW_SECONDS * TELEMETRY_RATE;
 export const BLOCK = 16;
 export const BLOCK_CAPACITY = 1 << 14;
+
+/** 45 minutes with 8 GB of memory or more, 30 with 4 GB, otherwise 15 */
+function fullResolutionSeconds() {
+    let gigabytes = 8;
+    try {
+        gigabytes = require('os').totalmem() / 2 ** 30;
+    } catch (e) {
+        // Not in Electron: the browser's estimate (at most 8)
+        gigabytes = (navigator as any).deviceMemory ?? gigabytes;
+    }
+    const minutes = gigabytes >= 7.5 ? 45 : gigabytes >= 3.5 ? 30 : 15;
+    return minutes * 60;
+}
 
 export interface SpanStats {
     min: number;
