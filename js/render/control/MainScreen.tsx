@@ -390,7 +390,7 @@ export function MainScreen(props: MainScreenProps) {
         }
     });
 
-    // E-stop and flight log (saved from the top bar menu; alarms are common, so there is no prompt to save one)
+    // E-stop and black box (saved from the top bar menu; alarms are common, so there is no prompt to save one)
     const emergencyStop = () => {
         actions.emergencyStop();
         log('err', 'E-stop: kill bit set, all coils disarmed, playback and TR stopped');

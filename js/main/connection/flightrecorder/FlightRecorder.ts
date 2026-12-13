@@ -49,7 +49,7 @@ export class FlightRecorder {
     public constructor(coil: CoilID) {
         this.coil = coil;
         this.worker = makeFlightRecorderWorker(toast => {
-            ipcs.coilMisc(coil).openToast('Flight Recorder', toast.text, toast.level || ToastSeverity.info, 'flight-record');
+            ipcs.coilMisc(coil).openToast('Black box', toast.text, toast.level || ToastSeverity.info, 'flight-record');
         });
         this.activeBuffer = makeFlightRecordingBuffer(coil);
         this.oldBuffer = makeFlightRecordingBuffer(coil);
@@ -68,7 +68,12 @@ export class FlightRecorder {
     }
 
     public exportAsFile() {
-        this.worker.postMessage([this.oldBuffer, this.activeBuffer]);
+        const now = new Date();
+        const two = (n: number) => n.toString().padStart(2, '0');
+        const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}_` +
+            `${two(now.getHours())}-${two(now.getMinutes())}-${two(now.getSeconds())}`;
+        const file = `tt-black-box-${stamp}-coil${this.coil + 1}.zip`;
+        this.worker.postMessage([this.oldBuffer, this.activeBuffer, file]);
     }
 }
 

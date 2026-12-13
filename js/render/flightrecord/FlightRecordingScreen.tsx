@@ -61,5 +61,5 @@ export function selectFileForFRViewer() {
         if (file) {
             processIPC.send(IPC_CONSTANTS_TO_MAIN.loadFlightRecording, [...new Uint8Array(file.content)]);
         }
-    }).catch((e) => console.error('Loading the flight recording', e));
+    }).catch((e) => console.error('Loading the black box file', e));
 }
