@@ -7,7 +7,7 @@ import {processIPC} from "./ipc/IPCProvider";
  * written to the error log, so an occasional frozen window leaves a trace.
  *
  * Node's setImmediate is watched as well: in Electron's window it sometimes stops running (electron/electron#29261).
- * React no longer depends on it (index_electron.html), but a stall is logged with its length.
+ * React no longer depends on it (ReactLoader.ts), but a stall is logged with its length.
  *
  * Clicks are checked too: a click that reaches the window late (the way from the mouse to the window was stuck) or
  * lands on a layer covering the whole window (it catches the clicks meant for the buttons below) is logged with what
