@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from "react";
+import React, {useEffect, useRef, useState} from "react";
 import {CloseButton, Nav, Tab} from "react-bootstrap";
 import {CoilID} from "../../../common/constants";
 import {NumericTelemetryMetadata, TelemetryState} from "../../../common/TelemetryTypes";
@@ -18,10 +18,11 @@ import {MediaProgress} from "./MediaProgress";
 import {QCWRamp} from "./QCWRamp";
 import {ScopeSettings} from "./ScopeSettings";
 import {CursorOverlay, CursorState, MeasurementPanel, useMeasurementSettings} from "./Measurements";
+import {DEFAULT_VIEW, isDefaultView, ScopeView, withClampedView, xToSample} from "./ScopeView";
 import {OscilloscopeTrace, TraceConfig} from "./Trace";
 import {Traces} from "./Traces";
 import {formatTimebase, TriggerControls, useTickRate, useTrigger} from "./Trigger";
-import {Hint} from "../../TTWidgets";
+import {Hint, Icon} from "../../TTWidgets";
 
 const NUM_TRACES = 7;
 const SCOPE_CHANNELS = 4;
@@ -228,13 +229,28 @@ function MainOscilloscope(props: {
     const [hidden, setHidden] = useState(new Set<string>());
     const [cursors, setCursors] = useState<CursorState>({});
     const measureSettings = useMeasurementSettings();
-    // Samples on the screen (one per pixel): the width of the picture
-    const [screenSamples, setScreenSamples] = useState(600);
+    const [view, setRawView] = useState<ScopeView>(DEFAULT_VIEW);
+    // Size of the picture in pixels
+    const [size, setSize] = useState({height: 400, width: 600});
+    const setView = (next: ScopeView) => setRawView(withClampedView(next, size.width));
+    const resetView = () => setRawView(DEFAULT_VIEW);
     const realTraces = props.traces.filter(t => t !== undefined);
     const trigger = useTrigger(realTraces, props.totalTicks);
     const tickRate = useTickRate(props.totalTicks);
     // A trigger holds the picture it caught
     const displayed = trigger.state.frozen || realTraces;
+    // Scrolled back in a live picture: the picture (and the cursors) stay on the samples they show instead of rolling
+    const lastTicks = useRef(props.totalTicks);
+    useEffect(() => {
+        const added = props.totalTicks - lastTicks.current;
+        lastTicks.current = props.totalTicks;
+        if (added > 0 && view.panSamples > 0 && !trigger.state.frozen) {
+            setRawView((old) => withClampedView({...old, panSamples: old.panSamples + added}, size.width));
+            setCursors((old) => old.time ? {...old, time: [old.time[0] + added, old.time[1] + added]} : old);
+        }
+    }, [props.totalTicks]);
+    // Oldest and newest sample on the screen, in samples from the newest one
+    const screen: [number, number] = [view.panSamples, Math.max(view.panSamples, xToSample(0, size.width, view))];
     const shown = displayed.filter((t) => !hidden.has(t.config.name));
     const triggerTrace = trigger.state.settings && trigger.state.phase !== 'off' ?
         shown.find((t) => t.config.name === trigger.state.settings.channel) : undefined;
@@ -260,7 +276,20 @@ function MainOscilloscope(props: {
                 <MediaProgress {...props.media}/>
                 <Hint hint={'Timebase: time per grid division, measured from the telemetry rate of the UD3 ' +
                     '(one sample per pixel)'}>
-                    <span className={'tt-scope-readout'}>{formatTimebase(tickRate)}</span>
+                    <span className={'tt-scope-readout'}>
+                        {formatTimebase(tickRate ? tickRate / view.samplesPerPixel : undefined)}
+                    </span>
+                </Hint>
+                <Hint hint={isDefaultView(view) ? 'Default scale. Zoom with the mouse wheel in the picture ' +
+                    '(Ctrl+wheel: levels), scroll by dragging it or with Shift+wheel.' :
+                    'Back to the default scale: the newest samples at the right edge, one sample per pixel, each ' +
+                    'channel over its full range (or double-click the picture)'}>
+                    <button
+                        type={'button'}
+                        className={'tt-chip-btn' + (isDefaultView(view) ? '' : ' tt-chip-btn-on')}
+                        onClick={resetView}
+                        aria-label={'Default scale'}
+                    ><Icon name={'aspect-ratio'}/> Default scale</button>
                 </Hint>
                 <span className={'tt-scope-channel-count'}>{shown.length} CH</span>
             </div>
@@ -272,9 +301,22 @@ function MainOscilloscope(props: {
                     markerFromRight={trigger.state.phase === 'triggered' ? trigger.state.markerFromRight : undefined}
                     level={triggerTrace ? {config: triggerTrace.config, value: trigger.state.settings.level} : undefined}
                     cursors={cursors}
-                    onWidth={setScreenSamples}
+                    view={view}
+                    onSize={(width, height) => {
+                        if (width !== size.width || height !== size.height) {
+                            setSize({height, width});
+                        }
+                    }}
                 />
-                <CursorOverlay cursors={cursors} setCursors={setCursors} traces={shown}/>
+                <CursorOverlay
+                    cursors={cursors}
+                    setCursors={setCursors}
+                    traces={shown}
+                    view={view}
+                    setView={setView}
+                    resetView={resetView}
+                    ticksPerSecond={tickRate}
+                />
             </div>
             <ScopeSettings
                 configs={realTraces.map((t) => t.config)}
@@ -291,7 +333,7 @@ function MainOscilloscope(props: {
             cursors={cursors}
             setCursors={setCursors}
             settings={measureSettings}
-            screenSamples={screenSamples}
+            screen={screen}
             ticksPerSecond={tickRate}
             clearStats={props.clearStats}
         />

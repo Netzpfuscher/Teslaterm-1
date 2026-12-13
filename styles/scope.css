@@ -358,36 +358,46 @@
 .tt-scope-measure-group { display: inline-flex; gap: 3px; }
 .btn.tt-scope-measure-values { min-height: 0; padding: 0 8px; font-size: 12px; line-height: 22px; }
 
-/* The picture keeps its room: the table scrolls when there are many channels */
-.tt-scope-measure-table-wrap { max-height: 92px; overflow-y: auto; }
+/* Measurements per channel, as cards; the picture keeps its room, the cards scroll when there are many channels */
+.tt-scope-stats.tt-scope-measure-cards { max-height: 96px; overflow-y: auto; cursor: default; }
+.tt-scope-measure-cards .tt-scope-stat-values { flex-wrap: wrap; gap: 2px 10px; }
+.tt-scope-stat-unit { margin-left: auto; color: var(--tt-scope-muted); font-family: var(--tt-font-mono); font-size: 11px; }
 
-.tt-scope-measure-table {
-    width: 100%;
-    border-collapse: collapse;
+/* Values of all channels at the mouse position (CursorOverlay) */
+.tt-scope-hover-line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 0;
+    border-left: 1px dotted var(--tt-scope-muted);
+    pointer-events: none;
+}
+
+.tt-scope-hover-dot {
+    position: absolute;
+    width: 7px;
+    height: 7px;
+    margin: -3.5px 0 0 -3.5px;
+    border: 1px solid var(--tt-scope-plot);
+    border-radius: 50%;
+    pointer-events: none;
+}
+
+.tt-scope-hover {
+    position: fixed;
+    z-index: 1080;
+    min-width: 150px;
+    padding: 5px 8px;
+    border: 1px solid var(--tt-scope-border-strong);
+    border-radius: 6px;
+    background: var(--tt-scope-panel);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
     font-family: var(--tt-font-mono);
     font-size: 11px;
-}
-
-.tt-scope-measure-table caption {
-    caption-side: top;
-    padding: 0;
-    color: var(--tt-scope-muted);
-    font-size: 11px;
-}
-
-.tt-scope-measure-table th, .tt-scope-measure-table td {
-    padding: 1px 8px;
-    border-bottom: 1px solid var(--tt-scope-border);
-    text-align: right;
     white-space: nowrap;
+    pointer-events: none;
 }
 
-.tt-scope-measure-table thead th { color: var(--tt-scope-muted); font-weight: 400; }
-
-.tt-scope-measure-table tbody th {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    font-weight: 400;
-    text-align: left;
-}
+.tt-scope-hover-time { margin-bottom: 2px; color: var(--tt-scope-muted); }
+.tt-scope-hover-row { display: flex; align-items: center; gap: 6px; }
+.tt-scope-hover-name { flex: 1; color: var(--tt-scope-muted); }

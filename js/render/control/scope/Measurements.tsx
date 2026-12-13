@@ -2,12 +2,15 @@ import React, {useEffect, useRef, useState} from "react";
 import {Dropdown, Form} from "react-bootstrap";
 import {TTDropdown} from "../../TTDropdown";
 import {Hint, Icon} from "../../TTWidgets";
-import {NUM_VERTICAL_DIVS, OscilloscopeTrace, TraceConfig} from "./Trace";
+import {
+    panBy, sampleToX, ScopeView, valueToY, xToSample, yToValue, zoomLevel, zoomTime,
+} from "./ScopeView";
+import {NUM_VERTICAL_DIVS, OscilloscopeTrace} from "./Trace";
 
 /*
- * Scope measurements and cursors. Positions in time are counted in samples from the right edge of the display (the
- * newest sample; one sample per pixel), so a cursor stays where it is on the screen while the picture rolls under it,
- * like on a real scope. Level cursors belong to one channel and are in its unit.
+ * Scope measurements and cursors. Positions in time are counted in samples from the newest sample (ScopeView.ts maps
+ * them to pixels), so a cursor stays where it is on the screen while the picture rolls under it, like on a real
+ * scope. Level cursors belong to one channel and are in its unit.
  */
 
 export interface LevelCursors {
@@ -88,8 +91,9 @@ function measureSpan(trace: OscilloscopeTrace, fromRightA: number, fromRightB: n
     return {max, mean: sum / n, min, pp: max - min, rms: Math.sqrt(squares / n)};
 }
 
+/** screen: the oldest and the newest sample on the screen, in samples from the newest sample */
 export function measure(
-    trace: OscilloscopeTrace, range: MeasureRange, cursors: CursorState, screenSamples: number,
+    trace: OscilloscopeTrace, range: MeasureRange, cursors: CursorState, screen: [number, number],
 ): Measured | undefined {
     let result: Measured | undefined;
     if (range === 'reset') {
@@ -100,7 +104,7 @@ export function measure(
     } else if (range === 'cursors' && cursors.time) {
         result = measureSpan(trace, cursors.time[0], cursors.time[1]);
     } else {
-        result = measureSpan(trace, 0, Math.max(0, screenSamples - 1));
+        result = measureSpan(trace, screen[0], screen[1]);
     }
     if (result && cursors.time) {
         const x1 = valueAt(trace, cursors.time[0]);
@@ -128,15 +132,6 @@ export function formatSeconds(seconds: number | undefined) {
 
 function formatFrequency(hz: number | undefined) {
     return hz === undefined || !Number.isFinite(hz) ? '—' : hz >= 1 ? `${hz.toFixed(2)} Hz` : `${(hz * 1000).toFixed(0)} mHz`;
-}
-
-/** y pixel of a value of a channel (as drawTrace draws it) */
-export function valueToY(config: TraceConfig, value: number, height: number) {
-    return height - (value - config.visualOffset) / config.perDiv * height / NUM_VERTICAL_DIVS;
-}
-
-function yToValue(config: TraceConfig, y: number, height: number) {
-    return (height - y) / height * NUM_VERTICAL_DIVS * config.perDiv + config.visualOffset;
 }
 
 export function useMeasurementSettings() {
@@ -170,66 +165,162 @@ export function useMeasurementSettings() {
 
 export type MeasurementSettings = ReturnType<typeof useMeasurementSettings>;
 
+type CursorHandle = 'x0' | 'x1' | 'y0' | 'y1';
+
 /**
- * Transparent layer over the scope canvas: drags the cursors. The cursor lines themselves are drawn on the canvas
- * (Traces), so they line up with the traces exactly.
+ * Where the hover readout goes: next to the mouse, on the side of the window with more room. It is placed in the
+ * window (position: fixed), so a small scope picture does not cut it off.
+ */
+function hoverPopupStyle(clientX: number, clientY: number, view: Window): React.CSSProperties {
+    const offset = 14;
+    return {
+        left: clientX,
+        top: clientY,
+        transform: `translate(${clientX > view.innerWidth / 2 ? `calc(-100% - ${offset}px)` : `${offset}px`}, ` +
+            `${clientY > view.innerHeight / 2 ? `calc(-100% - ${offset}px)` : `${offset}px`})`,
+    };
+}
+
+/**
+ * Transparent layer over the scope canvas: drags the cursors, scrolls (drag) and zooms (wheel) the picture, and shows
+ * the values of all channels at the mouse position. The cursor lines themselves are drawn on the canvas (Traces), so
+ * they line up with the traces exactly.
  */
 export function CursorOverlay(props: {
     cursors: CursorState, setCursors: (c: CursorState) => void, traces: OscilloscopeTrace[],
+    view: ScopeView, setView: (v: ScopeView) => void, resetView: () => void, ticksPerSecond: number | undefined,
 }) {
     const ref = useRef<HTMLDivElement>(null);
-    const [dragging, setDragging] = useState<'x0' | 'x1' | 'y0' | 'y1'>();
+    const [dragging, setDragging] = useState<CursorHandle | 'pan'>();
+    const lastPan = useRef<{x: number, y: number}>();
     const [hover, setHover] = useState<'ew-resize' | 'ns-resize'>();
+    const [mouse, setMouse] = useState<{
+        x: number, y: number, width: number, height: number, clientX: number, clientY: number,
+    }>();
     const levelTrace = props.cursors.level ?
         props.traces.find((t) => t.config.name === props.cursors.level.channel) : undefined;
+    const view = props.view;
+    // The wheel listener is not passive (it has to stop the page from scrolling), so it is added by hand and reads
+    // the newest props from here
+    const latest = useRef(props);
+    latest.current = props;
+    useEffect(() => {
+        const element = ref.current;
+        const onWheel = (ev: WheelEvent) => {
+            ev.preventDefault();
+            const rect = element.getBoundingClientRect();
+            const x = ev.clientX - rect.left;
+            const y = ev.clientY - rect.top;
+            const steps = (ev.deltaMode === 1 ? ev.deltaY * 33 : ev.deltaY) / 100;
+            const current = latest.current.view;
+            if (ev.shiftKey) {
+                // Scroll in time; up/away: back in time
+                latest.current.setView(panBy(current, -steps * rect.width / 10, 0, rect.width, rect.height));
+            } else if (ev.ctrlKey || ev.altKey) {
+                latest.current.setView(zoomLevel(current, Math.pow(1.25, -steps), y, rect.width, rect.height));
+            } else {
+                latest.current.setView(zoomTime(current, Math.pow(1.25, steps), x, rect.width));
+            }
+        };
+        element.addEventListener('wheel', onWheel, {passive: false});
+        return () => element.removeEventListener('wheel', onWheel);
+    }, []);
     const grab = (x: number, y: number, width: number, height: number) => {
-        let best: {which: 'x0' | 'x1' | 'y0' | 'y1', distance: number} | undefined;
-        const consider = (which: 'x0' | 'x1' | 'y0' | 'y1', distance: number) => {
+        let best: {which: CursorHandle, distance: number} | undefined;
+        const consider = (which: CursorHandle, distance: number) => {
             if (distance <= GRAB_DISTANCE && (!best || distance < best.distance)) {
                 best = {distance, which};
             }
         };
         if (props.cursors.time) {
-            consider('x0', Math.abs(width - props.cursors.time[0] - x));
-            consider('x1', Math.abs(width - props.cursors.time[1] - x));
+            consider('x0', Math.abs(sampleToX(props.cursors.time[0], width, view) - x));
+            consider('x1', Math.abs(sampleToX(props.cursors.time[1], width, view) - x));
         }
         if (props.cursors.level && levelTrace) {
-            consider('y0', Math.abs(valueToY(levelTrace.config, props.cursors.level.values[0], height) - y));
-            consider('y1', Math.abs(valueToY(levelTrace.config, props.cursors.level.values[1], height) - y));
+            consider('y0', Math.abs(valueToY(levelTrace.config, props.cursors.level.values[0], height, view) - y));
+            consider('y1', Math.abs(valueToY(levelTrace.config, props.cursors.level.values[1], height, view) - y));
         }
         return best?.which;
     };
     const position = (ev: React.PointerEvent) => {
         const rect = ref.current.getBoundingClientRect();
-        return {height: rect.height, width: rect.width, x: ev.clientX - rect.left, y: ev.clientY - rect.top};
+        return {
+            clientX: ev.clientX, clientY: ev.clientY, height: rect.height, width: rect.width,
+            x: ev.clientX - rect.left, y: ev.clientY - rect.top,
+        };
     };
-    const move = (which: 'x0' | 'x1' | 'y0' | 'y1', x: number, y: number, width: number, height: number) => {
+    const move = (which: CursorHandle, x: number, y: number, width: number, height: number) => {
         if (which === 'x0' || which === 'x1') {
             const time: [number, number] = [...props.cursors.time];
-            time[which === 'x0' ? 0 : 1] = Math.round(Math.max(0, Math.min(width, width - x)));
+            time[which === 'x0' ? 0 : 1] = Math.max(0, Math.round(xToSample(Math.max(0, Math.min(width, x)), width, view)));
             props.setCursors({...props.cursors, time});
         } else if (levelTrace) {
             const values: [number, number] = [...props.cursors.level.values];
-            values[which === 'y0' ? 0 : 1] = yToValue(levelTrace.config, Math.max(0, Math.min(height, y)), height);
+            values[which === 'y0' ? 0 : 1] = yToValue(levelTrace.config, Math.max(0, Math.min(height, y)), height, view);
             props.setCursors({...props.cursors, level: {...props.cursors.level, values}});
         }
     };
+    // Values of all channels at the mouse position
+    let readout: React.ReactNode;
+    if (mouse && dragging !== 'pan' && props.traces.length > 0) {
+        const fromRight = Math.max(0, Math.round(xToSample(mouse.x, mouse.width, view)));
+        const x = sampleToX(fromRight, mouse.width, view);
+        const seconds = props.ticksPerSecond ? -fromRight / props.ticksPerSecond : undefined;
+        const rows = props.traces.map((trace) => ({trace, value: valueAt(trace, fromRight)}));
+        if (rows.some((row) => row.value !== undefined)) {
+            readout = <>
+                <div className={'tt-scope-hover-line'} style={{left: x}}/>
+                {rows.map(({trace, value}) => value !== undefined && <div
+                    key={trace.config.name}
+                    className={'tt-scope-hover-dot'}
+                    style={{background: trace.config.wavecolor, left: x, top: valueToY(trace.config, value, mouse.height, view)}}
+                />)}
+                <div className={'tt-scope-hover'} style={hoverPopupStyle(mouse.clientX, mouse.clientY, ref.current?.ownerDocument.defaultView || window)}>
+                    <div className={'tt-scope-hover-time'}>
+                        {seconds === undefined ? `${fromRight} samples ago` : `t = ${formatSeconds(seconds)}`}
+                    </div>
+                    {rows.map(({trace, value}) => <div className={'tt-scope-hover-row'} key={trace.config.name}>
+                        <span className={'tt-scope-stat-swatch'} style={{background: trace.config.wavecolor}}/>
+                        <span className={'tt-scope-hover-name'}>{trace.config.name}</span>
+                        <span style={{color: trace.config.wavecolor}}>{formatValue(value, trace.config.unit)}</span>
+                    </div>)}
+                </div>
+            </>;
+        }
+    }
     return <div
         ref={ref}
         className={'tt-scope-cursor-layer'}
-        style={{cursor: dragging ? (dragging.startsWith('x') ? 'ew-resize' : 'ns-resize') : hover}}
+        style={{cursor: dragging === 'pan' ? 'grabbing' :
+            dragging ? (dragging.startsWith('x') ? 'ew-resize' : 'ns-resize') : hover || 'crosshair'}}
+        title={'Wheel: zoom in time · Ctrl+wheel: zoom the levels · Shift+wheel or drag: scroll · ' +
+            'Double-click: back to the default scale'}
         onPointerDown={(ev) => {
+            if (ev.button !== 0) {
+                return;
+            }
             const p = position(ev);
             const which = grab(p.x, p.y, p.width, p.height);
-            if (which) {
-                setDragging(which);
+            setDragging(which || 'pan');
+            lastPan.current = {x: ev.clientX, y: ev.clientY};
+            try {
                 ref.current.setPointerCapture(ev.pointerId);
-                ev.preventDefault();
+            } catch (_) {
+                // No such pointer (any more): the drag still works while the mouse is over the picture
             }
+            ev.preventDefault();
         }}
         onPointerMove={(ev) => {
             const p = position(ev);
-            if (dragging) {
+            setMouse(p);
+            if (dragging === 'pan') {
+                const dx = ev.clientX - lastPan.current.x;
+                const dy = ev.clientY - lastPan.current.y;
+                lastPan.current = {x: ev.clientX, y: ev.clientY};
+                if (dx !== 0 || dy !== 0) {
+                    props.setView(panBy(view, dx, dy, p.width, p.height));
+                }
+            } else if (dragging) {
                 move(dragging, p.x, p.y, p.width, p.height);
             } else {
                 const which = grab(p.x, p.y, p.width, p.height);
@@ -237,12 +328,19 @@ export function CursorOverlay(props: {
             }
         }}
         onPointerUp={(ev) => {
-            if (dragging) {
+            setDragging(undefined);
+            if (ref.current.hasPointerCapture(ev.pointerId)) {
                 ref.current.releasePointerCapture(ev.pointerId);
-                setDragging(undefined);
             }
         }}
-    />;
+        onLostPointerCapture={() => setDragging(undefined)}
+        onPointerLeave={() => {
+            if (!dragging) {
+                setMouse(undefined);
+            }
+        }}
+        onDoubleClick={props.resetView}
+    >{readout}</div>;
 }
 
 function RangeButton(props: {value: MeasureRange, settings: MeasurementSettings, label: string, hint: string,
@@ -258,10 +356,10 @@ function RangeButton(props: {value: MeasureRange, settings: MeasurementSettings,
     </Hint>;
 }
 
-/** Cursor switches, cursor readouts and the measurement table (below the scope picture) */
+/** Cursor switches, cursor readouts and the measurements per channel (below the scope picture) */
 export function MeasurementPanel(props: {
     traces: OscilloscopeTrace[], cursors: CursorState, setCursors: (c: CursorState) => void,
-    settings: MeasurementSettings, screenSamples: number, ticksPerSecond: number | undefined,
+    settings: MeasurementSettings, screen: [number, number], ticksPerSecond: number | undefined,
     clearStats: () => void,
 }) {
     const {cursors, settings, traces} = props;
@@ -275,7 +373,8 @@ export function MeasurementPanel(props: {
     const toggleTime = () => props.setCursors({
         ...cursors,
         time: cursors.time ? undefined : [
-            Math.round(props.screenSamples * 2 / 3), Math.round(props.screenSamples / 3),
+            Math.round(props.screen[0] + (props.screen[1] - props.screen[0]) * 2 / 3),
+            Math.round(props.screen[0] + (props.screen[1] - props.screen[0]) / 3),
         ],
     });
     const setLevelChannel = (name: string | undefined) => {
@@ -369,24 +468,23 @@ export function MeasurementPanel(props: {
             </span>
         </div>
         {traces.length === 0 ? <span className={'tt-scope-stats-empty'}>No active channels</span> :
-            <div className={'tt-scope-measure-table-wrap'}><table className={'tt-scope-measure-table'}>
-                <caption>Measured {rangeLabel}</caption>
-                <thead><tr>
-                    <th/>
-                    {shownKinds.map((m) => <th key={m.kind} title={m.hint}>{m.label}</th>)}
-                </tr></thead>
-                <tbody>{traces.map((trace) => {
-                    const result = measure(trace, settings.range, cursors, props.screenSamples);
-                    return <tr key={trace.config.name}>
-                        <th>
+            <div className={'tt-scope-stats tt-scope-measure-cards'} aria-label={'Measured ' + rangeLabel}>
+                {traces.map((trace) => {
+                    const result = measure(trace, settings.range, cursors, props.screen);
+                    return <div className={'tt-scope-stat-card'} key={trace.config.name}>
+                        <div className={'tt-scope-stat-heading'}>
                             <span className={'tt-scope-stat-swatch'} style={{background: trace.config.wavecolor}}/>
-                            {trace.config.name}
-                        </th>
-                        {shownKinds.map((m) => <td key={m.kind} style={{color: trace.config.wavecolor}}>
-                            {formatValue(result?.[m.kind], trace.config.unit)}
-                        </td>)}
-                    </tr>;
-                })}</tbody>
-            </table></div>}
+                            <span className={'tt-scope-stat-name'}>{trace.config.name}</span>
+                            <span className={'tt-scope-stat-unit'}>{trace.config.unit}</span>
+                        </div>
+                        <div className={'tt-scope-stat-values'}>
+                            {shownKinds.map((m) => <span key={m.kind} title={m.hint + ', measured ' + rangeLabel}>
+                                <b>{m.label}</b>
+                                <span style={{color: trace.config.wavecolor}}>{formatValue(result?.[m.kind])}</span>
+                            </span>)}
+                        </div>
+                    </div>;
+                })}
+            </div>}
     </div>;
 }

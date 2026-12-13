@@ -1,5 +1,6 @@
 import {CanvasComponent} from "./CanvasComponent";
-import {CursorState, valueToY} from "./Measurements";
+import {CursorState} from "./Measurements";
+import {DEFAULT_VIEW, sampleToX, ScopeView, valueToY, xToSample} from "./ScopeView";
 import {cssColor, NUM_VERTICAL_DIVS, OscilloscopeTrace, TraceConfig} from "./Trace";
 
 const PIXELS_PER_HORIZONTAL_DIV = 100;
@@ -12,12 +13,15 @@ export interface TraceProps {
     level?: {config: TraceConfig, value: number};
     // Measurement cursors (Measurements.tsx)
     cursors?: CursorState;
-    // Called with the drawing width (= samples on the screen) when it changes
-    onWidth?: (width: number) => void;
+    // Zoom and scroll (ScopeView.ts); default: one sample per pixel, newest at the right edge
+    view?: ScopeView;
+    // Called with the drawing size when it changes
+    onSize?: (width: number, height: number) => void;
 }
 
 function drawCursors(ctx: CanvasRenderingContext2D, width: number, height: number, props: TraceProps) {
     const cursors = props.cursors;
+    const view = props.view || DEFAULT_VIEW;
     if (!cursors) {
         return;
     }
@@ -35,7 +39,10 @@ function drawCursors(ctx: CanvasRenderingContext2D, width: number, height: numbe
     if (cursors.time) {
         const color = cssColor('--tt-scope-cursor', cssColor('--tt-accent', '#ff7000'));
         cursors.time.forEach((fromRight, i) => {
-            const x = width - fromRight;
+            const x = sampleToX(fromRight, width, view);
+            if (x < 0 || x > width) {
+                return;
+            }
             ctx.strokeStyle = color;
             ctx.beginPath();
             ctx.moveTo(x, 0);
@@ -48,7 +55,7 @@ function drawCursors(ctx: CanvasRenderingContext2D, width: number, height: numbe
     if (levelTrace) {
         const color = levelTrace.config.wavecolor;
         cursors.level.values.forEach((value, i) => {
-            const y = valueToY(levelTrace.config, value, height);
+            const y = valueToY(levelTrace.config, value, height, view);
             ctx.strokeStyle = color;
             ctx.beginPath();
             ctx.moveTo(0, y);
@@ -61,12 +68,13 @@ function drawCursors(ctx: CanvasRenderingContext2D, width: number, height: numbe
 }
 
 function drawTriggerMarks(ctx: CanvasRenderingContext2D, width: number, height: number, props: TraceProps) {
+    const view = props.view || DEFAULT_VIEW;
     ctx.save();
     ctx.setLineDash([4, 4]);
     ctx.lineWidth = 1;
     if (props.level) {
         const {config, value} = props.level;
-        const y = height - (value - config.visualOffset) / config.perDiv * height / NUM_VERTICAL_DIVS;
+        const y = valueToY(config, value, height, view);
         ctx.strokeStyle = config.wavecolor;
         ctx.beginPath();
         ctx.moveTo(0, y);
@@ -74,7 +82,7 @@ function drawTriggerMarks(ctx: CanvasRenderingContext2D, width: number, height: 
         ctx.stroke();
     }
     if (props.markerFromRight !== undefined) {
-        const x = width - props.markerFromRight;
+        const x = sampleToX(props.markerFromRight, width, view);
         ctx.strokeStyle = cssColor('--tt-accent', '#ff7000');
         ctx.beginPath();
         ctx.moveTo(x, 0);
@@ -178,44 +186,87 @@ export function drawGrid(
 
 function drawTrace(
     config: TraceConfig, data: number[], ctx: CanvasRenderingContext2D, width: number, height: number,
+    view: ScopeView,
 ) {
     if (data.length === 0) {
         return;
     }
-
-    const dataOffset = width - (data.length - 1);
+    const newest = data.length - 1;
+    const y = (value: number) => valueToY(config, value, height, view);
     const path = () => {
         ctx.beginPath();
-        for (let x = width; x >= 0 && x >= dataOffset; --x) {
-            const valueDivs = (data[x - dataOffset] - config.visualOffset) / config.perDiv;
-            const valuePixels = valueDivs * height / NUM_VERTICAL_DIVS;
-            // Canvas coords have 0 at the top, so we need to invert here
-            const y = height - valuePixels;
-            if (x === width) {
-                ctx.moveTo(x, y);
+        let started = false;
+        const point = (x: number, value: number) => {
+            if (started) {
+                ctx.lineTo(x, y(value));
             } else {
-                ctx.lineTo(x, y);
+                ctx.moveTo(x, y(value));
+                started = true;
+            }
+        };
+        if (view.samplesPerPixel <= 1) {
+            // Zoomed in (or 1:1): a line through every sample, one past each edge so the line reaches it
+            const first = Math.max(0, Math.floor(view.panSamples) - 1);
+            const last = Math.min(newest, Math.ceil(xToSample(0, width, view)) + 1);
+            for (let fromRight = first; fromRight <= last; ++fromRight) {
+                point(sampleToX(fromRight, width, view), data[newest - fromRight]);
+            }
+        } else {
+            // Zoomed out: the lowest and highest sample of each pixel column, so short peaks still show
+            for (let x = width; x >= 0; --x) {
+                const from = Math.round(xToSample(x, width, view));
+                const to = Math.round(xToSample(x - 1, width, view)) - 1;
+                let min = Number.POSITIVE_INFINITY;
+                let max = Number.NEGATIVE_INFINITY;
+                for (let fromRight = from; fromRight <= Math.max(from, to); ++fromRight) {
+                    const index = newest - fromRight;
+                    if (index < 0) {
+                        break;
+                    }
+                    const v = data[index];
+                    min = Math.min(min, v);
+                    max = Math.max(max, v);
+                }
+                if (min > max) {
+                    break;
+                }
+                point(x, max);
+                if (min !== max) {
+                    point(x, min);
+                }
             }
         }
     };
 
     ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, width, height);
+    ctx.clip();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = config.wavecolor;
 
-    ctx.lineWidth = 2;
+    ctx.lineWidth = view.samplesPerPixel > 1 ? 1.5 : 2;
     path();
     ctx.stroke();
 
-    // Emphasize the newest sample with a small glowing endpoint.
-    const last = data[data.length - 1];
-    const lastValue = (last - config.visualOffset) / config.perDiv;
-    const lastY = height - lastValue * height / NUM_VERTICAL_DIVS;
-    ctx.fillStyle = config.wavecolor;
-    ctx.beginPath();
-    ctx.arc(width, lastY, 2.5, 0, Math.PI * 2);
-    ctx.fill();
+    if (view.samplesPerPixel < 1 / 4) {
+        // Far zoomed in: dots on the samples themselves
+        ctx.fillStyle = config.wavecolor;
+        const first = Math.max(0, Math.floor(view.panSamples));
+        const last = Math.min(newest, Math.ceil(xToSample(0, width, view)));
+        for (let fromRight = first; fromRight <= last; ++fromRight) {
+            ctx.beginPath();
+            ctx.arc(sampleToX(fromRight, width, view), y(data[newest - fromRight]), 2.5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    } else if (view.panSamples === 0) {
+        // Emphasize the newest sample with a small glowing endpoint.
+        ctx.fillStyle = config.wavecolor;
+        ctx.beginPath();
+        ctx.arc(width, y(data[newest]), 2.5, 0, Math.PI * 2);
+        ctx.fill();
+    }
     ctx.restore();
 }
 
@@ -231,11 +282,11 @@ export function Traces(props: TraceProps) {
             verticalLines.sort();
             drawGrid(ctx, width, height, verticalLines, horizontalLines, true);
             for (const trace of props.traces) {
-                drawTrace(trace.config, trace.data, ctx, width, height);
+                drawTrace(trace.config, trace.data, ctx, width, height, props.view || DEFAULT_VIEW);
             }
             drawTriggerMarks(ctx, width, height, props);
             drawCursors(ctx, width, height, props);
-            props.onWidth?.(width);
+            props.onSize?.(width, height);
         }}
         renderDeps={[props]}
     />;
