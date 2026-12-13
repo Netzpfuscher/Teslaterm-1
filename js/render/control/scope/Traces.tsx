@@ -29,6 +29,12 @@ function monoFont(size: number) {
     return `${size}px ${cssColor('--tt-font-mono', 'monospace') || 'monospace'}`;
 }
 
+// Size of a tag: height across the pointer, length of the pointer
+const TAG_HEIGHT = 13;
+const TAG_TIP = 5;
+// The channel tags' tip: just right of the left edge
+const CHANNEL_TAG_X = 20;
+
 /** A small tag with a pointer, as bench scopes mark levels and positions at the edge of the screen */
 function drawTag(
     ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string,
@@ -39,8 +45,8 @@ function drawTag(
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
     const w = Math.max(14, ctx.measureText(text).width + 6);
-    const h = 13;
-    const tip = 5;
+    const h = TAG_HEIGHT;
+    const tip = TAG_TIP;
     ctx.fillStyle = color;
     ctx.beginPath();
     if (pointing === 'right') {
@@ -206,9 +212,46 @@ function drawTriggerMarks(ctx: CanvasRenderingContext2D, width: number, height: 
     ctx.restore();
 }
 
-/** Where a channel's zero tag sits: at its zero, kept on the screen when zero is off it */
+/**
+ * A channel tag turned to point up or down, for a zero above or below the screen: the tip on the edge, and only as
+ * tall as the normal tag is high (the body is shortened to make room for the tip).
+ */
+function drawEdgeArrow(
+    ctx: CanvasRenderingContext2D, text: string, height: number, color: string, pointing: 'up' | 'down',
+) {
+    const cx = CHANNEL_TAG_X - (14 + TAG_TIP) / 2;
+    const half = TAG_HEIGHT / 2;
+    const tipY = pointing === 'up' ? 0 : height;
+    // From the tip into the screen
+    const into = pointing === 'up' ? 1 : -1;
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(cx, tipY);
+    ctx.lineTo(cx + half, tipY + into * TAG_TIP);
+    ctx.lineTo(cx + half, tipY + into * TAG_HEIGHT);
+    ctx.lineTo(cx - half, tipY + into * TAG_HEIGHT);
+    ctx.lineTo(cx - half, tipY + into * TAG_TIP);
+    ctx.closePath();
+    ctx.fill();
+    ctx.font = monoFont(9);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = cssColor('--tt-scope-bg', '#0f1012');
+    // Centred a little past the middle: the short body alone is too low for the digit, the tip's base still has room
+    ctx.fillText(text, cx, tipY + into * (TAG_HEIGHT / 2 + 0.5) + 0.5);
+    ctx.restore();
+}
+
+/** Where a channel's zero tag sits: at its zero, kept on the screen when zero is off it (then an arrow at the edge) */
 export function zeroTagY(config: TraceConfig, height: number) {
     return Math.max(7, Math.min(height - 7, valueToY(config, 0, height)));
+}
+
+/** 'up' / 'down' if a channel's zero is above / below the screen */
+function zeroOffScreen(config: TraceConfig, height: number): 'up' | 'down' | undefined {
+    const y = valueToY(config, 0, height);
+    return y < 0 ? 'up' : y > height ? 'down' : undefined;
 }
 
 export const ZERO_TAG_WIDTH = 26;
@@ -226,6 +269,10 @@ function drawChannelTags(ctx: CanvasRenderingContext2D, height: number, props: T
     const view = props.view || DEFAULT_VIEW;
     for (const trace of inDrawingOrder(props.traces, props.selected)) {
         const y = zeroTagY(trace.config, height);
+        const offScreen = zeroOffScreen(trace.config, height);
+        const draw = () => offScreen ?
+            drawEdgeArrow(ctx, channelLabel(trace.config), height, trace.config.wavecolor, offScreen) :
+            drawTag(ctx, channelLabel(trace.config), CHANNEL_TAG_X, y, trace.config.wavecolor, 'right');
         if (trace.config.name === props.selected) {
             // Outline: the same tag a little larger in the screen's text colour behind it
             ctx.save();
@@ -234,11 +281,11 @@ function drawChannelTags(ctx: CanvasRenderingContext2D, height: number, props: T
             for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
                 ctx.shadowOffsetX = dx * 1.5;
                 ctx.shadowOffsetY = dy * 1.5;
-                drawTag(ctx, channelLabel(trace.config), 20, y, trace.config.wavecolor, 'right');
+                draw();
             }
             ctx.restore();
         }
-        drawTag(ctx, channelLabel(trace.config), 20, y, trace.config.wavecolor, 'right');
+        draw();
     }
 }
 

@@ -328,7 +328,8 @@ export function CursorOverlay(props: {
         className={'tt-scope-cursor-layer'}
         style={{cursor: dragging === 'pan' ? 'grabbing' : dragging === 'zero' ? 'ns-resize' :
             dragging ? (dragging.startsWith('x') ? 'ew-resize' : 'ns-resize') : hover || 'crosshair'}}
-        title={'Click a trace or a zero tag (left edge): select that channel · Drag a zero tag: move that channel · ' +
+        title={'Click a trace or a zero tag (left edge; an arrow at the top or bottom when that channel\'s zero is ' +
+            'off the screen): select that channel · Drag a zero tag: move that channel · ' +
             'Wheel: zoom in time · Ctrl+wheel: zoom the selected channel · Drag: scroll in time (up/down: move the ' +
             'selected channel) · Shift+wheel: scroll · Double-click: back to the default scale'}
         onPointerDown={(ev) => {
