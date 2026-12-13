@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from "react";
 import {Hint} from "../../TTWidgets";
 import {NumericTelemetryMetadata} from "../../../common/TelemetryTypes";
-import {TraceConfig, traceLetter} from './Trace';
+import {channelLabel, TraceConfig} from './Trace';
 
 export interface ScopeSettingsProps {
     configs: TraceConfig[];
@@ -15,9 +15,11 @@ export interface ScopeSettingsProps {
     // Selected source name per channel index
     selected?: string[];
     onSelectSource?: (channel: number, sourceName: string) => any;
+    // 'bar': channel boxes in a row below the screen (bench scope style); 'list': a column next to it
+    variant?: 'bar' | 'list';
 }
 
-/** Channel list next to the plot: colour, letter, scale; click to show or hide a channel */
+/** Channel boxes: number tag in the channel's colour, name, scale and the newest value; click to show or hide */
 export function ScopeSettings(props: ScopeSettingsProps) {
     // Source picker (right-click a channel; registered telemetry only). `view`: the window it opened in (the scope can be
     // popped out)
@@ -41,8 +43,9 @@ export function ScopeSettings(props: ScopeSettingsProps) {
         };
     }, [menu]);
     const canPick = (props.sources?.length || 0) > 0 && !!props.onSelectSource;
-    return <aside className={'tt-scope-settings'}>
-        <div className={'tt-scope-settings-title'}>Channels</div>
+    const bar = props.variant === 'bar';
+    return <aside className={'tt-scope-settings' + (bar ? ' tt-scope-channel-bar' : '')}>
+        {!bar && <div className={'tt-scope-settings-title'}>Channels</div>}
         {props.configs.length === 0 && <div className={'tt-scope-empty'}>Waiting for traces…</div>}
         {props.configs.map((cfg) => {
             const hidden = props.hidden?.has(cfg.name);
@@ -51,10 +54,11 @@ export function ScopeSettings(props: ScopeSettingsProps) {
                 props.toggle ? (hidden ? 'Click to show this channel.' : 'Click to hide this channel.') : undefined,
                 canPick ? 'Right-click to choose which UD3 value it shows.' : undefined,
             ].filter((part) => part).join(' ');
-            return <Hint key={`${cfg.id}-${cfg.name}`} hint={hint || undefined} placement={'left'}>
+            return <Hint key={`${cfg.id}-${cfg.name}`} hint={hint || undefined} placement={bar ? 'top' : 'left'}>
                 <button
                     type={'button'}
                     className={'tt-scope-channel-card' + (hidden ? ' tt-scope-channel-hidden' : '')}
+                    style={{'--tt-channel-color': cfg.wavecolor} as React.CSSProperties}
                     aria-pressed={!hidden}
                     onClick={() => props.toggle?.(cfg.name)}
                     onContextMenu={(ev) => {
@@ -71,7 +75,7 @@ export function ScopeSettings(props: ScopeSettingsProps) {
                     }}
                 >
                     <span className={'tt-scope-channel-letter'} style={{background: cfg.wavecolor}}>
-                        {traceLetter(cfg.name)}
+                        {channelLabel(cfg)}
                     </span>
                     <span className={'tt-scope-channel-copy tt-grow'}>
                         <span className={'tt-scope-channel-name'}>{cfg.name}</span>
@@ -79,7 +83,7 @@ export function ScopeSettings(props: ScopeSettingsProps) {
                             {cfg.perDiv.toFixed(cfg.perDiv < 10 ? 2 : 0)} {cfg.unit}/div
                         </span>
                     </span>
-                    {latest !== undefined && <span className={'tt-mono'}>
+                    {latest !== undefined && <span className={'tt-mono tt-scope-channel-value'}>
                         {latest.toFixed(Math.abs(latest) >= 100 ? 0 : 1)} {cfg.unit}
                     </span>}
                 </button>

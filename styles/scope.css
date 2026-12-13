@@ -15,15 +15,24 @@
     background: var(--tt-scope-bg);
 }
 
-/* The picture keeps at least 140 px; in a smaller panel the scope scrolls */
-.tt-scope { height: 100%; grid-template-rows: auto minmax(140px, 1fr) auto; overflow-y: auto; }
+/* Bench scope layout (Rigol-like): status bar, memory strip, screen with the measurements on the right, channel boxes
+ * below. The screen keeps at least 160 px; in a smaller panel the scope scrolls. Everything inside is in dark mode
+ * (data-bs-theme on the element), like the screen of an instrument. */
+.tt-scope {
+    height: 100%;
+    grid-template-rows: auto auto minmax(160px, 1fr) auto;
+    gap: 6px;
+    padding: 8px;
+    overflow-y: auto;
+    container-type: inline-size;
+}
 .tt-fr-scope { gap: 8px; padding: 8px; grid-template-rows: minmax(0, 1fr) auto; }
 
 .tt-scope-toolbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    gap: 6px;
     min-width: 0;
     min-height: 30px;
 }
@@ -77,9 +86,9 @@
 
 .tt-scope-middle-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(170px, 200px);
+    grid-template-columns: minmax(0, 1fr) minmax(200px, 240px);
     grid-template-rows: 100%;
-    gap: 10px;
+    gap: 6px;
     min-width: 0;
     min-height: 0;
 }
@@ -89,8 +98,8 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    border: 1px solid var(--tt-scope-border);
-    border-radius: 8px;
+    border: 1px solid var(--tt-scope-border-strong);
+    border-radius: 2px;
     background: var(--tt-scope-plot);
 }
 
@@ -271,10 +280,6 @@
 [data-bs-theme="dark"] .tt-tabs-top .btn-close { filter: invert(1) grayscale(1); }
 .tt-tabs-top .btn-close:hover { opacity: 1; }
 
-@media (max-width: 980px) {
-    .tt-scope-middle-row { grid-template-columns: minmax(0, 1fr) 150px; }
-    .tt-scope-channel-count { display: none; }
-}
 
 /* Timebase and trigger readouts (scope/Trigger.tsx) */
 .tt-scope-readout {
@@ -401,3 +406,180 @@
 .tt-scope-hover-time { margin-bottom: 2px; color: var(--tt-scope-muted); }
 .tt-scope-hover-row { display: flex; align-items: center; gap: 6px; }
 .tt-scope-hover-name { flex: 1; color: var(--tt-scope-muted); }
+
+/* ── Bench scope parts ─────────────────────────────────────────────────── */
+
+/* Status boxes in the top bar: a tag (H, T, M) and a value */
+.tt-scope-box {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 8px 0 0;
+    overflow: hidden;
+    border: 1px solid var(--tt-scope-border-strong);
+    border-radius: 3px;
+    color: var(--tt-scope-text);
+    background: var(--tt-scope-panel);
+    font-family: var(--tt-font-mono);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+button.tt-scope-box { padding: 0 8px; cursor: pointer; }
+button.tt-scope-box:hover { border-color: var(--tt-scope-muted); }
+.tt-scope-box-on { border-color: var(--tt-accent); }
+
+.tt-scope-box-tag {
+    display: inline-flex;
+    align-self: stretch;
+    align-items: center;
+    padding: 0 6px;
+    color: var(--tt-scope-text);
+    background: var(--tt-scope-border-strong);
+    font-family: var(--tt-font-mono);
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.tt-scope-box-tag-trigger { color: var(--tt-scope-bg); background: var(--tt-accent); cursor: help; }
+.tt-scope-box-value { font-weight: 600; }
+.tt-scope-box-sub { color: var(--tt-scope-muted); font-size: 11px; }
+
+.tt-scope-box-btn {
+    display: inline-flex;
+    align-self: stretch;
+    align-items: center;
+    padding: 0 7px;
+    border: 0;
+    color: var(--tt-scope-text);
+    background: transparent;
+    font-family: var(--tt-font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.tt-scope-box-btn:hover:not(:disabled) { background: var(--tt-scope-border-strong); }
+.tt-scope-box-btn:disabled { cursor: not-allowed; opacity: 0.45; }
+
+/* Trigger box: source, edge, level, SINGLE */
+.tt-scope-box.tt-scope-trigger { flex-wrap: nowrap; gap: 2px; padding-right: 0; }
+.tt-scope-single { border-left: 1px solid var(--tt-scope-border-strong); }
+.tt-scope-single-on { color: var(--tt-scope-bg); background: var(--tt-scope-wait); }
+.tt-scope-single-on:hover:not(:disabled) { background: var(--tt-scope-wait); filter: brightness(1.1); }
+
+.tt-scope-box .form-select.tt-scope-select,
+.tt-scope-box .form-control.tt-scope-level {
+    min-height: 0;
+    height: 22px;
+    border: 0;
+    background-color: transparent;
+    box-shadow: none;
+    font-family: var(--tt-font-mono);
+    font-size: 12px;
+}
+
+.tt-scope-box .form-select.tt-scope-select { width: auto; max-width: 140px; padding: 0 24px 0 4px; background-position: right 4px center; }
+.tt-scope-level-wrap { display: inline-flex; align-items: center; padding-right: 4px; border-radius: 2px; background: var(--tt-scope-bg); }
+.tt-scope-box .form-control.tt-scope-level { width: 58px; padding: 0 4px; text-align: right; }
+.tt-scope-level-unit { color: var(--tt-scope-muted); font-size: 11px; }
+
+/* RUN / STOP status: green running, red stopped, orange waiting for the trigger */
+.tt-scope-runstop {
+    flex: 0 0 auto;
+    min-width: 54px;
+    height: 26px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 3px;
+    color: var(--tt-scope-bg);
+    font-family: var(--tt-font-mono);
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    cursor: pointer;
+}
+
+.tt-scope-runstop:hover { filter: brightness(1.12); }
+.tt-scope-runstop-run, .tt-scope-runstop-triggered { background: var(--tt-scope-live); }
+.tt-scope-runstop-stop { background: var(--tt-scope-stop); }
+.tt-scope-runstop-wait { background: var(--tt-scope-wait); }
+
+/* Memory overview strip */
+.tt-scope-memory { display: flex; align-items: stretch; gap: 6px; min-width: 0; height: 28px; }
+
+.tt-scope-memory-label {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+    padding-right: 8px;
+    overflow: hidden;
+    border: 1px solid var(--tt-scope-border-strong);
+    border-radius: 3px;
+    background: var(--tt-scope-panel);
+    font-size: 12px;
+    cursor: help;
+}
+
+.tt-scope-memory-strip {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid var(--tt-scope-border-strong);
+    border-radius: 2px;
+    background: var(--tt-scope-plot);
+    cursor: pointer;
+    touch-action: none;
+}
+
+/* Measurements on the right of the screen */
+.tt-scope-middle-row > .tt-scope-measure {
+    min-height: 0;
+    padding: 6px;
+    overflow-y: auto;
+    border: 1px solid var(--tt-scope-border-strong);
+    border-radius: 2px;
+    background: var(--tt-scope-panel);
+}
+
+.tt-scope-middle-row .tt-scope-measure-range { flex-wrap: wrap; margin-left: 0; }
+.tt-scope-middle-row .tt-scope-stats.tt-scope-measure-cards { grid-template-columns: 100%; max-height: none; overflow: visible; }
+.tt-scope-middle-row .tt-scope-stat-card { padding: 5px 8px; border-color: var(--tt-scope-border-strong); border-radius: 3px; background: var(--tt-scope-bg); }
+
+/* Channel boxes below the screen */
+.tt-scope-channel-bar { flex-direction: row; flex-wrap: wrap; gap: 6px; overflow: visible; }
+
+.tt-scope-channel-bar .tt-scope-channel-card {
+    flex: 0 1 220px;
+    gap: 8px;
+    min-width: 150px;
+    padding: 3px 10px 3px 0;
+    overflow: hidden;
+    border-color: var(--tt-channel-color, var(--tt-scope-border-strong));
+    border-radius: 3px;
+    background: var(--tt-scope-panel);
+}
+
+.tt-scope-channel-bar .tt-scope-channel-letter {
+    align-self: stretch;
+    width: 24px;
+    height: auto;
+    margin: -3px 0;
+    border-radius: 0;
+    font-family: var(--tt-font-mono);
+    font-size: 13px;
+}
+
+.tt-scope-channel-bar .tt-scope-channel-hidden { border-color: var(--tt-scope-border); background: transparent; }
+.tt-scope-channel-value { flex: 0 0 auto; font-size: 12px; }
+
+/* Narrow scope: the measurements go below the screen */
+@container (max-width: 720px) {
+    .tt-scope-middle-row { grid-template-columns: 100%; grid-template-rows: minmax(160px, 1fr) auto; }
+    .tt-scope-middle-row > .tt-scope-measure { max-height: 160px; }
+    .tt-scope-middle-row .tt-scope-stats.tt-scope-measure-cards { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+    .tt-scope-box-sub { display: none; }
+}

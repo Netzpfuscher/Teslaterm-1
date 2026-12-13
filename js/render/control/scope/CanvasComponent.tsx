@@ -1,13 +1,17 @@
 import React, {useEffect, useRef} from "react";
 
 export interface CanvasProps {
+    // Draws in CSS pixels; the canvas itself has the screen's pixel density, so lines stay sharp
     render: (ctx: CanvasRenderingContext2D, width: number, height: number) => void;
     renderDeps: React.DependencyList;
 }
 
 export function CanvasComponent(props: CanvasProps) {
-    const canvasRef: React.RefObject<HTMLCanvasElement> = useRef();
-    const divRef: React.RefObject<HTMLDivElement> = useRef();
+    const canvasRef = useRef<HTMLCanvasElement>();
+    const divRef = useRef<HTMLDivElement>();
+    // The resize observer draws with the newest props
+    const latest = useRef(props);
+    latest.current = props;
     const refresh = () => {
         const canvas = canvasRef.current;
         const div = divRef.current;
@@ -15,22 +19,28 @@ export function CanvasComponent(props: CanvasProps) {
         if (!canvas || !div || !ctx) {
             return;
         }
-        canvas.height = div.offsetHeight;
-        canvas.width = div.offsetWidth;
-        // Let the CSS panel provide the scope background; clearing also avoids
-        // stale pixels when the canvas is resized or a trace disappears.
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const width = div.offsetWidth;
+        const height = div.offsetHeight;
+        // The canvas may be in a popped-out window with another pixel density
+        const ratio = (div.ownerDocument.defaultView || window).devicePixelRatio || 1;
+        canvas.width = Math.round(width * ratio);
+        canvas.height = Math.round(height * ratio);
+        canvas.style.width = width + 'px';
+        canvas.style.height = height + 'px';
+        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+        // The CSS panel provides the background; clearing also avoids stale pixels after a resize
+        ctx.clearRect(0, 0, width, height);
         ctx.imageSmoothingEnabled = true;
-        props.render(ctx, canvas.width, canvas.height);
+        latest.current.render(ctx, width, height);
     };
-    useEffect(refresh, [props.renderDeps]);
-    const resizeObserver: ResizeObserver = new ResizeObserver(refresh);
+    useEffect(refresh, props.renderDeps);
     useEffect(() => {
         const div = divRef.current;
-        resizeObserver.observe(div);
-        return () => resizeObserver.unobserve(div);
+        const observer = new ResizeObserver(refresh);
+        observer.observe(div);
+        return () => observer.disconnect();
     }, []);
-    return <div ref={divRef} style={{width: '100%', height: '100%'}}>
+    return <div ref={divRef} style={{height: '100%', overflow: 'hidden', width: '100%'}}>
         <canvas ref={canvasRef} className={'tt-canvas'}/>
     </div>;
 }

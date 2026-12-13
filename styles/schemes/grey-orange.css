@@ -102,11 +102,16 @@
     --tt-scope-live: #5be37d;
     --tt-scope-live-bg: #12351f;
     --tt-scope-idle-bg: #2a2c30;
+    /* RUN / STOP status of the scope (running uses --tt-scope-live) */
+    --tt-scope-stop: #ff4d4d;
+    --tt-scope-wait: #ff9f1a;
     /* Channel colours: Voltage, Temperature, Primary current, Power, then further channels in order */
-    --tt-scope-v: #ffb020;
-    --tt-scope-t: #ff5c7a;
-    --tt-scope-i: #2ec4ff;
-    --tt-scope-p: #5be37d;
+    /* Channel colours by slot, as on a bench scope: CH1 yellow, CH2 cyan, CH3 magenta, CH4 blue (the names are those of
+       the UD3's default channels in these slots: Voltage, Temp1, Primary, Power) */
+    --tt-scope-v: #f5d424;
+    --tt-scope-t: #2fd8ee;
+    --tt-scope-i: #e861e8;
+    --tt-scope-p: #4f8fff;
     --tt-scope-5: #c084fc;
     --tt-scope-6: #22d3ee;
     --tt-scope-7: #f472b6;

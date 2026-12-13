@@ -5,7 +5,8 @@ import {Hint, Icon} from "../../TTWidgets";
 import {
     panBy, sampleToX, ScopeView, valueToY, xToSample, yToValue, zoomLevel, zoomTime,
 } from "./ScopeView";
-import {NUM_VERTICAL_DIVS, OscilloscopeTrace} from "./Trace";
+import {BLOCK} from "./ScopeMemory";
+import {Measured, measuredFrom, NUM_VERTICAL_DIVS, OscilloscopeTrace} from "./Trace";
 
 /*
  * Scope measurements and cursors. Positions in time are counted in samples from the newest sample (ScopeView.ts maps
@@ -45,66 +46,27 @@ const RANGE_STORAGE = 'tt-scope-measure-range';
 // How close (pixels) the mouse has to be to grab a cursor
 const GRAB_DISTANCE = 7;
 
-export interface Measured {
-    mean: number;
-    min: number;
-    max: number;
-    pp: number;
-    rms: number;
+export interface MeasuredValues extends Measured {
     x1?: number;
     x2?: number;
     delta?: number;
 }
 
-/** Index in trace.data of the sample this many samples from the right edge, undefined if there is none */
-function sampleIndex(trace: OscilloscopeTrace, fromRight: number) {
-    const index = trace.data.length - 1 - Math.round(fromRight);
-    return index >= 0 && index < trace.data.length ? index : undefined;
-}
-
 export function valueAt(trace: OscilloscopeTrace, fromRight: number) {
-    const index = sampleIndex(trace, fromRight);
-    return index === undefined ? undefined : trace.data[index];
-}
-
-/** Measurements of the samples between two positions (samples from the right edge, both included) */
-function measureSpan(trace: OscilloscopeTrace, fromRightA: number, fromRightB: number): Measured | undefined {
-    const newest = Math.max(0, Math.round(Math.min(fromRightA, fromRightB)));
-    const oldest = Math.round(Math.max(fromRightA, fromRightB));
-    const last = trace.data.length - 1 - newest;
-    const first = Math.max(0, trace.data.length - 1 - oldest);
-    if (last < first) {
-        return undefined;
-    }
-    let min = Number.POSITIVE_INFINITY;
-    let max = Number.NEGATIVE_INFINITY;
-    let sum = 0;
-    let squares = 0;
-    for (let i = first; i <= last; ++i) {
-        const v = trace.data[i];
-        min = Math.min(min, v);
-        max = Math.max(max, v);
-        sum += v;
-        squares += v * v;
-    }
-    const n = last - first + 1;
-    return {max, mean: sum / n, min, pp: max - min, rms: Math.sqrt(squares / n)};
+    return trace.valueFromRight(fromRight);
 }
 
 /** screen: the oldest and the newest sample on the screen, in samples from the newest sample */
 export function measure(
     trace: OscilloscopeTrace, range: MeasureRange, cursors: CursorState, screen: [number, number],
-): Measured | undefined {
-    let result: Measured | undefined;
+): MeasuredValues | undefined {
+    let result: MeasuredValues | undefined;
     if (range === 'reset') {
-        const stats = trace.stats;
-        result = stats.samples > 0 ? {
-            max: stats.max, mean: stats.mean, min: stats.min, pp: stats.max - stats.min, rms: stats.rms,
-        } : undefined;
+        result = measuredFrom(trace.memory.statsSinceReset());
     } else if (range === 'cursors' && cursors.time) {
-        result = measureSpan(trace, cursors.time[0], cursors.time[1]);
+        result = measuredFrom(trace.spanFromRight(cursors.time[0], cursors.time[1]));
     } else {
-        result = measureSpan(trace, screen[0], screen[1]);
+        result = measuredFrom(trace.spanFromRight(screen[0], screen[1]));
     }
     if (result && cursors.time) {
         const x1 = valueAt(trace, cursors.time[0]);
@@ -114,20 +76,36 @@ export function measure(
     return result;
 }
 
-export function formatValue(value: number | undefined, unit?: string) {
+/** approximate: measured from min/max blocks (older than the full-resolution memory), shown with "≈" */
+export function formatValue(value: number | undefined, unit?: string, approximate?: boolean) {
     if (value === undefined || !Number.isFinite(value)) {
         return '—';
     }
     const magnitude = Math.abs(value);
-    const text = magnitude >= 1000 ? value.toFixed(0) : magnitude >= 100 ? value.toFixed(1) : value.toFixed(2);
+    const text = (approximate ? '≈' : '') +
+        (magnitude >= 1000 ? value.toFixed(0) : magnitude >= 100 ? value.toFixed(1) : value.toFixed(2));
     return unit ? `${text} ${unit}` : text;
 }
 
+/** A time: ms below a second, s below a minute, then m:ss.s (h:mm:ss from an hour on; the memory holds hours) */
 export function formatSeconds(seconds: number | undefined) {
     if (seconds === undefined || !Number.isFinite(seconds)) {
         return '—';
     }
-    return Math.abs(seconds) >= 1 ? `${seconds.toFixed(2)} s` : `${(seconds * 1000).toFixed(0)} ms`;
+    const magnitude = Math.abs(seconds);
+    if (magnitude < 1) {
+        return `${(seconds * 1000).toFixed(0)} ms`;
+    }
+    if (magnitude < 60) {
+        return `${seconds.toFixed(2)} s`;
+    }
+    const sign = seconds < 0 ? '-' : '';
+    const h = Math.floor(magnitude / 3600);
+    const m = Math.floor(magnitude / 60) % 60;
+    const rest = magnitude % 60;
+    const two = (n: number) => String(n).padStart(2, '0');
+    return h > 0 ? `${sign}${h}:${two(m)}:${two(Math.floor(rest))}` :
+        `${sign}${m}:${rest < 10 ? '0' : ''}${rest.toFixed(1)}`;
 }
 
 function formatFrequency(hz: number | undefined) {
@@ -189,6 +167,8 @@ function hoverPopupStyle(clientX: number, clientY: number, view: Window): React.
 export function CursorOverlay(props: {
     cursors: CursorState, setCursors: (c: CursorState) => void, traces: OscilloscopeTrace[],
     view: ScopeView, setView: (v: ScopeView) => void, resetView: () => void, ticksPerSecond: number | undefined,
+    // Samples in the memory: how far the picture can be zoomed out and scrolled back
+    history: number,
 }) {
     const ref = useRef<HTMLDivElement>(null);
     const [dragging, setDragging] = useState<CursorHandle | 'pan'>();
@@ -215,11 +195,13 @@ export function CursorOverlay(props: {
             const current = latest.current.view;
             if (ev.shiftKey) {
                 // Scroll in time; up/away: back in time
-                latest.current.setView(panBy(current, -steps * rect.width / 10, 0, rect.width, rect.height));
+                latest.current.setView(panBy(current, -steps * rect.width / 10, 0, rect.width, rect.height,
+                    latest.current.history));
             } else if (ev.ctrlKey || ev.altKey) {
-                latest.current.setView(zoomLevel(current, Math.pow(1.25, -steps), y, rect.width, rect.height));
+                latest.current.setView(zoomLevel(current, Math.pow(1.25, -steps), y, rect.width, rect.height,
+                    latest.current.history));
             } else {
-                latest.current.setView(zoomTime(current, Math.pow(1.25, steps), x, rect.width));
+                latest.current.setView(zoomTime(current, Math.pow(1.25, steps), x, rect.width, latest.current.history));
             }
         };
         element.addEventListener('wheel', onWheel, {passive: false});
@@ -266,7 +248,9 @@ export function CursorOverlay(props: {
         const fromRight = Math.max(0, Math.round(xToSample(mouse.x, mouse.width, view)));
         const x = sampleToX(fromRight, mouse.width, view);
         const seconds = props.ticksPerSecond ? -fromRight / props.ticksPerSecond : undefined;
-        const rows = props.traces.map((trace) => ({trace, value: valueAt(trace, fromRight)}));
+        const rows = props.traces.map((trace) => ({
+            exact: trace.isExactFromRight(fromRight), trace, value: valueAt(trace, fromRight),
+        }));
         if (rows.some((row) => row.value !== undefined)) {
             readout = <>
                 <div className={'tt-scope-hover-line'} style={{left: x}}/>
@@ -279,11 +263,16 @@ export function CursorOverlay(props: {
                     <div className={'tt-scope-hover-time'}>
                         {seconds === undefined ? `${fromRight} samples ago` : `t = ${formatSeconds(seconds)}`}
                     </div>
-                    {rows.map(({trace, value}) => <div className={'tt-scope-hover-row'} key={trace.config.name}>
+                    {rows.map(({trace, value, exact}) => <div className={'tt-scope-hover-row'} key={trace.config.name}>
                         <span className={'tt-scope-stat-swatch'} style={{background: trace.config.wavecolor}}/>
                         <span className={'tt-scope-hover-name'}>{trace.config.name}</span>
-                        <span style={{color: trace.config.wavecolor}}>{formatValue(value, trace.config.unit)}</span>
+                        <span style={{color: trace.config.wavecolor}}>
+                            {formatValue(value, trace.config.unit, !exact)}
+                        </span>
                     </div>)}
+                    {rows.some((row) => row.value !== undefined && !row.exact) && <div className={'tt-scope-hover-time'}>
+                        ≈ older than the full-resolution memory: mean of {BLOCK} samples
+                    </div>}
                 </div>
             </>;
         }
@@ -318,7 +307,7 @@ export function CursorOverlay(props: {
                 const dy = ev.clientY - lastPan.current.y;
                 lastPan.current = {x: ev.clientX, y: ev.clientY};
                 if (dx !== 0 || dy !== 0) {
-                    props.setView(panBy(view, dx, dy, p.width, p.height));
+                    props.setView(panBy(view, dx, dy, p.width, p.height, props.history));
                 }
             } else if (dragging) {
                 move(dragging, p.x, p.y, p.width, p.height);
@@ -480,7 +469,10 @@ export function MeasurementPanel(props: {
                         <div className={'tt-scope-stat-values'}>
                             {shownKinds.map((m) => <span key={m.kind} title={m.hint + ', measured ' + rangeLabel}>
                                 <b>{m.label}</b>
-                                <span style={{color: trace.config.wavecolor}}>{formatValue(result?.[m.kind])}</span>
+                                <span style={{color: trace.config.wavecolor}}>
+                                    {formatValue(result?.[m.kind], undefined, result && !result.exact &&
+                                        !(m.kind === 'min' || m.kind === 'max' || m.kind === 'pp'))}
+                                </span>
                             </span>)}
                         </div>
                     </div>;

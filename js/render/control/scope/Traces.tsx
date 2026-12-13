@@ -1,15 +1,19 @@
 import {CanvasComponent} from "./CanvasComponent";
 import {CursorState} from "./Measurements";
 import {DEFAULT_VIEW, sampleToX, ScopeView, valueToY, xToSample} from "./ScopeView";
-import {cssColor, NUM_VERTICAL_DIVS, OscilloscopeTrace, TraceConfig} from "./Trace";
+import {channelLabel, cssColor, NUM_HORIZONTAL_DIVS, NUM_VERTICAL_DIVS, OscilloscopeTrace, TraceConfig} from "./Trace";
 
-const PIXELS_PER_HORIZONTAL_DIV = 100;
+/*
+ * The scope screen: graticule (10 x 8 divisions, dotted, with a ticked centre cross), the traces from the sample memory,
+ * and the markers at the edges as on a bench scope: each channel's zero level as a numbered tag on the left, the
+ * trigger level as a "T" tag on the right and the trigger point as a "T" at the top.
+ */
 
 export interface TraceProps {
     traces: OscilloscopeTrace[];
-    // Trigger point of a held picture, in samples (pixels) from the right edge
+    // Trigger point, in samples from the newest sample
     markerFromRight?: number;
-    // Trigger level, drawn as a dashed line in the channel's colour
+    // Trigger level, drawn as a dashed line in the channel's colour with a tag on the right edge
     level?: {config: TraceConfig, value: number};
     // Measurement cursors (Measurements.tsx)
     cursors?: CursorState;
@@ -17,6 +21,109 @@ export interface TraceProps {
     view?: ScopeView;
     // Called with the drawing size when it changes
     onSize?: (width: number, height: number) => void;
+}
+
+function monoFont(size: number) {
+    return `${size}px ${cssColor('--tt-font-mono', 'monospace') || 'monospace'}`;
+}
+
+/** A small tag with a pointer, as bench scopes mark levels and positions at the edge of the screen */
+function drawTag(
+    ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string,
+    pointing: 'left' | 'right' | 'down',
+) {
+    ctx.save();
+    ctx.font = monoFont(10);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    const w = Math.max(14, ctx.measureText(text).width + 6);
+    const h = 13;
+    const tip = 5;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    if (pointing === 'right') {
+        // Body left of x, tip at x
+        ctx.moveTo(x - w - tip, y - h / 2);
+        ctx.lineTo(x - tip, y - h / 2);
+        ctx.lineTo(x, y);
+        ctx.lineTo(x - tip, y + h / 2);
+        ctx.lineTo(x - w - tip, y + h / 2);
+    } else if (pointing === 'left') {
+        ctx.moveTo(x + w + tip, y - h / 2);
+        ctx.lineTo(x + tip, y - h / 2);
+        ctx.lineTo(x, y);
+        ctx.lineTo(x + tip, y + h / 2);
+        ctx.lineTo(x + w + tip, y + h / 2);
+    } else {
+        // Body above y, tip at y
+        ctx.moveTo(x - w / 2, y - h - tip);
+        ctx.lineTo(x + w / 2, y - h - tip);
+        ctx.lineTo(x + w / 2, y - tip);
+        ctx.lineTo(x, y);
+        ctx.lineTo(x - w / 2, y - tip);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = cssColor('--tt-scope-bg', '#0f1012');
+    const cx = pointing === 'right' ? x - tip - w / 2 : pointing === 'left' ? x + tip + w / 2 : x;
+    const cy = pointing === 'down' ? y - tip - h / 2 : y;
+    ctx.fillText(text, cx, cy + 0.5);
+    ctx.restore();
+}
+
+function drawGraticule(ctx: CanvasRenderingContext2D, width: number, height: number) {
+    const divX = width / NUM_HORIZONTAL_DIVS;
+    const divY = height / NUM_VERTICAL_DIVS;
+    const px = (v: number) => Math.round(v) + 0.5;
+    ctx.save();
+    ctx.lineWidth = 1;
+    // Dotted division lines
+    ctx.strokeStyle = cssColor('--tt-scope-border-strong', '#3a3f47');
+    ctx.setLineDash([1, 3]);
+    ctx.beginPath();
+    for (let i = 1; i < NUM_HORIZONTAL_DIVS; ++i) {
+        ctx.moveTo(px(i * divX), 0);
+        ctx.lineTo(px(i * divX), height);
+    }
+    for (let i = 1; i < NUM_VERTICAL_DIVS; ++i) {
+        ctx.moveTo(0, px(i * divY));
+        ctx.lineTo(width, px(i * divY));
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Centre cross with ticks every fifth of a division
+    ctx.strokeStyle = cssColor('--tt-scope-muted', '#a3a3a3');
+    ctx.globalAlpha = 0.45;
+    const cx = px(width / 2);
+    const cy = px(height / 2);
+    ctx.beginPath();
+    ctx.moveTo(0, cy);
+    ctx.lineTo(width, cy);
+    ctx.moveTo(cx, 0);
+    ctx.lineTo(cx, height);
+    for (let i = 1; i < NUM_HORIZONTAL_DIVS * 5; ++i) {
+        const x = px(i * divX / 5);
+        const len = i % 5 === 0 ? 5 : 3;
+        ctx.moveTo(x, cy - len);
+        ctx.lineTo(x, cy + len);
+        // Ticks along the top and bottom edges
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, len);
+        ctx.moveTo(x, height);
+        ctx.lineTo(x, height - len);
+    }
+    for (let i = 1; i < NUM_VERTICAL_DIVS * 5; ++i) {
+        const y = px(i * divY / 5);
+        const len = i % 5 === 0 ? 5 : 3;
+        ctx.moveTo(cx - len, y);
+        ctx.lineTo(cx + len, y);
+        ctx.moveTo(0, y);
+        ctx.lineTo(len, y);
+        ctx.moveTo(width, y);
+        ctx.lineTo(width - len, y);
+    }
+    ctx.stroke();
+    ctx.restore();
 }
 
 function drawCursors(ctx: CanvasRenderingContext2D, width: number, height: number, props: TraceProps) {
@@ -28,7 +135,7 @@ function drawCursors(ctx: CanvasRenderingContext2D, width: number, height: numbe
     ctx.save();
     ctx.lineWidth = 1;
     ctx.setLineDash([6, 3]);
-    ctx.font = '11px ' + (cssColor('--tt-font-mono', 'monospace') || 'monospace');
+    ctx.font = monoFont(11);
     const label = (text: string, x: number, y: number, color: string) => {
         const w = ctx.measureText(text).width + 6;
         ctx.fillStyle = cssColor('--tt-scope-panel', '#111318');
@@ -48,7 +155,7 @@ function drawCursors(ctx: CanvasRenderingContext2D, width: number, height: numbe
             ctx.moveTo(x, 0);
             ctx.lineTo(x, height);
             ctx.stroke();
-            label('X' + (i + 1), Math.min(x + 2, width - 26), 14, color);
+            label('X' + (i + 1), Math.min(x + 2, width - 26), 30, color);
         });
     }
     const levelTrace = cursors.level && props.traces.find((t) => t.config.name === cursors.level.channel);
@@ -61,7 +168,7 @@ function drawCursors(ctx: CanvasRenderingContext2D, width: number, height: numbe
             ctx.moveTo(0, y);
             ctx.lineTo(width, y);
             ctx.stroke();
-            label('Y' + (i + 1), 4, Math.max(13, Math.min(height - 3, y - 3)), color);
+            label('Y' + (i + 1), 26, Math.max(13, Math.min(height - 3, y - 3)), color);
         });
     }
     ctx.restore();
@@ -69,6 +176,7 @@ function drawCursors(ctx: CanvasRenderingContext2D, width: number, height: numbe
 
 function drawTriggerMarks(ctx: CanvasRenderingContext2D, width: number, height: number, props: TraceProps) {
     const view = props.view || DEFAULT_VIEW;
+    const accent = cssColor('--tt-accent', '#ff7000');
     ctx.save();
     ctx.setLineDash([4, 4]);
     ctx.lineWidth = 1;
@@ -80,16 +188,39 @@ function drawTriggerMarks(ctx: CanvasRenderingContext2D, width: number, height: 
         ctx.moveTo(0, y);
         ctx.lineTo(width, y);
         ctx.stroke();
+        drawTag(ctx, 'T', width - 1, Math.max(7, Math.min(height - 7, y)), accent, 'left');
     }
     if (props.markerFromRight !== undefined) {
         const x = sampleToX(props.markerFromRight, width, view);
-        ctx.strokeStyle = cssColor('--tt-accent', '#ff7000');
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, height);
-        ctx.stroke();
+        if (x >= 0 && x <= width) {
+            ctx.strokeStyle = accent;
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, height);
+            ctx.stroke();
+        }
+        drawTag(ctx, 'T', Math.max(10, Math.min(width - 10, x)), 19, accent, 'down');
     }
     ctx.restore();
+}
+
+/** Each channel's zero (or its lowest level, when zero is off its range) as a numbered tag at the left edge */
+function drawChannelTags(ctx: CanvasRenderingContext2D, height: number, props: TraceProps) {
+    const view = props.view || DEFAULT_VIEW;
+    const tags = props.traces.map((trace) => {
+        const zero = valueToY(trace.config, 0, height, view);
+        return {color: trace.config.wavecolor, text: channelLabel(trace.config), y: Math.max(7, Math.min(height - 7, zero))};
+    }).sort((a, b) => a.y - b.y);
+    // Tags at the same level would hide each other: stack them
+    for (let i = 1; i < tags.length; ++i) {
+        if (tags[i].y - tags[i - 1].y < 14) {
+            tags[i].y = tags[i - 1].y + 14;
+        }
+    }
+    const overflow = tags.length > 0 ? tags[tags.length - 1].y - (height - 7) : 0;
+    tags.forEach((tag) => {
+        drawTag(ctx, tag.text, 20, overflow > 0 ? tag.y - overflow : tag.y, tag.color, 'right');
+    });
 }
 
 export type Interval = [number, number];
@@ -184,60 +315,17 @@ export function drawGrid(
     ctx.restore();
 }
 
-function drawTrace(
-    config: TraceConfig, data: number[], ctx: CanvasRenderingContext2D, width: number, height: number,
-    view: ScopeView,
-) {
-    if (data.length === 0) {
+function drawTrace(trace: OscilloscopeTrace, ctx: CanvasRenderingContext2D, width: number, height: number,
+    view: ScopeView) {
+    const history = trace.history;
+    if (history === 0) {
         return;
     }
-    const newest = data.length - 1;
+    const config = trace.config;
     const y = (value: number) => valueToY(config, value, height, view);
-    const path = () => {
-        ctx.beginPath();
-        let started = false;
-        const point = (x: number, value: number) => {
-            if (started) {
-                ctx.lineTo(x, y(value));
-            } else {
-                ctx.moveTo(x, y(value));
-                started = true;
-            }
-        };
-        if (view.samplesPerPixel <= 1) {
-            // Zoomed in (or 1:1): a line through every sample, one past each edge so the line reaches it
-            const first = Math.max(0, Math.floor(view.panSamples) - 1);
-            const last = Math.min(newest, Math.ceil(xToSample(0, width, view)) + 1);
-            for (let fromRight = first; fromRight <= last; ++fromRight) {
-                point(sampleToX(fromRight, width, view), data[newest - fromRight]);
-            }
-        } else {
-            // Zoomed out: the lowest and highest sample of each pixel column, so short peaks still show
-            for (let x = width; x >= 0; --x) {
-                const from = Math.round(xToSample(x, width, view));
-                const to = Math.round(xToSample(x - 1, width, view)) - 1;
-                let min = Number.POSITIVE_INFINITY;
-                let max = Number.NEGATIVE_INFINITY;
-                for (let fromRight = from; fromRight <= Math.max(from, to); ++fromRight) {
-                    const index = newest - fromRight;
-                    if (index < 0) {
-                        break;
-                    }
-                    const v = data[index];
-                    min = Math.min(min, v);
-                    max = Math.max(max, v);
-                }
-                if (min > max) {
-                    break;
-                }
-                point(x, max);
-                if (min !== max) {
-                    point(x, min);
-                }
-            }
-        }
-    };
-
+    // Samples back from the newest one that are kept at full resolution; older ones only as min/max blocks
+    const exactFromRight = trace.memory.total - 1 - trace.memory.oldestExact;
+    const oldestFromRight = history - 1;
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, width, height);
@@ -245,45 +333,109 @@ function drawTrace(
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = config.wavecolor;
+    ctx.lineWidth = view.samplesPerPixel > 1 ? 1.25 : 1.75;
 
-    ctx.lineWidth = view.samplesPerPixel > 1 ? 1.5 : 2;
-    path();
+    ctx.beginPath();
+    let started = false;
+    const point = (x: number, value: number) => {
+        if (started) {
+            ctx.lineTo(x, y(value));
+        } else {
+            ctx.moveTo(x, y(value));
+            started = true;
+        }
+    };
+    // Columns: the lowest and highest sample of each pixel column, so short peaks still show (zoomed out, or where
+    // only blocks are kept)
+    const columns = (xFrom: number, xTo: number) => {
+        for (let x = Math.ceil(xFrom); x >= Math.floor(xTo); --x) {
+            const newer = Math.max(0, Math.round(xToSample(x, width, view)));
+            const older = Math.max(newer, Math.round(xToSample(x - 1, width, view)) - 1);
+            if (newer > oldestFromRight) {
+                break;
+            }
+            const span = trace.spanFromRight(newer, older);
+            if (!span) {
+                continue;
+            }
+            point(x, span.max);
+            if (span.min !== span.max) {
+                point(x, span.min);
+            }
+        }
+    };
+    if (view.samplesPerPixel <= 1) {
+        // Zoomed in (or 1:1): a line through every sample, one past each edge so the line reaches it
+        const first = Math.max(0, Math.floor(view.panSamples) - 1);
+        const last = Math.min(oldestFromRight, exactFromRight, Math.ceil(xToSample(0, width, view)) + 1);
+        for (let fromRight = first; fromRight <= last; ++fromRight) {
+            point(sampleToX(fromRight, width, view), trace.valueFromRight(fromRight));
+        }
+        if (exactFromRight < oldestFromRight) {
+            columns(sampleToX(exactFromRight, width, view), 0);
+        }
+    } else {
+        columns(width, 0);
+    }
     ctx.stroke();
 
     if (view.samplesPerPixel < 1 / 4) {
         // Far zoomed in: dots on the samples themselves
         ctx.fillStyle = config.wavecolor;
         const first = Math.max(0, Math.floor(view.panSamples));
-        const last = Math.min(newest, Math.ceil(xToSample(0, width, view)));
+        const last = Math.min(oldestFromRight, exactFromRight, Math.ceil(xToSample(0, width, view)));
         for (let fromRight = first; fromRight <= last; ++fromRight) {
             ctx.beginPath();
-            ctx.arc(sampleToX(fromRight, width, view), y(data[newest - fromRight]), 2.5, 0, Math.PI * 2);
+            ctx.arc(sampleToX(fromRight, width, view), y(trace.valueFromRight(fromRight)), 2.5, 0, Math.PI * 2);
             ctx.fill();
         }
     } else if (view.panSamples === 0) {
-        // Emphasize the newest sample with a small glowing endpoint.
+        // The newest sample as a dot at the right edge
         ctx.fillStyle = config.wavecolor;
         ctx.beginPath();
-        ctx.arc(width, y(data[newest]), 2.5, 0, Math.PI * 2);
+        ctx.arc(width, y(trace.latest), 2.5, 0, Math.PI * 2);
         ctx.fill();
     }
+    ctx.restore();
+}
+
+/** Where the memory goes from full resolution to blocks: a faint vertical line, so the coarser part is explained */
+function drawResolutionEdge(ctx: CanvasRenderingContext2D, width: number, height: number, props: TraceProps) {
+    const view = props.view || DEFAULT_VIEW;
+    const trace = props.traces.find((t) => t.memory.oldestExact > t.memory.oldest);
+    if (!trace) {
+        return;
+    }
+    const x = sampleToX(trace.memory.total - 1 - trace.memory.oldestExact, width, view);
+    if (x <= 0 || x >= width) {
+        return;
+    }
+    ctx.save();
+    ctx.strokeStyle = cssColor('--tt-scope-muted', '#a3a3a3');
+    ctx.globalAlpha = 0.5;
+    ctx.setLineDash([2, 6]);
+    ctx.beginPath();
+    ctx.moveTo(Math.round(x) + 0.5, 0);
+    ctx.lineTo(Math.round(x) + 0.5, height);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.font = monoFont(10);
+    ctx.fillStyle = cssColor('--tt-scope-muted', '#a3a3a3');
+    ctx.textAlign = 'right';
+    ctx.fillText('older: min/max', x - 4, height - 6);
     ctx.restore();
 }
 
 export function Traces(props: TraceProps) {
     return <CanvasComponent
         render={(ctx, width, height) => {
-            const horizontalLines = uniformGrid(NUM_VERTICAL_DIVS);
-            const verticalLines: number[] = [0];
-            for (let x = width - PIXELS_PER_HORIZONTAL_DIV; x > 0; x -= PIXELS_PER_HORIZONTAL_DIV) {
-                verticalLines.push(x / width);
-            }
-            verticalLines.push(1);
-            verticalLines.sort();
-            drawGrid(ctx, width, height, verticalLines, horizontalLines, true);
+            const view = props.view || DEFAULT_VIEW;
+            drawGraticule(ctx, width, height);
+            drawResolutionEdge(ctx, width, height, props);
             for (const trace of props.traces) {
-                drawTrace(trace.config, trace.data, ctx, width, height, props.view || DEFAULT_VIEW);
+                drawTrace(trace, ctx, width, height, view);
             }
+            drawChannelTags(ctx, height, props);
             drawTriggerMarks(ctx, width, height, props);
             drawCursors(ctx, width, height, props);
             props.onSize?.(width, height);

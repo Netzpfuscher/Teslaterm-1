@@ -1,32 +1,30 @@
 import {ScopeTraceConfig} from "../../../common/IPCConstantsToRenderer";
+import {ChannelMemory, SpanStats} from "./ScopeMemory";
+
 /** Reads a colour token of the colour scheme (styles/schemes/), for drawing on canvases */
 export function cssColor(token: string, fallback: string) {
     const value = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
     return value || fallback;
 }
 
-// Channel names as the UD3 sends them (tsk_overlay.c): Voltage, Temp1, Primary, Power
-const KNOWN_CHANNELS: Array<{match: RegExp, token: string, letter: string}> = [
-    {letter: 'V', match: /^voltage/i, token: '--tt-scope-v'},
-    {letter: 'T', match: /^temp/i, token: '--tt-scope-t'},
-    {letter: 'I', match: /^primary/i, token: '--tt-scope-i'},
-    {letter: 'P', match: /^power/i, token: '--tt-scope-p'},
-];
-const OTHER_TOKENS = ['--tt-scope-5', '--tt-scope-6', '--tt-scope-7', '--tt-scope-v', '--tt-scope-t', '--tt-scope-i'];
+// Colour per channel slot, as on a bench scope (CH1 yellow, CH2 cyan, CH3 magenta, CH4 blue in the default scheme).
+// The token names come from the UD3's default channels in these slots: Voltage, Temp1, Primary, Power.
+const CHANNEL_TOKENS = ['--tt-scope-v', '--tt-scope-t', '--tt-scope-i', '--tt-scope-p', '--tt-scope-5', '--tt-scope-6',
+    '--tt-scope-7'];
 
-export function traceColor(name: string, id: number) {
-    const known = KNOWN_CHANNELS.find((c) => c.match.test(name));
-    return cssColor(known ? known.token : OTHER_TOKENS[id % OTHER_TOKENS.length], '#e8e8e8');
+export function traceColor(id: number) {
+    return cssColor(CHANNEL_TOKENS[((id % CHANNEL_TOKENS.length) + CHANNEL_TOKENS.length) % CHANNEL_TOKENS.length],
+        '#e8e8e8');
 }
 
-/** One letter per channel, so it can be told apart without colour */
-export function traceLetter(name: string) {
-    const known = KNOWN_CHANNELS.find((c) => c.match.test(name));
-    return known ? known.letter : (name.charAt(0) || '?').toUpperCase();
+/** Channel number shown in the tags (1 = first channel), so channels can be told apart without colour */
+export function channelLabel(config: {id: number}) {
+    return String(config.id + 1);
 }
 
-export const MAX_HORIZONTAL_NUM_SAMPLES = 10000;
-export const NUM_VERTICAL_DIVS = 10;
+// Graticule: 10 divisions across, 8 high (as on most bench scopes)
+export const NUM_HORIZONTAL_DIVS = 10;
+export const NUM_VERTICAL_DIVS = 8;
 
 export class TraceConfig {
     public readonly wavecolor: string;
@@ -38,10 +36,9 @@ export class TraceConfig {
     public readonly visualOffset: number;
     public readonly divider: number;
 
-    // TODO just use STC?
     public constructor(cfg: ScopeTraceConfig) {
         const perDiv = (cfg.max - cfg.min) / NUM_VERTICAL_DIVS;
-        this.wavecolor = traceColor(cfg.name, cfg.id);
+        this.wavecolor = traceColor(cfg.id);
         this.id = cfg.id;
         this.name = cfg.name;
         this.unit = cfg.unit;
@@ -51,88 +48,87 @@ export class TraceConfig {
     }
 }
 
-export class TraceStats {
-    public readonly min: number;
-    public readonly max: number;
-    public readonly samples: number;
-    private readonly sum: number;
-    private readonly squareSum: number;
-
-    constructor(
-        min: number = Number.POSITIVE_INFINITY,
-        max: number = Number.NEGATIVE_INFINITY,
-        squareSum: number = 0,
-        samples: number = 0,
-        sum: number = 0,
-    ) {
-        this.min = min;
-        this.max = max;
-        this.squareSum = squareSum;
-        this.samples = samples;
-        this.sum = sum;
-    }
-
-    public get rms() {
-        return Math.sqrt(this.squareSum / this.samples);
-    }
-
-    public get mean() {
-        return this.sum / this.samples;
-    }
-
-    public withValue(newValue: number): TraceStats {
-        return new TraceStats(
-            Math.min(this.min, newValue),
-            Math.max(this.max, newValue),
-            this.squareSum + newValue * newValue,
-            this.samples + 1,
-            this.sum + newValue,
-        );
-    }
+export interface Measured {
+    mean: number;
+    min: number;
+    max: number;
+    pp: number;
+    rms: number;
+    // false: (part of) the samples are older than the full-resolution memory and were measured from min/max blocks
+    exact: boolean;
 }
 
+export function measuredFrom(stats: SpanStats | undefined): Measured | undefined {
+    return stats ? {
+        exact: stats.exact,
+        max: stats.max,
+        mean: stats.sum / stats.count,
+        min: stats.min,
+        pp: stats.max - stats.min,
+        rms: Math.sqrt(stats.squares / stats.count),
+    } : undefined;
+}
+
+/**
+ * One channel: its settings and its sample memory. The memory is filled in place (one sample per telemetry tick), the
+ * components re-render on the tick counter. Positions on the screen are counted in samples back from the newest one
+ * ("from right").
+ */
 export class OscilloscopeTrace {
     public readonly config: TraceConfig;
-    public readonly data: number[];
-    public readonly stats: TraceStats;
+    public readonly memory: ChannelMemory;
 
-    constructor(config: TraceConfig, data: number[] = [], stats: TraceStats = new TraceStats()) {
+    constructor(config: TraceConfig, memory: ChannelMemory = new ChannelMemory()) {
         this.config = config;
-        this.data = data;
-        this.stats = stats;
+        this.memory = memory;
     }
 
-    public duplicateLast(): OscilloscopeTrace {
-        if (this.data.length > 0) {
-            return this.withScaledValue(this.data[this.data.length - 1]);
-        } else {
-            return this;
-        }
+    public static fromSamples(config: TraceConfig, samples: ArrayLike<number>) {
+        return new OscilloscopeTrace(config, ChannelMemory.fromSamples(samples));
     }
 
-    public withSample(ud3value: number): OscilloscopeTrace {
-        return this.withScaledValue(ud3value / this.config.divider);
+    /** Adds a sample as the UD3 sends it (scaled by the channel's divider) */
+    public addSample(ud3value: number) {
+        this.memory.push(ud3value / this.config.divider);
     }
 
+    public repeatLast() {
+        this.memory.repeatLast();
+    }
+
+    /** Same channel with new settings: keeps the samples unless it now shows something else */
     public withCfg(newCfg: TraceConfig): OscilloscopeTrace {
         if (newCfg.name !== this.config.name || newCfg.unit !== this.config.unit) {
             return new OscilloscopeTrace(newCfg);
-        } else {
-            return new OscilloscopeTrace(newCfg, this.data, this.stats);
         }
+        return new OscilloscopeTrace(newCfg, this.memory);
     }
 
-    public withClearedStats(): OscilloscopeTrace {
-        return new OscilloscopeTrace(this.config, this.data);
+    /** Samples that can be shown, back from the newest one */
+    public get history() {
+        return this.memory.length;
     }
 
-    private withScaledValue(value: number): OscilloscopeTrace {
-        const newData = [...this.data];
-        newData.push(value);
-        if (newData.length > MAX_HORIZONTAL_NUM_SAMPLES) {
-            newData.shift();
-        }
-        const newStats = this.stats.withValue(value);
-        return new OscilloscopeTrace(this.config, newData, newStats);
+    public positionFromRight(fromRight: number) {
+        return this.memory.total - 1 - Math.round(fromRight);
+    }
+
+    public valueFromRight(fromRight: number) {
+        return this.memory.value(this.positionFromRight(fromRight));
+    }
+
+    public isExactFromRight(fromRight: number) {
+        return this.memory.isExact(this.positionFromRight(fromRight));
+    }
+
+    /** Statistics between two positions (samples back from the newest one, both included) */
+    public spanFromRight(a: number, b: number) {
+        const newer = Math.round(Math.min(a, b));
+        const older = Math.round(Math.max(a, b));
+        return this.memory.span(this.memory.total - 1 - older, this.memory.total - newer);
+    }
+
+    public get latest() {
+        return this.memory.value(this.memory.total - 1);
     }
 }

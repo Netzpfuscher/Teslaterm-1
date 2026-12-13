@@ -5,7 +5,7 @@ import {MeterConfig} from "../../common/IPCConstantsToRenderer";
 import {Gauge, GaugeProps} from "../control/gauges/Gauge";
 import {ScopeSettings} from "../control/scope/ScopeSettings";
 import {ScopeStatistics} from "../control/scope/ScopeStatistics";
-import {OscilloscopeTrace, TraceConfig, TraceStats} from "../control/scope/Trace";
+import {OscilloscopeTrace, TraceConfig} from "../control/scope/Trace";
 import {Traces} from "../control/scope/Traces";
 import {SimpleSliderFixedTitle} from "../control/sliders/SimpleSlider";
 import {TTComponent} from "../TTComponent";
@@ -131,7 +131,6 @@ export function TelemetryTab(props: TelemetryTabProps) {
     const state = telemetryStates[lastIndexToShow];
     const makeTraceAt = (traceStateId: number, traceId: number) => {
         const lastData = chartStates[traceStateId][traceId];
-        let stats = new TraceStats();
         const samples: number[] = [];
         // TODO there's another magic constant for this somewhere
         const startIndex = Math.max(lastData.firstIndexOfLine, traceStateId - 1e4);
@@ -139,13 +138,12 @@ export function TelemetryTab(props: TelemetryTabProps) {
             // TODO apply divider elsewhere
             const value = chartStates[i][traceId].currentValue / lastData.config.divider;
             samples.push(value);
-            stats = stats.withValue(value);
         }
         if (lastData.config === undefined) {
             console.error(lastData, traceStateId, traceId);
             throw new Error('undef divider');
         }
-        return new OscilloscopeTrace(lastData.config, samples, stats);
+        return OscilloscopeTrace.fromSamples(lastData.config, samples);
     };
     const traces = chartStates[state.chartStateIndex].map(
         (_, i) => makeTraceAt(state.chartStateIndex, i),
