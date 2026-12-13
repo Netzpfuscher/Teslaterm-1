@@ -126,7 +126,12 @@ export interface MediaControls {
     position: () => number;
 }
 
+// Scrubbing while playing: the output pauses and continues this long after the last scrub step
+const SCRUB_RESUME_DELAY_MS = 250;
+
 export class PlayerState {
+    private scrubResumeTimer: NodeJS.Timeout | undefined;
+
     public get currentFile(): DroppedFile | undefined {
         return this.currentFileInt;
     }
@@ -384,7 +389,38 @@ export class PlayerState {
         this.setState(PlayerActivity.playing);
     }
 
+    /**
+     * A scrub step (X-Touch jog wheel): like seek, but while playing the output pauses and only continues
+     * SCRUB_RESUME_DELAY_MS after the last step, so the song doesn't burst out at every step.
+     */
+    public scrub(ms: number): void {
+        if (this.state !== PlayerActivity.playing || !this.controls) {
+            this.seek(ms);
+            return;
+        }
+        if (this.scrubResumeTimer) {
+            clearTimeout(this.scrubResumeTimer);
+        } else {
+            this.controls.pause();
+        }
+        this.seek(ms);
+        this.scrubResumeTimer = setTimeout(() => {
+            this.scrubResumeTimer = undefined;
+            if (this.state === PlayerActivity.playing && this.controls) {
+                this.controls.resume();
+            }
+        }, SCRUB_RESUME_DELAY_MS);
+    }
+
+    private endScrub() {
+        if (this.scrubResumeTimer) {
+            clearTimeout(this.scrubResumeTimer);
+            this.scrubResumeTimer = undefined;
+        }
+    }
+
     public stopPlaying(): void {
+        this.endScrub();
         if (this.currentFile === null || this.state === PlayerActivity.idle) {
             ipcs.misc.openGenericToast("Media", "No media file is currently playing", ToastSeverity.info, "media");
             return;
@@ -399,7 +435,12 @@ export class PlayerState {
     /** Stops the output but keeps the position; Play continues from there */
     public pausePlaying(): void {
         if (this.state === PlayerActivity.playing && this.controls) {
-            this.controls.pause();
+            if (this.scrubResumeTimer) {
+                // Already paused for scrubbing
+                this.endScrub();
+            } else {
+                this.controls.pause();
+            }
             this.setState(PlayerActivity.paused);
             ipcs.misc.updateMediaInfo();
         }

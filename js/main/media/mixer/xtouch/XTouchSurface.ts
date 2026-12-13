@@ -969,7 +969,7 @@ export class XTouchSurface {
         if (this.scrubTicks !== 0) {
             const position = media_state.positionMs;
             if (media_state.canSeek && position !== undefined) {
-                media_state.seek(position + this.scrubTicks * scrubMsPerTick);
+                media_state.scrub(position + this.scrubTicks * scrubMsPerTick);
             }
             this.scrubTicks = 0;
         }
