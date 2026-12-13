@@ -10,11 +10,12 @@ export interface ScopeSettingsProps {
     toggle?: (name: string) => any;
     // Latest value of each channel, by name
     latest?: Map<string, number>;
-    // Numeric telemetry sources available for assignment
+    // Numeric telemetry values the scope can show
     sources?: NumericTelemetryMetadata[];
-    // Selected source name per channel index
-    selected?: string[];
-    onSelectSource?: (channel: number, sourceName: string) => any;
+    // Values shown, by channel slot (undefined: a free slot)
+    shown?: Array<string | undefined>;
+    // Shows a value in a new channel, or removes it from the scope
+    onToggleSource?: (sourceName: string) => any;
     // Newest recorded value of a source (shown in the picker)
     sourceLatest?: (sourceName: string) => number | undefined;
     // 'bar': channel boxes in a row below the screen (bench scope style); 'list': a column next to it
@@ -108,7 +109,7 @@ function OffsetInput(props: {value: number, step: number, unit: string, onCommit
 }
 
 function ChannelTile(props: {
-    cfg: TraceConfig, settings: ScopeSettingsProps, openMenu?: (ev: React.MouseEvent) => void,
+    cfg: TraceConfig, settings: ScopeSettingsProps, openMenu?: (ev: React.MouseEvent) => void, onRemove?: () => void,
 }) {
     const {cfg, settings} = props;
     const hidden = settings.hidden?.has(cfg.name);
@@ -139,22 +140,21 @@ function ChannelTile(props: {
         <span className={'tt-scope-channel-copy tt-grow'}>
             <span className={'tt-scope-channel-row'} title={'Click to select this channel (its zero tag comes to the ' +
                 'top)'}>
-                {props.openMenu ? <Hint className={'tt-scope-source-anchor'} hint={'Choose which UD3 value this ' +
-                    'channel shows. Every value is recorded all the time, so after an event you can still switch to ' +
-                    'another value and see what it did.'}>
-                    <button
-                        type={'button'}
-                        className={'tt-scope-channel-name tt-scope-source-btn'}
-                        aria-label={`Channel ${channelLabel(cfg)} shows ${cfg.name}: choose another value`}
-                        onClick={(ev) => {
-                            ev.stopPropagation();
-                            props.openMenu(ev);
-                        }}
-                    >{cfg.name}<Icon name={'caret-down-fill'}/></button>
-                </Hint> : <span className={'tt-scope-channel-name'}>{cfg.name}</span>}
+                <span className={'tt-scope-channel-name'}>{cfg.name}</span>
                 {latest !== undefined && <span className={'tt-mono tt-scope-channel-value'}>
                     {formatLatest(latest, cfg.unit)}
                 </span>}
+                {props.onRemove && <Hint hint={'Remove this trace from the scope. The value keeps being recorded: ' +
+                    'add it again with Traces and its past is still there.'}>
+                    <button type={'button'} className={'tt-scope-tile-btn tt-scope-tile-remove'}
+                        aria-label={'Remove ' + cfg.name + ' from the scope'}
+                        onClick={(ev) => {
+                            ev.stopPropagation();
+                            props.onRemove();
+                        }}>
+                        <Icon name={'x-lg'}/>
+                    </button>
+                </Hint>}
             </span>
             <span className={'tt-scope-channel-row tt-scope-tile-controls'}>
                 <Hint hint={'Zoom out: more per division (1-2-5 steps)'}>
@@ -197,7 +197,6 @@ function ChannelTile(props: {
 }
 
 interface SourceMenu {
-    channel: number;
     view: Window;
     left: number;
     // Either the top edge (opens downwards) or the bottom edge (opens upwards), and the room it has
@@ -206,8 +205,8 @@ interface SourceMenu {
     maxHeight: number;
 }
 
-/** Where the source picker opens: at the mouse (right-click) or below / above the button that opened it */
-function placeMenu(channel: number, ev: React.MouseEvent): SourceMenu {
+/** Where the trace picker opens: at the mouse (right-click) or below / above the button that opened it */
+function placeMenu(ev: React.MouseEvent): SourceMenu {
     const view = ev.view as unknown as Window;
     const anchor = ev.type === 'contextmenu' ?
         {bottom: ev.clientY, left: ev.clientX, top: ev.clientY} :
@@ -216,15 +215,15 @@ function placeMenu(channel: number, ev: React.MouseEvent): SourceMenu {
     const below = view.innerHeight - anchor.bottom - 8;
     const above = anchor.top - 8;
     if (below >= 240 || below >= above) {
-        return {channel, left, maxHeight: below, top: anchor.bottom + 2, view};
+        return {left, maxHeight: below, top: anchor.bottom + 2, view};
     }
-    return {bottom: view.innerHeight - anchor.top + 2, channel, left, maxHeight: above, view};
+    return {bottom: view.innerHeight - anchor.top + 2, left, maxHeight: above, view};
 }
 
 /** Channel boxes: number tag in the channel's colour, name, scale and the newest value; click to show or hide */
 export function ScopeSettings(props: ScopeSettingsProps) {
-    // Source picker (right-click a channel; registered telemetry only). `view`: the window it opened in (the scope can be
-    // popped out)
+    // Trace picker (Traces button or right-click a channel; registered telemetry only). `view`: the window it opened in
+    // (the scope can be popped out)
     const [menu, setMenu] = useState<SourceMenu>();
     const menuRef = useRef<HTMLDivElement>(null);
     useEffect(() => {
@@ -244,24 +243,28 @@ export function ScopeSettings(props: ScopeSettingsProps) {
             menu.view.removeEventListener('keydown', onKey);
         };
     }, [menu]);
-    const canPick = (props.sources?.length || 0) > 0 && !!props.onSelectSource;
+    const canPick = (props.sources?.length || 0) > 0 && !!props.onToggleSource;
     const bar = props.variant === 'bar';
+    const openMenu = canPick ? (ev: React.MouseEvent) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setMenu(placeMenu(ev));
+    } : undefined;
     return <aside className={'tt-scope-settings' + (bar ? ' tt-scope-channel-bar' : '')}>
         {!bar && <div className={'tt-scope-settings-title'}>Channels</div>}
-        {props.configs.length === 0 && <div className={'tt-scope-empty'}>Waiting for traces…</div>}
+        {props.configs.length === 0 && <div className={'tt-scope-empty'}>
+            {canPick ? 'No traces shown: add values with Traces' : 'Waiting for traces…'}
+        </div>}
         {props.configs.map((cfg) => {
-            const openMenu = canPick ? (ev: React.MouseEvent) => {
-                ev.preventDefault();
-                setMenu(placeMenu(cfg.id, ev));
-            } : undefined;
             if (bar) {
-                return <ChannelTile key={`${cfg.id}-${cfg.name}`} cfg={cfg} settings={props} openMenu={openMenu}/>;
+                return <ChannelTile key={`${cfg.id}-${cfg.name}`} cfg={cfg} settings={props} openMenu={openMenu}
+                    onRemove={canPick ? () => props.onToggleSource(cfg.name) : undefined}/>;
             }
             const hidden = props.hidden?.has(cfg.name);
             const latest = props.latest?.get(cfg.name);
             const hint = [
                 props.toggle ? (hidden ? 'Click to show this channel.' : 'Click to hide this channel.') : undefined,
-                canPick ? 'Right-click to choose which UD3 value it shows.' : undefined,
+                canPick ? 'Right-click to choose which UD3 values the scope shows.' : undefined,
             ].filter((part) => part).join(' ');
             return <Hint key={`${cfg.id}-${cfg.name}`} hint={hint || undefined} placement={bar ? 'top' : 'left'}>
                 <button
@@ -271,12 +274,7 @@ export function ScopeSettings(props: ScopeSettingsProps) {
                     style={{'--tt-channel-color': cfg.wavecolor} as React.CSSProperties}
                     aria-pressed={!hidden}
                     onClick={() => props.toggle?.(cfg.name)}
-                    onContextMenu={(ev) => {
-                        if (canPick) {
-                            ev.preventDefault();
-                            setMenu(placeMenu(cfg.id, ev));
-                        }
-                    }}
+                    onContextMenu={openMenu}
                 >
                     <span className={'tt-scope-channel-letter'} style={{background: cfg.wavecolor}}>
                         {channelLabel(cfg)}
@@ -293,6 +291,13 @@ export function ScopeSettings(props: ScopeSettingsProps) {
                 </button>
             </Hint>;
         })}
+        {canPick && <Hint hint={'Choose which UD3 values the scope shows, as many as you like: each one gets its own ' +
+            'channel. Every value is recorded all the time, so a value added after an event comes with its past.'}>
+            <button type={'button'} className={'tt-scope-traces-btn'} onClick={openMenu}
+                aria-haspopup={'menu'} aria-expanded={!!menu}>
+                <Icon name={'plus-lg'}/> Traces
+            </button>
+        </Hint>}
         {menu && <div
             ref={menuRef}
             className={'dropdown-menu show tt-scope-source-menu'}
@@ -300,25 +305,26 @@ export function ScopeSettings(props: ScopeSettingsProps) {
             role={'menu'}
             onContextMenu={(ev) => ev.preventDefault()}
         >
-            <div className={'dropdown-header'}>Channel {menu.channel + 1} shows</div>
-            <div className={'tt-scope-source-note'}>All values are recorded: the one you pick comes with its past.</div>
+            <div className={'dropdown-header'}>Traces on the scope</div>
+            <div className={'tt-scope-source-note'}>Tick as many values as you like. All values are recorded: one you
+                add comes with its past.</div>
             {(props.sources || []).map((source) => {
                 const latest = props.sourceLatest?.(source.name);
-                // Channels that show this value already
+                const on = !!props.shown?.includes(source.name);
+                // The channel that shows this value
                 const shownIn = props.configs.filter((cfg) => cfg.name === source.name);
                 return <button
                     type={'button'}
                     key={source.id}
-                    role={'menuitem'}
-                    className={'dropdown-item' + (props.selected?.[menu.channel] === source.name ? ' active' : '')}
-                    onClick={() => {
-                        props.onSelectSource?.(menu.channel, source.name);
-                        setMenu(undefined);
-                    }}
+                    role={'menuitemcheckbox'}
+                    aria-checked={on}
+                    className={'dropdown-item' + (on ? ' tt-scope-source-on' : '')}
+                    onClick={() => props.onToggleSource?.(source.name)}
                 >
                     <span className={'tt-scope-source-name'}>
+                        <Icon name={on ? 'check-square-fill' : 'square'}/>
                         {shownIn.map((cfg) => <span key={cfg.id} className={'tt-scope-source-tag'}
-                            style={{background: cfg.wavecolor}} title={'Shown in channel ' + channelLabel(cfg)}>
+                            style={{background: cfg.wavecolor}} title={'Channel ' + channelLabel(cfg)}>
                             {channelLabel(cfg)}
                         </span>)}
                         {source.name}

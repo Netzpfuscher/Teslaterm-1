@@ -604,24 +604,25 @@ button.tt-scope-box:hover { border-color: var(--tt-scope-muted); }
 .tt-scope-channel-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .tt-scope-channel-row .tt-scope-channel-name { flex: 1 1 auto; min-width: 0; }
 
-.tt-scope-source-anchor { flex: 1 1 auto; min-width: 0; }
-
-/* Channel name as the source picker's button: looks like the name, with a small arrow */
-.tt-scope-source-btn {
+/* "Traces" at the end of the channel tiles: opens the list of values to show */
+.tt-scope-traces-btn {
     display: inline-flex;
+    flex: 0 0 auto;
     align-items: center;
-    gap: 3px;
-    max-width: 100%;
-    padding: 0 3px;
-    margin-left: -3px;
-    border: 1px solid transparent;
-    border-radius: 4px;
+    align-self: stretch;
+    gap: 6px;
+    padding: 0 12px;
+    border: 1px dashed var(--tt-scope-border-strong);
+    border-radius: 3px;
     background: transparent;
-    color: inherit;
+    color: var(--tt-scope-muted);
+    font-size: 12px;
+    font-weight: 600;
 }
 
-.tt-scope-source-btn:hover { border-color: var(--tt-scope-muted); }
-.tt-scope-source-btn .bi { flex: 0 0 auto; color: var(--tt-scope-muted); font-size: 9px; }
+.tt-scope-traces-btn:hover,
+.tt-scope-traces-btn[aria-expanded="true"] { border-color: var(--tt-scope-muted); color: var(--tt-scope-text); }
+.tt-scope-tile-remove { width: 18px; height: 18px; font-size: 10px; }
 .tt-scope-tile-controls { gap: 2px; margin-top: 2px; }
 
 .tt-scope-tile-btn {

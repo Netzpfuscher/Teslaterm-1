@@ -40,6 +40,11 @@ html[data-tt-palette="red-green"] {
     --tt-scope-5: #0072b2;
     --tt-scope-6: #d55e00;
     --tt-scope-7: #ffffff;
+    --tt-scope-8: #009e73;
+    --tt-scope-9: #999999;
+    --tt-scope-10: #f5c26b;
+    --tt-scope-11: #9ad0f0;
+    --tt-scope-12: #e3a6c9;
     --tt-scope-live: #56b4e9;
     --tt-scope-stop: #d55e00;
     --tt-scope-wait: #f0e442;
@@ -94,6 +99,11 @@ html[data-tt-palette="blue-yellow"] {
     --tt-scope-5: #ffffff;
     --tt-scope-6: #a6761d;
     --tt-scope-7: #b3b3b3;
+    --tt-scope-8: #7570b3;
+    --tt-scope-9: #e6ab02;
+    --tt-scope-10: #1b9e77;
+    --tt-scope-11: #d95f02;
+    --tt-scope-12: #e5c494;
     --tt-scope-live: #66c2a5;
     --tt-scope-stop: #ff6b6b;
     --tt-scope-wait: #e7298a;

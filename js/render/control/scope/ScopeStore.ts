@@ -12,24 +12,39 @@ import {OscilloscopeTrace, TraceConfig} from "./Trace";
  * switching tabs and anything else that remounts it, and recording goes on while no scope is shown. The store starts
  * listening the first time a scope of the coil is shown and then keeps listening.
  *
- * Two sources, as before: the UD3's registered telemetry (newer firmware; the user picks which value each of the four
- * channels shows) and the old scope channels the UD3 configures itself. Every registered value is recorded, shown or
- * not: a channel switched to another value after an event shows that value's past too.
+ * Two sources, as before: the UD3's registered telemetry (newer firmware; the user ticks which values the scope shows,
+ * as many as wanted, each gets its own channel) and the old scope channels the UD3 configures itself. Every registered
+ * value is recorded, shown or not: a value added after an event comes with its past.
  *
  * All of it is saved with the black box (snapshot); the black box viewer shows it in a store made from that snapshot
  * (fromSnapshot), which records nothing new.
  */
 
+// Channels of the old scope protocol (the UD3 configures them itself)
 export const NUM_TRACES = 7;
-export const SCOPE_CHANNELS = 4;
 const DEFAULT_SCOPE_SOURCES = ['Voltage', 'Temp1', 'Primary', 'Power'];
 const SOURCE_STORAGE_PREFIX = 'tt-scope-sources-';
 
-function loadSelectedSources(coil: CoilID): string[] {
+/**
+ * Values shown, by channel slot: a removed value leaves its slot free (undefined), so the other channels keep their
+ * numbers and colours; a new value takes the first free slot
+ */
+export type ShownSources = Array<string | undefined>;
+
+/** Free slots at the end are dropped; null (from JSON) is a free slot */
+function cleanSources(sources: Array<string | null | undefined>): ShownSources {
+    const result = sources.map((name) => typeof name === 'string' ? name : undefined);
+    while (result.length > 0 && result[result.length - 1] === undefined) {
+        result.pop();
+    }
+    return result;
+}
+
+function loadSelectedSources(coil: CoilID): ShownSources {
     try {
         const saved = JSON.parse(localStorage.getItem(SOURCE_STORAGE_PREFIX + coil) || 'null');
-        if (Array.isArray(saved) && saved.every((name) => typeof name === 'string')) {
-            return saved.slice(0, SCOPE_CHANNELS);
+        if (Array.isArray(saved) && saved.every((name) => typeof name === 'string' || name === null)) {
+            return cleanSources(saved);
         }
     } catch (_) {
         // Ignore invalid local settings.
@@ -39,8 +54,8 @@ function loadSelectedSources(coil: CoilID): string[] {
 
 export class ScopeStore {
     public readonly coil: CoilID;
-    // Value picked for each of the four channels (registered telemetry)
-    public selected: string[];
+    // Values shown on the scope, by channel slot (registered telemetry)
+    public selected: ShownSources;
     // Newest registered telemetry: its metadata are the values the channels can show
     public telemetry?: TelemetryState;
     private telemetryTraces: Array<OscilloscopeTrace | undefined> = new Array(NUM_TRACES).fill(undefined);
@@ -92,10 +107,17 @@ export class ScopeStore {
         return this.usesTelemetry ? this.telemetry.metadata : undefined;
     }
 
-    public selectSource(channel: number, name: string) {
+    /** Shows a value on the scope (in a new channel) or removes it */
+    public toggleSource(name: string) {
         const next = [...this.selected];
-        next[channel] = name;
-        this.selected = next;
+        const slot = next.indexOf(name);
+        if (slot >= 0) {
+            next[slot] = undefined;
+        } else {
+            const free = next.indexOf(undefined);
+            next[free >= 0 ? free : next.length] = name;
+        }
+        this.selected = cleanSources(next);
         if (this.live) {
             localStorage.setItem(SOURCE_STORAGE_PREFIX + this.coil, JSON.stringify(next));
         }
@@ -143,7 +165,7 @@ export class ScopeStore {
             for (const value of saved.values) {
                 store.recorded.set(value.name, {key: value.key, memory: ChannelMemory.fromSnapshot(value.memory)});
             }
-            store.selected = saved.selected.slice(0, SCOPE_CHANNELS);
+            store.selected = cleanSources(saved.selected);
             store.telemetry = {coil: -1, metadata: saved.metadata, revision: 0, values: {}};
             store.telemetryTicks = saved.ticks;
             store.configureTelemetryChannels();
@@ -179,11 +201,11 @@ export class ScopeStore {
         this.listeners.forEach((listener) => listener());
     }
 
-    // Channels as the source picker says: each shows the recorded memory of its value
+    // A channel per shown value: each shows the recorded memory of its value
     private configureTelemetryChannels() {
-        const next: Array<OscilloscopeTrace | undefined> = new Array(NUM_TRACES).fill(undefined);
+        const next: Array<OscilloscopeTrace | undefined> = new Array(this.selected.length).fill(undefined);
         if (this.usesTelemetry) {
-            for (let channel = 0; channel < SCOPE_CHANNELS; ++channel) {
+            for (let channel = 0; channel < this.selected.length; ++channel) {
                 const meta = this.telemetry.metadata.find((item) => item.name === this.selected[channel]);
                 if (!meta) {
                     continue;

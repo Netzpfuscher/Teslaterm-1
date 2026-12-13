@@ -9,8 +9,9 @@ export function cssColor(token: string, fallback: string) {
 
 // Colour per channel slot, as on a bench scope (CH1 yellow, CH2 cyan, CH3 magenta, CH4 blue in the default scheme).
 // The token names come from the UD3's default channels in these slots: Voltage, Temp1, Primary, Power.
+// After the twelfth channel the colours repeat (the channel numbers still tell them apart).
 const CHANNEL_TOKENS = ['--tt-scope-v', '--tt-scope-t', '--tt-scope-i', '--tt-scope-p', '--tt-scope-5', '--tt-scope-6',
-    '--tt-scope-7'];
+    '--tt-scope-7', '--tt-scope-8', '--tt-scope-9', '--tt-scope-10', '--tt-scope-11', '--tt-scope-12'];
 
 export function traceColor(id: number) {
     return cssColor(CHANNEL_TOKENS[((id % CHANNEL_TOKENS.length) + CHANNEL_TOKENS.length) % CHANNEL_TOKENS.length],

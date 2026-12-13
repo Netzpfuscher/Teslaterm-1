@@ -21,7 +21,7 @@ import {
     ChannelScale, DEFAULT_VIEW, isDefaultView, nextScaleStep, rescaleChannel, samplesPerPixel, ScopeView,
     withClampedView, xToSample,
 } from "./ScopeView";
-import {ScopeStore, useScopeStore, useStoredRef, useStoredState} from "./ScopeStore";
+import {ScopeStore, ShownSources, useScopeStore, useStoredRef, useStoredState} from "./ScopeStore";
 import {OscilloscopeTrace} from "./Trace";
 import {Traces} from "./Traces";
 import {
@@ -126,7 +126,7 @@ function TabWrapper(props: {tabs: TitledTab[], currentTab: number, setTab: (t: n
 
 function MainOscilloscope(props: {
     traces: OscilloscopeTrace[], media: MediaState, clearStats: () => void, state: ScopeState, totalTicks: number,
-    sources?: NumericTelemetryMetadata[], selected?: string[], onSelectSource?: (channel: number, name: string) => any,
+    sources?: NumericTelemetryMetadata[], shown?: ShownSources, onToggleSource?: (name: string) => any,
     // Keeps the samples and the state of the screen, so popping the scope out or back in loses nothing
     store: ScopeStore,
     // Samples per second when known (a saved scope); else measured from the samples coming in
@@ -334,8 +334,8 @@ function MainOscilloscope(props: {
             toggle={toggle}
             latest={latest}
             sources={props.sources}
-            selected={props.selected}
-            onSelectSource={props.onSelectSource}
+            shown={props.shown}
+            onToggleSource={props.onToggleSource}
             sourceLatest={(name) => store.latestOf(name)}
         />
     </div>;
@@ -352,8 +352,8 @@ export function SavedScope(props: {store: ScopeStore, rate: number}) {
         state={'saved'}
         totalTicks={store.totalTicks}
         sources={store.sources}
-        selected={store.usesTelemetry ? store.selected : undefined}
-        onSelectSource={(channel, name) => store.selectSource(channel, name)}
+        shown={store.usesTelemetry ? store.selected : undefined}
+        onToggleSource={(name) => store.toggleSource(name)}
         store={store}
         rate={props.rate}
     />;
@@ -374,8 +374,8 @@ export function Oscilloscope(props: OscilloscopeProps) {
             state={props.state || 'idle'}
             totalTicks={store.totalTicks}
             sources={store.sources}
-            selected={store.usesTelemetry ? store.selected : undefined}
-            onSelectSource={(channel, name) => store.selectSource(channel, name)}
+            shown={store.usesTelemetry ? store.selected : undefined}
+            onToggleSource={(name) => store.toggleSource(name)}
             store={store}
         />,
         title: "Telemetry",

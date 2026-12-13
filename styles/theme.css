@@ -2158,7 +2158,7 @@ body {
     white-space: nowrap;
 }
 
-/* Scope source picker (right-click a channel): a themed dropdown menu like the track menu */
+/* Scope trace picker (Traces, or right-click a channel): a themed dropdown menu like the track menu */
 .tt-scope-source-menu {
     position: fixed;
     z-index: 1080;
@@ -2186,9 +2186,11 @@ body {
     font-size: 11px;
 }
 
-.tt-scope-source-name { display: inline-flex; align-items: center; gap: 4px; }
+.tt-scope-source-name { display: inline-flex; align-items: center; gap: 6px; }
+.tt-scope-source-name > .bi { color: var(--tt-muted); }
+.tt-scope-source-on .tt-scope-source-name > .bi { color: var(--tt-accent); }
 
-/* Channels that already show a value: their number in the channel colour, like the tiles */
+/* The channel that shows a value: its number in the channel colour, like the tiles */
 .tt-scope-source-tag {
     display: inline-flex;
     align-items: center;

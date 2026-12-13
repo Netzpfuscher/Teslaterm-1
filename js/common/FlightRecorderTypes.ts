@@ -177,8 +177,8 @@ export interface ScopeSnapshotOf<Memory> {
     // Registered telemetry (newer firmware)
     telemetry?: {
         metadata: NumericTelemetryMetadata[];
-        // Value shown on each scope channel
-        selected: string[];
+        // Value shown on each scope channel (null: a free slot)
+        selected: Array<string | null | undefined>;
         ticks: number;
         values: Array<{name: string, key: string, memory: Memory}>;
     };
