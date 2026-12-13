@@ -1,7 +1,8 @@
-import React, {CSSProperties, useEffect, useRef, useState} from "react";
+import React, {CSSProperties, useContext, useEffect, useRef, useState} from "react";
 import {Button} from "react-bootstrap";
 import DropdownMenu from "react-bootstrap/DropdownMenu";
 import {createPortal} from "react-dom";
+import {OverlayContainerContext} from "./PopOutWindow";
 
 export interface DropdownProps {
     children: React.ReactNode;
@@ -24,13 +25,17 @@ export interface DropdownProps {
  * overflow clipping (scope panels, scrollable sliders, Allotment panes).
  * Keeping the menu inside such a panel makes it open behind or get clipped by
  * the panel. A fixed portal keeps the menu above the whole UI while preserving
- * the lightweight custom toggle behavior.
+ * the lightweight custom toggle behavior. In a pop-out window (PopOutWindow) the menu opens in that window.
  */
 export function TTDropdown(props: DropdownProps) {
     const [shown, setShown] = useState(false);
     const buttonRef = useRef<HTMLButtonElement>();
     const menuRef = useRef<HTMLDivElement>();
     const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
+    // The window the button is in: the main window or a pop-out
+    const container = useContext(OverlayContainerContext) ?? document.body;
+    const doc = container.ownerDocument;
+    const win = doc.defaultView ?? window;
 
     const placeMenu = () => {
         if (!buttonRef.current) {
@@ -38,12 +43,12 @@ export function TTDropdown(props: DropdownProps) {
         }
         const rect = buttonRef.current.getBoundingClientRect();
         const width = Math.max(rect.width, props.menuMinWidth ?? 190);
-        const maxHeight = Math.min(340, Math.max(160, window.innerHeight - 16));
+        const maxHeight = Math.min(340, Math.max(160, win.innerHeight - 16));
         let top = rect.bottom + 4;
-        if (top + Math.min(maxHeight, 240) > window.innerHeight) {
+        if (top + Math.min(maxHeight, 240) > win.innerHeight) {
             top = Math.max(8, rect.top - Math.min(maxHeight, 240) - 4);
         }
-        const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8));
+        const left = Math.min(Math.max(8, rect.left), Math.max(8, win.innerWidth - width - 8));
         setMenuStyle({
             left,
             maxHeight,
@@ -71,17 +76,17 @@ export function TTDropdown(props: DropdownProps) {
             }
         };
         const onViewportChange = () => placeMenu();
-        document.addEventListener('mousedown', onPointerDown);
-        document.addEventListener('keydown', onKeyDown);
-        window.addEventListener('resize', onViewportChange);
-        window.addEventListener('scroll', onViewportChange, true);
+        doc.addEventListener('mousedown', onPointerDown);
+        doc.addEventListener('keydown', onKeyDown);
+        win.addEventListener('resize', onViewportChange);
+        win.addEventListener('scroll', onViewportChange, true);
         return () => {
-            document.removeEventListener('mousedown', onPointerDown);
-            document.removeEventListener('keydown', onKeyDown);
-            window.removeEventListener('resize', onViewportChange);
-            window.removeEventListener('scroll', onViewportChange, true);
+            doc.removeEventListener('mousedown', onPointerDown);
+            doc.removeEventListener('keydown', onKeyDown);
+            win.removeEventListener('resize', onViewportChange);
+            win.removeEventListener('scroll', onViewportChange, true);
         };
-    }, [shown]);
+    }, [shown, doc, win]);
 
     const menu = shown && createPortal(
         <div
@@ -100,7 +105,7 @@ export function TTDropdown(props: DropdownProps) {
                 {props.children}
             </DropdownMenu>
         </div>,
-        document.body,
+        container,
     );
 
     return <>
