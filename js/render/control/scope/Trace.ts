@@ -22,9 +22,9 @@ export function channelLabel(config: {id: number}) {
     return String(config.id + 1);
 }
 
-// Graticule: 10 divisions across, 8 high (as on most bench scopes)
-export const NUM_HORIZONTAL_DIVS = 10;
-export const NUM_VERTICAL_DIVS = 8;
+// The default scale of a channel spreads its range over this many divisions (the screen itself has as many divisions
+// as fit, ScopeView.divisionsFor)
+export const BASE_DIVISIONS = 8;
 
 export class TraceConfig {
     public readonly wavecolor: string;
@@ -35,13 +35,13 @@ export class TraceConfig {
     // Shown scale: units per division, and the value at the bottom edge of the screen
     public readonly perDiv: number;
     public readonly visualOffset: number;
-    // The default scale (the channel's full range over the screen), for the memory strip and "reset"
+    // The default scale (the channel's full range over BASE_DIVISIONS), for the memory strip and "reset"
     public readonly basePerDiv: number;
     public readonly baseOffset: number;
     public readonly divider: number;
 
     public constructor(cfg: ScopeTraceConfig) {
-        const perDiv = (cfg.max - cfg.min) / NUM_VERTICAL_DIVS;
+        const perDiv = (cfg.max - cfg.min) / BASE_DIVISIONS;
         this.wavecolor = traceColor(cfg.id);
         this.id = cfg.id;
         this.name = cfg.name;

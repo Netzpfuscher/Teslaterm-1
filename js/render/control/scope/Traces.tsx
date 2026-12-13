@@ -1,10 +1,11 @@
 import {CanvasComponent} from "./CanvasComponent";
 import {CursorState} from "./Measurements";
-import {DEFAULT_VIEW, sampleToX, ScopeView, valueToY, xToSample} from "./ScopeView";
-import {channelLabel, cssColor, NUM_HORIZONTAL_DIVS, NUM_VERTICAL_DIVS, OscilloscopeTrace, TraceConfig} from "./Trace";
+import {DEFAULT_VIEW, divisionsFor, samplesPerPixel, sampleToX, ScopeView, valueToY, xToSample} from "./ScopeView";
+import {channelLabel, cssColor, OscilloscopeTrace, TraceConfig} from "./Trace";
 
 /*
- * The scope screen: graticule (10 x 8 divisions, dotted, with a ticked centre cross), the traces from the sample memory,
+ * The scope screen: graticule (an even number of divisions of about the same size each way, dotted, with a ticked
+ * centre cross), the traces from the sample memory,
  * and the markers at the edges as on a bench scope: each channel's zero level as a numbered tag on the left, the
  * trigger level as a "T" tag on the right and the trigger point as a "T" at the top.
  */
@@ -80,8 +81,10 @@ function drawTag(
 }
 
 function drawGraticule(ctx: CanvasRenderingContext2D, width: number, height: number) {
-    const divX = width / NUM_HORIZONTAL_DIVS;
-    const divY = height / NUM_VERTICAL_DIVS;
+    const columns = divisionsFor(width);
+    const rows = divisionsFor(height);
+    const divX = width / columns;
+    const divY = height / rows;
     const px = (v: number) => Math.round(v) + 0.5;
     ctx.save();
     ctx.lineWidth = 1;
@@ -89,11 +92,11 @@ function drawGraticule(ctx: CanvasRenderingContext2D, width: number, height: num
     ctx.strokeStyle = cssColor('--tt-scope-border-strong', '#3a3f47');
     ctx.setLineDash([1, 3]);
     ctx.beginPath();
-    for (let i = 1; i < NUM_HORIZONTAL_DIVS; ++i) {
+    for (let i = 1; i < columns; ++i) {
         ctx.moveTo(px(i * divX), 0);
         ctx.lineTo(px(i * divX), height);
     }
-    for (let i = 1; i < NUM_VERTICAL_DIVS; ++i) {
+    for (let i = 1; i < rows; ++i) {
         ctx.moveTo(0, px(i * divY));
         ctx.lineTo(width, px(i * divY));
     }
@@ -109,7 +112,7 @@ function drawGraticule(ctx: CanvasRenderingContext2D, width: number, height: num
     ctx.lineTo(width, cy);
     ctx.moveTo(cx, 0);
     ctx.lineTo(cx, height);
-    for (let i = 1; i < NUM_HORIZONTAL_DIVS * 5; ++i) {
+    for (let i = 1; i < columns * 5; ++i) {
         const x = px(i * divX / 5);
         const len = i % 5 === 0 ? 5 : 3;
         ctx.moveTo(x, cy - len);
@@ -120,7 +123,7 @@ function drawGraticule(ctx: CanvasRenderingContext2D, width: number, height: num
         ctx.moveTo(x, height);
         ctx.lineTo(x, height - len);
     }
-    for (let i = 1; i < NUM_VERTICAL_DIVS * 5; ++i) {
+    for (let i = 1; i < rows * 5; ++i) {
         const y = px(i * divY / 5);
         const len = i % 5 === 0 ? 5 : 3;
         ctx.moveTo(cx - len, y);
@@ -243,9 +246,13 @@ function drawEdgeArrow(
     ctx.restore();
 }
 
-/** Where a channel's zero tag sits: at its zero, kept on the screen when zero is off it (then an arrow at the edge) */
+/**
+ * Where a channel's zero tag sits: exactly at its zero while that is on the screen (half the tag may be cut off at the
+ * edge), else the middle of the arrow at the top or bottom edge
+ */
 export function zeroTagY(config: TraceConfig, height: number) {
-    return Math.max(7, Math.min(height - 7, valueToY(config, 0, height)));
+    const y = valueToY(config, 0, height);
+    return y < 0 ? TAG_HEIGHT / 2 : y > height ? height - TAG_HEIGHT / 2 : y;
 }
 
 /** 'up' / 'down' if a channel's zero is above / below the screen */
@@ -399,7 +406,8 @@ function drawTrace(trace: OscilloscopeTrace, ctx: CanvasRenderingContext2D, widt
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = config.wavecolor;
-    ctx.lineWidth = view.samplesPerPixel > 1 ? 1.25 : 1.75;
+    const spp = samplesPerPixel(view, width);
+    ctx.lineWidth = spp > 1 ? 1.25 : 1.75;
 
     ctx.beginPath();
     let started = false;
@@ -430,7 +438,7 @@ function drawTrace(trace: OscilloscopeTrace, ctx: CanvasRenderingContext2D, widt
             }
         }
     };
-    if (view.samplesPerPixel <= 1) {
+    if (spp <= 1) {
         // Zoomed in (or 1:1): a line through every sample, one past each edge so the line reaches it
         const first = Math.max(0, Math.floor(view.panSamples) - 1);
         const last = Math.min(oldestFromRight, exactFromRight, Math.ceil(xToSample(0, width, view)) + 1);
@@ -445,7 +453,7 @@ function drawTrace(trace: OscilloscopeTrace, ctx: CanvasRenderingContext2D, widt
     }
     ctx.stroke();
 
-    if (view.samplesPerPixel < 1 / 4) {
+    if (spp < 1 / 4) {
         // Far zoomed in: dots on the samples themselves
         ctx.fillStyle = config.wavecolor;
         const first = Math.max(0, Math.floor(view.panSamples));

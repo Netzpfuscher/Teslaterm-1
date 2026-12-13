@@ -2,8 +2,8 @@ import React, {useRef} from "react";
 import {Hint} from "../../TTWidgets";
 import {CanvasComponent} from "./CanvasComponent";
 import {RAW_CAPACITY} from "./ScopeMemory";
-import {centreOn, ScopeView} from "./ScopeView";
-import {cssColor, NUM_VERTICAL_DIVS, OscilloscopeTrace} from "./Trace";
+import {centreOn, samplesPerPixel, ScopeView} from "./ScopeView";
+import {BASE_DIVISIONS, cssColor, OscilloscopeTrace} from "./Trace";
 import {formatDuration} from "./Trigger";
 
 /*
@@ -30,7 +30,7 @@ function draw(ctx: CanvasRenderingContext2D, width: number, height: number, prop
     ctx.save();
     for (const trace of props.traces) {
         // Always the channel's full range, whatever scale the screen shows
-        const span = trace.config.basePerDiv * NUM_VERTICAL_DIVS || 1;
+        const span = trace.config.basePerDiv * BASE_DIVISIONS || 1;
         const y = (value: number) => {
             const relative = (value - trace.config.baseOffset) / span;
             return height - 2 - Math.max(0, Math.min(1, relative)) * (height - 4);
@@ -65,7 +65,7 @@ function draw(ctx: CanvasRenderingContext2D, width: number, height: number, prop
     ctx.globalAlpha = 1;
     // The part on the screen: bright between brackets, the rest dimmed
     const newest = props.view.panSamples;
-    const oldest = newest + props.screenWidth * props.view.samplesPerPixel;
+    const oldest = newest + props.screenWidth * samplesPerPixel(props.view, props.screenWidth);
     const left = Math.max(0, toX(oldest));
     const right = Math.min(width, toX(newest));
     ctx.fillStyle = cssColor('--tt-scope-bg', '#0f1012');
@@ -105,7 +105,7 @@ export function MemoryOverview(props: MemoryOverviewProps) {
         const rect = ref.current.getBoundingClientRect();
         return (rect.right - clientX) / Math.max(1, rect.width) * Math.max(1, props.history);
     };
-    const visible = props.screenWidth * props.view.samplesPerPixel;
+    const visible = props.screenWidth * samplesPerPixel(props.view, props.screenWidth);
     const move = (clientX: number) => {
         const centre = fromRightAt(clientX) + (drag.current?.offset ?? 0);
         props.setView(centreOn(props.view, centre, props.screenWidth, props.history));

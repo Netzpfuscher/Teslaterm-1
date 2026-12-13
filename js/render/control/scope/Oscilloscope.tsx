@@ -18,10 +18,11 @@ import {ScopeSettings} from "./ScopeSettings";
 import {CursorOverlay, CursorState, MeasurementPanel, useMeasurementSettings} from "./Measurements";
 import {MemoryOverview} from "./MemoryOverview";
 import {
-    ChannelScale, DEFAULT_VIEW, isDefaultView, nextScaleStep, rescaleChannel, ScopeView, withClampedView, xToSample,
+    ChannelScale, DEFAULT_VIEW, isDefaultView, nextScaleStep, rescaleChannel, samplesPerPixel, ScopeView,
+    withClampedView, xToSample,
 } from "./ScopeView";
 import {ScopeStore, useScopeStore, useStoredRef, useStoredState} from "./ScopeStore";
-import {NUM_HORIZONTAL_DIVS, OscilloscopeTrace} from "./Trace";
+import {OscilloscopeTrace} from "./Trace";
 import {Traces} from "./Traces";
 import {
     formatTimebase, RunState, RunStopButton, TriggerControls, TriggerSettings, useTickRate, useTrigger,
@@ -209,7 +210,7 @@ function MainOscilloscope(props: {
         setStopped(false);
         setRawView((old) => ({...old, panSamples: 0}));
         // The trigger point ends up in the middle of the screen
-        trigger.arm(settings, size.width * view.samplesPerPixel / 2);
+        trigger.arm(settings, size.width * samplesPerPixel(view, size.width) / 2);
     };
     // Oldest and newest sample on the screen, in samples from the newest sample
     const screen: [number, number] = [view.panSamples, Math.max(view.panSamples, xToSample(0, size.width, view))];
@@ -229,7 +230,7 @@ function MainOscilloscope(props: {
         }
         setHidden(next);
     };
-    const samplesPerDiv = size.width / NUM_HORIZONTAL_DIVS * view.samplesPerPixel;
+    const samplesPerDiv = view.samplesPerDiv;
     // Dark like an instrument screen in both themes: the controls inside follow (Bootstrap colour mode per element)
     return <div className={'tt-scope'} data-bs-theme={'dark'}>
         <div className={'tt-scope-toolbar'}>
@@ -238,8 +239,9 @@ function MainOscilloscope(props: {
                 <span className={'tt-scope-live-label tt-scope-state-' + props.state}>{STATE_LABEL[props.state]}</span>
             </div>
             <RunStopButton state={runState} onClick={runOrStop}/>
-            <Hint hint={'Horizontal: time per division (the screen is 10 divisions wide), from the telemetry rate ' +
-                'of the UD3. Zoom with the mouse wheel in the picture, scroll by dragging it.'}>
+            <Hint hint={'Horizontal: time per division, from the telemetry rate of the UD3. A bigger window shows more ' +
+                'divisions at the same time per division. ' +
+                'Zoom with the mouse wheel in the picture, scroll by dragging it.'}>
                 <span className={'tt-scope-box'}>
                     <span className={'tt-scope-box-tag'}>H</span>
                     <span className={'tt-scope-box-value'}>{formatTimebase(samplesPerDiv, tickRate)}</span>
@@ -306,6 +308,7 @@ function MainOscilloscope(props: {
                 settings={measureSettings}
                 screen={screen}
                 ticksPerSecond={tickRate}
+                screenHeight={size.height}
                 clearStats={props.clearStats}
                 selected={selected}
                 onSelect={setSelected}

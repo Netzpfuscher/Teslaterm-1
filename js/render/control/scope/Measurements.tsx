@@ -6,7 +6,7 @@ import {
     moveChannel, panBy, rescaleChannel, sampleToX, ScopeView, valueToY, xToSample, yToValue, zoomTime, ChannelScale,
 } from "./ScopeView";
 import {BLOCK} from "./ScopeMemory";
-import {Measured, measuredFrom, NUM_VERTICAL_DIVS, OscilloscopeTrace} from "./Trace";
+import {Measured, measuredFrom, OscilloscopeTrace} from "./Trace";
 import {ZERO_TAG_WIDTH, zeroTagY} from "./Traces";
 
 /*
@@ -425,6 +425,8 @@ function RangeButton(props: {value: MeasureRange, settings: MeasurementSettings,
 export function MeasurementPanel(props: {
     traces: OscilloscopeTrace[], cursors: CursorState, setCursors: (c: CursorState) => void,
     settings: MeasurementSettings, screen: [number, number], ticksPerSecond: number | undefined,
+    // Height of the screen in pixels: the level cursors start at a quarter and three quarters of it
+    screenHeight: number,
     clearStats: () => void,
     // Selected channel: its card is highlighted; clicking a card selects its channel
     selected?: string, onSelect?: (name: string) => void,
@@ -450,9 +452,8 @@ export function MeasurementPanel(props: {
             props.setCursors({...cursors, level: undefined});
             return;
         }
-        const span = trace.config.perDiv * NUM_VERTICAL_DIVS;
-        const bottom = trace.config.visualOffset;
-        props.setCursors({...cursors, level: {channel: name, values: [bottom + span * 0.25, bottom + span * 0.75]}});
+        const value = (fraction: number) => yToValue(trace.config, props.screenHeight * (1 - fraction), props.screenHeight);
+        props.setCursors({...cursors, level: {channel: name, values: [value(0.25), value(0.75)]}});
     };
     const seconds = (samples: number) => props.ticksPerSecond ? samples / props.ticksPerSecond : undefined;
     const dt = cursors.time ? seconds(cursors.time[0] - cursors.time[1]) : undefined;
