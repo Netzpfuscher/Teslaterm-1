@@ -1,6 +1,6 @@
 import React, {useEffect, useMemo, useRef, useState} from "react";
 import {Button, Form} from "react-bootstrap";
-import {UD3ConnectionType} from "../../common/constants";
+import {isSimulatorType, UD3ConnectionType} from "../../common/constants";
 import {
     ConnectionTarget,
     describeTarget,
@@ -63,7 +63,9 @@ interface Candidate {
 function collectCandidates(listTargets: ConnectionTarget[], favourites: Favourite[]): Candidate[] {
     const result: Candidate[] = [];
     const add = (target: ConnectionTarget, fromList: boolean) => {
-        if (getTargetProblem(target) || result.some((c) => targetsEqual(c.target, target))) {
+        // A simulated UD3 has no firmware to update
+        if (getTargetProblem(target) || isSimulatorType(target.type) ||
+            result.some((c) => targetsEqual(c.target, target))) {
             return;
         }
         result.push({
@@ -482,10 +484,20 @@ export function FirmwareUpdate(props: FirmwareUpdateProps) {
             <div className={'tt-fw-header-text'}>
                 <h1 className={'tt-fw-title'}>Firmware update</h1>
                 <div className={'tt-card-subtitle'}>
-                    Every coil gets the kill bit and its bus switched off. Flashing only starts once all buses are
-                    discharged.
+                    Every coil gets the kill bit and its bus switched off, and its settings are saved. Flashing only
+                    starts once all buses are discharged.
                 </div>
             </div>
+            <Button
+                variant={'outline-secondary'}
+                size={'sm'}
+                className={'tt-fw-header-button'}
+                title={'Before every update Teslaterm saves each UD3\'s settings in this folder, one file per coil and ' +
+                    'update. To restore them, open the coil\'s Settings and use "Import JSON".'}
+                onClick={() => processIPC.send(channels.openBackupFolder, undefined)}
+            >
+                <Icon name={'folder2-open'}/> Settings backups
+            </Button>
             <span className={'tt-fw-pill ' + pillClass}><Icon name={pillIcon}/> {pillText}</span>
         </header>
         <div className={'tt-fw-body'}>
@@ -574,9 +586,9 @@ export function FirmwareUpdate(props: FirmwareUpdateProps) {
                 <div className={'tt-fw-final-text'}>
                     <strong>Ready to update {chosen.length === 1 ? `"${chosen[0].name}"` : `${chosen.length} coils`}?</strong>
                     <span>
-                        Teslaterm connects to {chosen.length === 1 ? 'the coil' : 'every coil'}, sets the kill bit,
-                        switches the bus off and waits for it to discharge. Don't power off or unplug a coil while it is
-                        flashed.
+                        Teslaterm connects to {chosen.length === 1 ? 'the coil' : 'every coil'}, saves its settings,
+                        sets the kill bit, switches the bus off and waits for it to discharge. Don't power off or unplug
+                        a coil while it is flashed.
                     </span>
                 </div>
                 <Button variant={'outline-secondary'} onClick={() => setConfirming(false)}>Back</Button>

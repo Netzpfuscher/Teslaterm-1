@@ -1,5 +1,6 @@
-import {BrowserWindow, dialog} from "electron";
+import {app, BrowserWindow, dialog, shell} from "electron";
 import * as fs from "fs";
+import * as path from "path";
 import {CoilID, UD3ConnectionType} from "../../../common/constants";
 import {describeTarget, getConnectionTypeInfo, toUD3Options} from "../../../common/ConnectionConfig";
 import {
@@ -14,7 +15,13 @@ import {
 } from "../../../common/FirmwareUpdateTypes";
 import {sleep, withTimeout} from "../../../common/helper";
 import {DroppedFile, IPC_CONSTANTS_TO_MAIN} from "../../../common/IPCConstantsToMain";
-import {ConnectionStatus, DEFAULT_UD3_STATE, IPC_CONSTANTS_TO_RENDERER, UD3State} from "../../../common/IPCConstantsToRenderer";
+import {
+    ConnectionStatus,
+    DEFAULT_UD3_STATE,
+    IPC_CONSTANTS_TO_RENDERER,
+    UD3ConfigOption,
+    UD3State,
+} from "../../../common/IPCConstantsToRenderer";
 import {UD3ConnectionOptions} from "../../../common/SingleConnectionOptions";
 import {ipcs, MainIPC, processIPC} from "../../ipc/IPCProvider";
 import {mainWindow} from "../../main_electron";
@@ -42,6 +49,7 @@ import {getResponseTime, resetResponseTimeout} from "../state/Connected";
 import {IConnectionState} from "../state/IConnectionState";
 import {createUD3Connection, Idle, resolveUDPAddress} from "../state/Idle";
 import * as telemetry from "../telemetry";
+import {requestConfig} from "../telemetry/TelemetryFrame";
 import {getUD3State, setUD3State} from "../telemetry/UD3State";
 import {TerminalHandle, UD3Connection} from "../types/UD3Connection";
 
@@ -54,6 +62,10 @@ import {TerminalHandle, UD3Connection} from "../types/UD3Connection";
  * protocol. Network (Fibernet): the image is uploaded by FTP and Fibernet writes it to the UD3; a Fibernet firmware
  * (.hex) is uploaded by FTP as well and installed by resetting Fibernet. After each update the coil is opened again to
  * see that it runs.
+ *
+ * Before anything is flashed, each running UD3's settings are saved as a settings file (the format of the settings
+ * export, so it can be imported again) in <user data>/settings-backups: a new firmware can reset them. A coil whose
+ * settings can't be read is not flashed.
  *
  * The coils are registered like normal coils (telemetry and commands work as usual), but the main window doesn't show
  * them, and the connect screen can't connect while an update runs.
@@ -82,6 +94,15 @@ const VERIFY_FTP_MS = 90_000;
 const FLASH_TIMEOUT_MS = 600_000;
 const VERIFY_FIBERNET_MS = 120_000;
 const MAX_LOG_LINES = 600;
+// Reading the settings for the backup (config_get)
+const BACKUP_TIMEOUT_MS = 10_000;
+
+/** Where the settings are saved before an update (created if missing) */
+export function settingsBackupFolder() {
+    const folder = path.join(app.getPath('userData'), 'settings-backups');
+    fs.mkdirSync(folder, {recursive: true});
+    return folder;
+}
 
 const FILE_FILTERS: {[kind in FirmwareKind]: Electron.FileFilter} = {
     fibernet: {extensions: ['hex'], name: 'Fibernet firmware (.hex)'},
@@ -401,10 +422,14 @@ class FirmwareUpdater {
             } else {
                 await this.open(job, CONNECT_TIMEOUT_MS);
                 this.addLog('info', 'Kill bit set, bus off', job);
+                await this.backupSettings(job);
                 if (network) {
                     job.ftpHost = this.ftpAddress(job);
                     await this.checkFTP(job);
                 }
+            }
+            if (job.request.alreadyInBootloader) {
+                this.addLog('warn', 'No settings backup: the UD3 is in its bootloader, so it can\'t send them', job);
             }
             await this.waitDischarged(job);
         } catch (e) {
@@ -449,6 +474,36 @@ class FirmwareUpdater {
             await sleep(100);
         }
         job.state.udName = connection.getUDName() || job.state.udName;
+    }
+
+    /** Saves the UD3's settings (as the settings export does) before anything is changed */
+    private async backupSettings(job: CoilJob) {
+        this.setPhase(job, 'connecting', 'Saving the settings…');
+        let options: UD3ConfigOption[] = [];
+        try {
+            options = await withTimeout(
+                new Promise<UD3ConfigOption[]>((resolve) => requestConfig(job.coil, resolve)), BACKUP_TIMEOUT_MS,
+                'Reading the settings',
+            );
+        } catch (e) {
+            throw new Error(`Could not read the UD3's settings for the backup (${errorText(e)}), so nothing was ` +
+                'flashed. Try again; if it keeps failing, export the settings yourself first.');
+        }
+        if (options.length === 0) {
+            throw new Error('The UD3 sent no settings for the backup, so nothing was flashed');
+        }
+        const settings: {[name: string]: string} = {};
+        for (const option of options) {
+            settings[option.name] = option.current;
+        }
+        const now = new Date();
+        const two = (n: number) => n.toString().padStart(2, '0');
+        const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}_` +
+            `${two(now.getHours())}-${two(now.getMinutes())}-${two(now.getSeconds())}`;
+        const name = (job.state.udName || job.request.name || 'UD3').replace(/[^\w.-]+/g, '_');
+        const file = path.join(settingsBackupFolder(), `${name}_${stamp}.json`);
+        await fs.promises.writeFile(file, JSON.stringify(settings, null, 2));
+        this.addLog('ok', `Settings saved (${options.length} values): ${path.basename(file)}`, job);
     }
 
     private async sendSecure(job: CoilJob) {
@@ -933,4 +988,7 @@ export function registerFirmwareIPC(ipc: MainIPC) {
     ipc.on(channels.cancel, () => updater.cancel());
     ipc.on(channels.confirmDischarged, (index) => updater.confirmDischarged(index));
     ipc.on(channels.reset, () => updater.reset());
+    ipc.on(channels.openBackupFolder, () => {
+        shell.openPath(settingsBackupFolder()).catch((e) => console.error('Opening the settings backups', e));
+    });
 }

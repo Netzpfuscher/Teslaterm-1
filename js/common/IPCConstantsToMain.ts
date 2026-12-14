@@ -146,6 +146,8 @@ export const IPC_CONSTANTS_TO_MAIN = {
         confirmDischarged: makeKey<number>('firmware-confirm-discharged'),
         // Back to choosing files and coils after an update
         reset: makeKey<undefined>('firmware-reset'),
+        // Opens the folder with the settings saved before each update
+        openBackupFolder: makeKey<undefined>('firmware-open-backup-folder'),
     },
     signals: {
         // A signal-state view opened/closed for this coil

@@ -2244,6 +2244,11 @@ body {
     font-size: 19px;
 }
 
+.tt-fw-header-button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
 .tt-fw-header-text {
     flex: 1 1 auto;
     min-width: 0;
