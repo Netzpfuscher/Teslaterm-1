@@ -67,6 +67,8 @@ export const IPC_CONSTANTS_TO_MAIN = {
         requestSuggestions: makeKey<undefined>('request-connect-suggestions'),
         // Choose the settings file of a simulated UD3 with the file dialog (the answer names the request)
         chooseSimConfigFile: makeKey<string>('choose-sim-config-file'),
+        // Choose the simulator program with the file dialog (starting at the current one)
+        chooseSimProgram: makeKey<{requestId: string, current: string}>('choose-sim-program'),
     },
     loadFile: makeKey<DroppedFile[]>('load-file'),
     // Files dropped onto the window: songs are added to the playlist and the first one is loaded right away

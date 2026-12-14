@@ -49,6 +49,10 @@ export const IPC_CONSTANTS_TO_RENDERER = {
         setCachedCoils: makeKey<Array<{name: string, savedAt: string}>>('suggest-cached-coils'),
         // The settings file chosen for a simulated UD3 (requestId: as sent with chooseSimConfigFile)
         simConfigFileChosen: makeKey<{requestId: string, path: string}>('sim-config-file-chosen'),
+        // The simulator program chosen in the file dialog (for the form that asked)
+        simProgramChosen: makeKey<{requestId: string, path: string}>('sim-program-chosen'),
+        // The simulator program chosen last: new simulated coils start with it
+        setLastSimProgram: makeKey<string>('suggest-sim-program'),
         // Opening the coils failed before the first one was set up (the connect screen stays): why
         connectFailed: makeKey<string>('connect-failed'),
     },

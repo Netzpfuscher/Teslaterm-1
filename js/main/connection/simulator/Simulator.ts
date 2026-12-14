@@ -5,7 +5,8 @@ import os from "os";
 import path from "path";
 import {CoilID, UD3ConnectionType} from "../../../common/constants";
 import {SimConnectionOptions} from "../../../common/SingleConnectionOptions";
-import {getCoilCache} from "../../UIConfigHandler";
+import {locateSimProgram} from "../../../common/SimProgram";
+import {getCoilCache, setLastSimProgram} from "../../UIConfigHandler";
 
 /*
  * UD3 simulators started for the connection types "Simulated UD3" and "Simulated UD3 with Fibernet": the UD3 firmware
@@ -25,10 +26,12 @@ const KEPT_LINES = 30;
 
 /*
  * Runs in WSL (bash -c): a fresh working folder, the settings file's Windows path converted, then the simulator.
- * $1: program, $2: settings file (Windows path or empty), then the simulator's arguments.
+ * $1: program (Linux path, or a Windows path if $3 is "win"), $2: settings file (Windows path or empty), then the
+ * simulator's arguments.
  */
 const WSL_WRAPPER = [
-    'prog="$1"; cfg="$2"; shift 2',
+    'prog="$1"; cfg="$2"; kind="$3"; shift 3',
+    'if [ "$kind" = win ]; then prog="$(wslpath -u "$prog")"; fi',
     'prog="${prog/#\\~/$HOME}"',
     'dir="$(mktemp -d /tmp/teslaterm-ud3sim.XXXXXX)" && cd "$dir" || exit 1',
     'if [ -n "$cfg" ]; then set -- "$@" --config "$(wslpath -u "$cfg")"; fi',
@@ -77,8 +80,8 @@ class SimulatorProcess {
                     this.linuxPID = Number.parseInt(value, 10);
                 } else if (name === 'UD3SIM_MISSING') {
                     clearTimeout(timeout);
-                    reject(new Error(`The simulator program ${value} was not found. Build it (UD3/simulator, ` +
-                        `make) or enter its path in the coil's settings.`));
+                    reject(new Error(`The simulator program ${value} was not found. Build it (UD3 firmware source, ` +
+                        `folder "simulator", command make) and choose it in the coil's settings.`));
                 } else if (name === 'UD3SIM_PORT' && address) {
                     clearTimeout(timeout);
                     resolve({address, port: Number.parseInt(value, 10)});
@@ -201,12 +204,13 @@ function start(key: string, options: SimConnectionOptions, fibernet: boolean): S
             args.push('--config-readonly');
         }
     }
-    const program = options.program.trim();
-    if (process.platform === 'win32') {
-        const distro = options.wslDistro.trim();
+    const location = locateSimProgram(options.program, process.platform === 'win32', options.wslDistro);
+    const program = location.path;
+    if (location.wsl) {
         return new SimulatorProcess(key, 'wsl.exe', [
-            ...distroArgs(distro), '-e', 'bash', '-c', WSL_WRAPPER, 'teslaterm-ud3sim', program, settingsFile, ...args,
-        ], undefined, distro);
+            ...distroArgs(location.distro), '-e', 'bash', '-c', WSL_WRAPPER, 'teslaterm-ud3sim',
+            program, settingsFile, location.windowsPath ? 'win' : 'linux', ...args,
+        ], undefined, location.distro);
     }
     if (settingsFile) {
         args.push('--config', settingsFile);
@@ -229,7 +233,10 @@ export async function ensureSimulator(
         simulator = start(key, options, type === UD3ConnectionType.sim_fibernet);
         simulators.set(coil, simulator);
     }
-    return simulator.ready;
+    const address = await simulator.ready;
+    // New simulated coils start with a program that works
+    setLastSimProgram(options.program.trim());
+    return address;
 }
 
 /** wait: Teslaterm quits */

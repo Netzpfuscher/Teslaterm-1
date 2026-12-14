@@ -60,12 +60,9 @@ export function makeDefaultUDPOptions(): UDPConnectionOptions {
     return {remoteDesc: '', remoteIP: '', udpMinPort: DEFAULT_UDP_PORT, useDesc: false};
 }
 
-// Where .vscode/ud3sim.sh builds the first simulator (in WSL on Windows)
-export const DEFAULT_SIM_PROGRAM = '~/ud3sim-build/simulator/build/ud3sim';
-
 export function makeDefaultSimOptions(): SimConnectionOptions {
     return {
-        cachedCoil: '', configFile: '', configSource: 'default', program: DEFAULT_SIM_PROGRAM, wslDistro: '',
+        cachedCoil: '', configFile: '', configSource: 'default', program: '', wslDistro: '',
         writeBack: false,
     };
 }
@@ -126,7 +123,7 @@ export function getTargetProblem(target: ConnectionTarget): string | undefined {
     } else if (isSimulatorType(target.type)) {
         const sim = target.simOptions;
         if (isBlank(sim.program)) {
-            return 'Enter the simulator program';
+            return 'Choose the simulator program (ud3sim)';
         }
         if (sim.configSource === 'cached' && isBlank(sim.cachedCoil)) {
             return 'Choose the coil whose settings the simulator uses';

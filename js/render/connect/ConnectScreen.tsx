@@ -66,16 +66,21 @@ function useDeviceSuggestions(): DeviceSuggestions {
     const [serialPorts, setSerialPorts] = useState([]);
     const [udpDevices, setUDPDevices] = useState([]);
     const [cachedCoils, setCachedCoils] = useState([]);
+    const [lastSimProgram, setLastSimProgram] = useState('');
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.connect.setSerialSuggestions, setSerialPorts);
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.connect.setUDPSuggestions, setUDPDevices);
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.connect.setCachedCoils, setCachedCoils);
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.connect.setLastSimProgram, setLastSimProgram);
     useEffect(() => {
         const request = () => processIPC.send(IPC_CONSTANTS_TO_MAIN.connect.requestSuggestions, undefined);
         request();
         const timer = setInterval(request, 10000);
         return () => clearInterval(timer);
     }, []);
-    return useMemo(() => ({cachedCoils, serialPorts, udpDevices}), [cachedCoils, serialPorts, udpDevices]);
+    return useMemo(
+        () => ({cachedCoils, lastSimProgram, serialPorts, udpDevices}),
+        [cachedCoils, lastSimProgram, serialPorts, udpDevices],
+    );
 }
 
 interface TopBarProps extends ConnectScreenProps {

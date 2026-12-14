@@ -85,6 +85,8 @@ export interface FullUIConfig {
     vmsSentHash?: {[coilName: string]: string};
     // Teslaterm's own settings per coil (by UD3 name)
     coilSettings?: {[coilName: string]: CoilSettings};
+    // The UD3 simulator program chosen last: new simulated coils start with it
+    lastSimProgram?: string;
 }
 
 export interface CoilSettings {

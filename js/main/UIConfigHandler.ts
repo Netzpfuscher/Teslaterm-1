@@ -210,6 +210,18 @@ export function setCoilCache(name: string, entry: CachedCoil) {
     configDirty = true;
 }
 
+export function getLastSimProgram(): string {
+    return getUIConfig().lastSimProgram || '';
+}
+
+export function setLastSimProgram(program: string) {
+    const config = getUIConfig();
+    if (program && config.lastSimProgram !== program) {
+        config.lastSimProgram = program;
+        configDirty = true;
+    }
+}
+
 export function getVMSSentHash(coilName: string): string | undefined {
     return getUIConfig().vmsSentHash?.[coilName];
 }

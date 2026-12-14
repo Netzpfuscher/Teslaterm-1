@@ -1,4 +1,6 @@
 import {dialog} from "electron";
+import * as fs from "fs";
+import * as path from "path";
 import {CoilID} from "../../common/constants";
 import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {
@@ -10,7 +12,7 @@ import {
 import {clearCoils, connectToCoils} from "../connection/connection";
 import {sendConnectionSuggestions} from "../connection/types/Suggestions";
 import {mainWindow} from "../main_electron";
-import {getUIConfig} from "../UIConfigHandler";
+import {getLastSimProgram, getUIConfig, setLastSimProgram} from "../UIConfigHandler";
 import {ipcs, MainIPC} from "./IPCProvider";
 
 export class ConnectionUIIPC {
@@ -25,8 +27,12 @@ export class ConnectionUIIPC {
         this.processIPC.on(IPC_CONSTANTS_TO_MAIN.connect.requestSuggestions, () => {
             sendConnectionSuggestions();
             this.suggestCachedCoils();
+            this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.connect.setLastSimProgram, getLastSimProgram());
         });
         this.processIPC.onAsync(IPC_CONSTANTS_TO_MAIN.connect.chooseSimConfigFile, (requestId) => this.chooseSimConfig(requestId));
+        this.processIPC.onAsync(
+            IPC_CONSTANTS_TO_MAIN.connect.chooseSimProgram, ({requestId, current}) => this.chooseSimProgram(requestId, current),
+        );
         this.processIPC.on(IPC_CONSTANTS_TO_MAIN.clearCoils, clearCoils);
     }
 
@@ -61,6 +67,20 @@ export class ConnectionUIIPC {
         }
     }
 
+    private async chooseSimProgram(requestId: string, current: string) {
+        const result = await dialog.showOpenDialog(mainWindow, {
+            defaultPath: simProgramFolder(current),
+            properties: ['openFile'],
+            title: 'Choose the UD3 simulator (ud3sim)',
+        });
+        const chosen = result.filePaths?.[0];
+        if (!result.canceled && chosen) {
+            setLastSimProgram(chosen);
+            this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.connect.simProgramChosen, {path: chosen, requestId});
+            this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.connect.setLastSimProgram, chosen);
+        }
+    }
+
     /** Opening the coils failed before any was set up: the connect screen shows why (and can try again) */
     public connectFailed(error: string) {
         this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.connect.connectFailed, error);
@@ -69,4 +89,16 @@ export class ConnectionUIIPC {
     public sendConnectionError(coil: CoilID, error: string) {
         ipcs.coilMisc(coil).openToast('Connection Error', error, ToastSeverity.error, 'connect-error');
     }
+}
+
+/** Where the file dialog for the simulator starts: the current program's folder, else (Windows) the WSL files */
+function simProgramFolder(current: string): string | undefined {
+    const candidates = [current.trim(), getLastSimProgram()].filter((p) => p && path.isAbsolute(p));
+    for (const candidate of candidates) {
+        const folder = path.dirname(candidate);
+        if (fs.existsSync(folder)) {
+            return folder;
+        }
+    }
+    return process.platform === 'win32' ? '\\\\wsl.localhost\\' : undefined;
 }

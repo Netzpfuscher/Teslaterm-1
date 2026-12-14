@@ -1,11 +1,10 @@
-import React, {useState} from "react";
+import React, {useEffect, useState} from "react";
 import {Form, ToggleButton, ToggleButtonGroup} from "react-bootstrap";
 import Dropdown from "react-bootstrap/Dropdown";
 import {
     CONNECTION_TYPE_INFO,
     ConnectionTarget,
     DEFAULT_BAUDRATE,
-    DEFAULT_SIM_PROGRAM,
     DEFAULT_UDP_PORT,
     DEFAULT_USB_PRODUCT,
     DEFAULT_USB_VENDOR,
@@ -15,6 +14,7 @@ import {isSimulatorType, UD3ConnectionType} from "../../common/constants";
 import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {AvailableSerialPort, IPC_CONSTANTS_TO_RENDERER, IUDPConnectionSuggestion} from "../../common/IPCConstantsToRenderer";
 import {SerialConnectionOptions, SimConnectionOptions, UDPConnectionOptions} from "../../common/SingleConnectionOptions";
+import {describeSimProgram} from "../../common/SimProgram";
 import {processIPC} from "../ipc/IPCProvider";
 import {useIPCListener} from "../TTComponent";
 import {TTDropdown} from "../TTDropdown";
@@ -26,6 +26,8 @@ export interface DeviceSuggestions {
     udpDevices: IUDPConnectionSuggestion[];
     // Coils Teslaterm cached the settings of (for a simulated UD3)
     cachedCoils: Array<{name: string, savedAt: string}>;
+    // The simulator program chosen last ('' if none yet): new simulated coils start with it
+    lastSimProgram: string;
 }
 
 export interface TargetFormProps {
@@ -333,6 +335,26 @@ function SimFields(props: TargetFormProps) {
             set({configFile: chosen.path});
         }
     });
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.connect.simProgramChosen, (chosen) => {
+        if (chosen.requestId === id) {
+            set({program: chosen.path});
+        }
+    });
+    // A new simulated coil: the program that was used last
+    const lastProgram = props.suggestions.lastSimProgram;
+    useEffect(() => {
+        if (!sim.program.trim() && lastProgram) {
+            set({program: lastProgram});
+        }
+    }, [sim.program, lastProgram]);
+    const chooseProgram = () => processIPC.send(
+        IPC_CONSTANTS_TO_MAIN.connect.chooseSimProgram, {current: sim.program, requestId: id},
+    );
+    const programNote = sim.program.trim() ?
+        describeSimProgram(sim.program, IS_WINDOWS, sim.wslDistro) :
+        'The simulator is the UD3 firmware built as a program for this PC. Build it from the UD3 firmware source ' +
+        '(folder "simulator", command "make"), then choose the file it makes: simulator/build/ud3sim.' +
+        (IS_WINDOWS ? ' On Windows it is built and runs in WSL: the dialog opens in the Linux files.' : '');
     const cached = props.suggestions.cachedCoils;
     const sourceValue = sim.configSource === 'cached' ? 'cached:' + sim.cachedCoil : sim.configSource;
     const unknownCoil = sim.configSource === 'cached' && !cached.some((coil) => coil.name === sim.cachedCoil);
@@ -347,6 +369,30 @@ function SimFields(props: TargetFormProps) {
             'The file is only read: "Save to EEPROM" keeps changes until the simulator stops.',
     }[sim.configSource];
     return <>
+        <Field
+            label={'Simulator program'}
+            htmlFor={`${id}-simprog`}
+            hint={'The UD3 simulator (ud3sim): the real UD3 firmware, built as a program for the PC. Teslaterm starts ' +
+                'it in the background when connecting and stops it when you go back to the connection screen.' +
+                (IS_WINDOWS ? ' On Windows it runs in WSL (Windows Subsystem for Linux).' : '')}
+            wide
+        >
+            <div className={'tt-input-with-addon'}>
+                <Form.Control
+                    id={`${id}-simprog`}
+                    value={sim.program}
+                    placeholder={IS_WINDOWS ? '\\\\wsl.localhost\\Ubuntu\\home\\…\\ud3sim' : '…/simulator/build/ud3sim'}
+                    onChange={(ev) => set({program: ev.target.value})}
+                />
+                <IconButton
+                    icon={'folder2-open'}
+                    hint={'Choose the simulator program'}
+                    onClick={chooseProgram}
+                    className={'tt-input-addon'}
+                />
+            </div>
+            {programNote && <div className={'tt-field-note'}>{programNote}</div>}
+        </Field>
         <Field
             label={'Settings'}
             htmlFor={`${id}-simconfig`}
@@ -408,32 +454,6 @@ function SimFields(props: TargetFormProps) {
                 />
             </Hint>
         </>}
-        <Field
-            label={'Simulator program'}
-            htmlFor={`${id}-simprog`}
-            hint={'The UD3 simulator, built from the UD3 firmware (UD3/simulator, make; in VS Code the task ' +
-                '"UD3 sim: build"). ' + (IS_WINDOWS ? 'On Windows it runs in WSL: enter its path inside WSL.' : '')}
-            wide={!IS_WINDOWS}
-        >
-            <Form.Control
-                id={`${id}-simprog`}
-                value={sim.program}
-                placeholder={DEFAULT_SIM_PROGRAM}
-                onChange={(ev) => set({program: ev.target.value})}
-            />
-        </Field>
-        {IS_WINDOWS && <Field
-            label={'WSL distribution'}
-            htmlFor={`${id}-simdistro`}
-            hint={'The WSL distribution the simulator is built in. Empty: the default one.'}
-        >
-            <Form.Control
-                id={`${id}-simdistro`}
-                value={sim.wslDistro}
-                placeholder={'default'}
-                onChange={(ev) => set({wslDistro: ev.target.value})}
-            />
-        </Field>}
     </>;
 }
 

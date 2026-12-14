@@ -27,9 +27,10 @@ export interface SimConnectionOptions {
     configFile: string;
     // Settings file only: "Save to EEPROM" on the simulated UD3 writes into the file
     writeBack: boolean;
-    // The simulator program (on Windows: its path in WSL), e.g. ~/ud3sim-build/simulator/build/ud3sim
+    // The simulator program (ud3sim). On Windows a path in WSL, see common/SimProgram.ts
     program: string;
-    // Windows: the WSL distribution it runs in ('' = the default one)
+    // Windows, for a program given as a Linux path: the WSL distribution ('' = the default one). Not shown any more:
+    // a program chosen in the file dialog names its distribution (\\wsl.localhost\<distribution>\...)
     wslDistro: string;
 }
 
