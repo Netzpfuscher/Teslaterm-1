@@ -38,6 +38,14 @@ export enum UD3ConnectionType {
     udp_min,
     serial_min,
     serial_plain,
+    // A UD3 simulator Teslaterm starts in the background (main/connection/simulator/Simulator.ts), connected by UDP
+    sim_min,
+    // The same, behaving like a UD3 behind a Fibernet (the simulator limits the link to the fiber's speed)
+    sim_fibernet,
+}
+
+export function isSimulatorType(type: UD3ConnectionType): type is UD3ConnectionType.sim_min | UD3ConnectionType.sim_fibernet {
+    return type === UD3ConnectionType.sim_min || type === UD3ConnectionType.sim_fibernet;
 }
 
 export const CONNECTION_TYPES_BY_NAME = new Map<string, UD3ConnectionType>();
@@ -49,6 +57,8 @@ export const CONNECTION_TYPE_DESCS = new Map<UD3ConnectionType, string>();
 CONNECTION_TYPE_DESCS.set(UD3ConnectionType.udp_min, "MIN over UDP");
 CONNECTION_TYPE_DESCS.set(UD3ConnectionType.serial_min, "Serial (MIN)");
 CONNECTION_TYPE_DESCS.set(UD3ConnectionType.serial_plain, "Serial (Plain)");
+CONNECTION_TYPE_DESCS.set(UD3ConnectionType.sim_min, "Simulated UD3");
+CONNECTION_TYPE_DESCS.set(UD3ConnectionType.sim_fibernet, "Simulated UD3 with Fibernet");
 // connection_types.set(dummy, "Dummy connection (debug only!)");
 
 //export interface CoilID {

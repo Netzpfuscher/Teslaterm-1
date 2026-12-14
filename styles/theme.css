@@ -916,6 +916,13 @@ body {
     grid-column: 1 / -1;
 }
 
+/* Explanation under a field (what the chosen option does) */
+.tt-field-note {
+    margin-top: 4px;
+    color: var(--tt-muted);
+    font-size: 11.5px;
+}
+
 .tt-field-label,
 .form-label.tt-field-label {
     display: flex;

@@ -44,6 +44,11 @@ export const IPC_CONSTANTS_TO_RENDERER = {
     connect: {
         setSerialSuggestions: makeKey<AvailableSerialPort[]>('suggest-serial'),
         setUDPSuggestions: makeKey<IUDPConnectionSuggestion[]>('suggest-udp'),
+        // Coils whose settings Teslaterm cached (by UD3 name, with the time of their last connect): a simulated UD3 can
+        // start with them
+        setCachedCoils: makeKey<Array<{name: string, savedAt: string}>>('suggest-cached-coils'),
+        // The settings file chosen for a simulated UD3 (requestId: as sent with chooseSimConfigFile)
+        simConfigFileChosen: makeKey<{requestId: string, path: string}>('sim-config-file-chosen'),
         // Opening the coils failed before the first one was set up (the connect screen stays): why
         connectFailed: makeKey<string>('connect-failed'),
     },

@@ -65,6 +65,8 @@ export const IPC_CONSTANTS_TO_MAIN = {
         // Connect to every coil in the list; more than one coil starts show (multicoil) mode
         connect: makeKey<ConnectRequest>('connect-to-coils'),
         requestSuggestions: makeKey<undefined>('request-connect-suggestions'),
+        // Choose the settings file of a simulated UD3 with the file dialog (the answer names the request)
+        chooseSimConfigFile: makeKey<string>('choose-sim-config-file'),
     },
     loadFile: makeKey<DroppedFile[]>('load-file'),
     // Files dropped onto the window: songs are added to the playlist and the first one is loaded right away

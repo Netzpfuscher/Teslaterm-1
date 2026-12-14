@@ -5,14 +5,18 @@ import {
     CONNECTION_TYPE_INFO,
     ConnectionTarget,
     DEFAULT_BAUDRATE,
+    DEFAULT_SIM_PROGRAM,
     DEFAULT_UDP_PORT,
     DEFAULT_USB_PRODUCT,
     DEFAULT_USB_VENDOR,
     getConnectionTypeInfo,
 } from "../../common/ConnectionConfig";
-import {UD3ConnectionType} from "../../common/constants";
-import {AvailableSerialPort, IUDPConnectionSuggestion} from "../../common/IPCConstantsToRenderer";
-import {SerialConnectionOptions, UDPConnectionOptions} from "../../common/SingleConnectionOptions";
+import {isSimulatorType, UD3ConnectionType} from "../../common/constants";
+import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
+import {AvailableSerialPort, IPC_CONSTANTS_TO_RENDERER, IUDPConnectionSuggestion} from "../../common/IPCConstantsToRenderer";
+import {SerialConnectionOptions, SimConnectionOptions, UDPConnectionOptions} from "../../common/SingleConnectionOptions";
+import {processIPC} from "../ipc/IPCProvider";
+import {useIPCListener} from "../TTComponent";
 import {TTDropdown} from "../TTDropdown";
 import {Hint, Icon, IconButton} from "../TTWidgets";
 import {ConnectedDevices} from "./ConnectedDevices";
@@ -20,6 +24,8 @@ import {ConnectedDevices} from "./ConnectedDevices";
 export interface DeviceSuggestions {
     serialPorts: AvailableSerialPort[];
     udpDevices: IUDPConnectionSuggestion[];
+    // Coils Teslaterm cached the settings of (for a simulated UD3)
+    cachedCoils: Array<{name: string, savedAt: string}>;
 }
 
 export interface TargetFormProps {
@@ -40,6 +46,10 @@ export function connectionTypeIcon(type: UD3ConnectionType) {
             return 'usb-symbol';
         case UD3ConnectionType.serial_plain:
             return 'terminal';
+        case UD3ConnectionType.sim_min:
+            return 'cpu';
+        case UD3ConnectionType.sim_fibernet:
+            return 'router';
     }
 }
 
@@ -304,14 +314,138 @@ function UDPFields(props: TargetFormProps & {openBrowser: () => any}) {
     </>;
 }
 
+const IS_WINDOWS = typeof process !== 'undefined' && process.platform === 'win32';
+
+function formatCacheDate(iso: string) {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, {dateStyle: 'medium'});
+}
+
+/** Simulated UD3: which settings it starts with, and where the simulator program is */
+function SimFields(props: TargetFormProps) {
+    const sim = props.target.simOptions;
+    const set = (update: Partial<SimConnectionOptions>) => props.setTarget({
+        ...props.target, simOptions: {...sim, ...update},
+    });
+    const id = props.idPrefix;
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.connect.simConfigFileChosen, (chosen) => {
+        if (chosen.requestId === id) {
+            set({configFile: chosen.path});
+        }
+    });
+    const cached = props.suggestions.cachedCoils;
+    const sourceValue = sim.configSource === 'cached' ? 'cached:' + sim.cachedCoil : sim.configSource;
+    const unknownCoil = sim.configSource === 'cached' && !cached.some((coil) => coil.name === sim.cachedCoil);
+    const chooseFile = () => processIPC.send(IPC_CONSTANTS_TO_MAIN.connect.chooseSimConfigFile, id);
+    const sourceNote = {
+        cached: 'The settings this coil had at its last connect. "Save to EEPROM" on the simulated UD3 keeps changes ' +
+            'until it stops; the cached settings stay as they are.',
+        default: 'Every start begins with the firmware\'s default settings. Like a new UD3 it reports an EEPROM ' +
+            'fault, since nothing is saved yet.',
+        file: sim.writeBack ?
+            '"Save to EEPROM" on the simulated UD3 writes the settings into this file.' :
+            'The file is only read: "Save to EEPROM" keeps changes until the simulator stops.',
+    }[sim.configSource];
+    return <>
+        <Field
+            label={'Settings'}
+            htmlFor={`${id}-simconfig`}
+            hint={'The settings (EEPROM) the simulated UD3 starts with: the firmware defaults, the settings of a ' +
+                'coil you connected to before (Teslaterm keeps them from its last connect), or a settings file as ' +
+                'saved with Export JSON in the UD3 settings.'}
+            wide
+        >
+            <Form.Select
+                id={`${id}-simconfig`}
+                value={sourceValue}
+                onChange={(ev) => {
+                    const value = ev.target.value;
+                    if (value.startsWith('cached:')) {
+                        set({cachedCoil: value.substring('cached:'.length), configSource: 'cached'});
+                    } else {
+                        set({configSource: value as SimConnectionOptions['configSource']});
+                    }
+                }}
+            >
+                <option value={'default'}>Default settings (fresh UD3)</option>
+                {(cached.length > 0 || unknownCoil) && <optgroup label={'Settings of a coil (from its last connect)'}>
+                    {cached.map((coil) => <option key={coil.name} value={'cached:' + coil.name}>
+                        {coil.name}{formatCacheDate(coil.savedAt) && ` (${formatCacheDate(coil.savedAt)})`}
+                    </option>)}
+                    {unknownCoil && <option value={'cached:' + sim.cachedCoil}>
+                        {sim.cachedCoil || '(no coil)'} (no settings kept)
+                    </option>}
+                </optgroup>}
+                <option value={'file'}>Settings file…</option>
+            </Form.Select>
+            <div className={'tt-field-note'}>{sourceNote}</div>
+        </Field>
+        {sim.configSource === 'file' && <>
+            <Field label={'Settings file'} htmlFor={`${id}-simfile`} wide>
+                <div className={'tt-input-with-addon'}>
+                    <Form.Control
+                        id={`${id}-simfile`}
+                        value={sim.configFile}
+                        placeholder={'ud3-config.json'}
+                        onChange={(ev) => set({configFile: ev.target.value})}
+                    />
+                    <IconButton
+                        icon={'folder2-open'}
+                        hint={'Choose the settings file'}
+                        onClick={chooseFile}
+                        className={'tt-input-addon'}
+                    />
+                </div>
+            </Field>
+            <Hint className={'tt-field-wide'} hint={'On: "Save to EEPROM" on the simulated UD3 writes the settings into the file (it is created ' +
+                'if it doesn\'t exist yet), so the next start has them. Off: the file is never changed.'}>
+                <Form.Check
+                    type={'switch'}
+                    id={`${id}-simwrite`}
+                    checked={sim.writeBack}
+                    onChange={(ev) => set({writeBack: ev.target.checked})}
+                    label={'Save EEPROM changes into the file'}
+                />
+            </Hint>
+        </>}
+        <Field
+            label={'Simulator program'}
+            htmlFor={`${id}-simprog`}
+            hint={'The UD3 simulator, built from the UD3 firmware (UD3/simulator, make; in VS Code the task ' +
+                '"UD3 sim: build"). ' + (IS_WINDOWS ? 'On Windows it runs in WSL: enter its path inside WSL.' : '')}
+            wide={!IS_WINDOWS}
+        >
+            <Form.Control
+                id={`${id}-simprog`}
+                value={sim.program}
+                placeholder={DEFAULT_SIM_PROGRAM}
+                onChange={(ev) => set({program: ev.target.value})}
+            />
+        </Field>
+        {IS_WINDOWS && <Field
+            label={'WSL distribution'}
+            htmlFor={`${id}-simdistro`}
+            hint={'The WSL distribution the simulator is built in. Empty: the default one.'}
+        >
+            <Form.Control
+                id={`${id}-simdistro`}
+                value={sim.wslDistro}
+                placeholder={'default'}
+                onChange={(ev) => set({wslDistro: ev.target.value})}
+            />
+        </Field>}
+    </>;
+}
+
 /** Settings for connecting to one coil: connection type and where to find the coil */
 export function TargetForm(props: TargetFormProps) {
     const [browserOpen, setBrowserOpen] = useState(false);
     const isUDP = props.target.type === UD3ConnectionType.udp_min;
-    const fields = isUDP ?
+    const isSim = isSimulatorType(props.target.type);
+    const fields = isSim ? <SimFields {...props}/> : isUDP ?
         <UDPFields {...props} openBrowser={() => setBrowserOpen(true)}/> :
         <SerialFields {...props} openBrowser={() => setBrowserOpen(true)}/>;
-    const browser = isUDP ?
+    const browser = isSim ? undefined : isUDP ?
         <ConnectedDevices
             title={'UD3s found on the network'}
             emptyText={'No UD3 found. Make sure it is powered and on the same network as one of the network cards ' +

@@ -1,4 +1,5 @@
 import {CoilID, CONNECTION_TYPE_DESCS, UD3ConnectionType} from "../../../common/constants";
+import {ensureSimulator} from "../simulator/Simulator";
 import {ConnectionStatus} from "../../../common/IPCConstantsToRenderer";
 import {
     SerialConnectionOptions,
@@ -71,6 +72,11 @@ export async function createUD3Connection(coil: CoilID, options: UD3ConnectionOp
             return connectSerial(coil, options.options, createMinSerialConnection);
         case UD3ConnectionType.udp_min:
             return connectUDP(coil, options.options);
+        case UD3ConnectionType.sim_min:
+        case UD3ConnectionType.sim_fibernet: {
+            const {address, port} = await ensureSimulator(coil, type, options.options);
+            return createMinUDPConnection(coil, port, address);
+        }
         default:
             throw new Error(
                 `Connection type "${CONNECTION_TYPE_DESCS.get(type)}" (${type}) is currently not supported`,

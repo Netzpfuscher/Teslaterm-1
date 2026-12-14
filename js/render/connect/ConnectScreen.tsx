@@ -65,15 +65,17 @@ function uniqueName(base: string, taken: string[]) {
 function useDeviceSuggestions(): DeviceSuggestions {
     const [serialPorts, setSerialPorts] = useState([]);
     const [udpDevices, setUDPDevices] = useState([]);
+    const [cachedCoils, setCachedCoils] = useState([]);
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.connect.setSerialSuggestions, setSerialPorts);
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.connect.setUDPSuggestions, setUDPDevices);
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.connect.setCachedCoils, setCachedCoils);
     useEffect(() => {
         const request = () => processIPC.send(IPC_CONSTANTS_TO_MAIN.connect.requestSuggestions, undefined);
         request();
         const timer = setInterval(request, 10000);
         return () => clearInterval(timer);
     }, []);
-    return useMemo(() => ({serialPorts, udpDevices}), [serialPorts, udpDevices]);
+    return useMemo(() => ({cachedCoils, serialPorts, udpDevices}), [cachedCoils, serialPorts, udpDevices]);
 }
 
 interface TopBarProps extends ConnectScreenProps {

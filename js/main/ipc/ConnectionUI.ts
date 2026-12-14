@@ -1,3 +1,4 @@
+import {dialog} from "electron";
 import {CoilID} from "../../common/constants";
 import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {
@@ -8,6 +9,8 @@ import {
 } from "../../common/IPCConstantsToRenderer";
 import {clearCoils, connectToCoils} from "../connection/connection";
 import {sendConnectionSuggestions} from "../connection/types/Suggestions";
+import {mainWindow} from "../main_electron";
+import {getUIConfig} from "../UIConfigHandler";
 import {ipcs, MainIPC} from "./IPCProvider";
 
 export class ConnectionUIIPC {
@@ -19,7 +22,11 @@ export class ConnectionUIIPC {
             IPC_CONSTANTS_TO_MAIN.connect.connect,
             async (args) => await connectToCoils(args),
         );
-        this.processIPC.on(IPC_CONSTANTS_TO_MAIN.connect.requestSuggestions, sendConnectionSuggestions);
+        this.processIPC.on(IPC_CONSTANTS_TO_MAIN.connect.requestSuggestions, () => {
+            sendConnectionSuggestions();
+            this.suggestCachedCoils();
+        });
+        this.processIPC.onAsync(IPC_CONSTANTS_TO_MAIN.connect.chooseSimConfigFile, (requestId) => this.chooseSimConfig(requestId));
         this.processIPC.on(IPC_CONSTANTS_TO_MAIN.clearCoils, clearCoils);
     }
 
@@ -29,6 +36,29 @@ export class ConnectionUIIPC {
 
     public suggestSerial(ports: AvailableSerialPort[]) {
         this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.connect.setSerialSuggestions, ports);
+    }
+
+    /** Coils a simulated UD3 can take the settings of (cached at their last connect) */
+    public suggestCachedCoils() {
+        const cache = getUIConfig().coilCache || {};
+        this.processIPC.send(
+            IPC_CONSTANTS_TO_RENDERER.connect.setCachedCoils,
+            Object.entries(cache).map(([name, entry]) => ({name, savedAt: entry.savedAt}))
+                .sort((a, b) => a.name.localeCompare(b.name)),
+        );
+    }
+
+    private async chooseSimConfig(requestId: string) {
+        const result = await dialog.showOpenDialog(mainWindow, {
+            filters: [{extensions: ['json'], name: 'UD3 settings (Export JSON)'}, {extensions: ['*'], name: 'All files'}],
+            // A new file is fine when the simulator saves into it
+            properties: ['openFile', 'promptToCreate'],
+            title: 'Settings file of the simulated UD3',
+        });
+        const path = result.filePaths?.[0];
+        if (!result.canceled && path) {
+            this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.connect.simConfigFileChosen, {path, requestId});
+        }
     }
 
     /** Opening the coils failed before any was set up: the connect screen shows why (and can try again) */

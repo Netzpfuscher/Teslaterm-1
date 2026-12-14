@@ -26,6 +26,7 @@ import {IConnectionState} from "./state/IConnectionState";
 import {Idle} from "./state/Idle";
 import {resetAllAlarms} from "./telemetry/Alarms";
 import {connectStep} from "./ConnectSteps";
+import {stopAllSimulators} from "./simulator/Simulator";
 import {sendStereoToUD3} from "./StereoSync";
 import {requestConfig} from "./telemetry/TelemetryFrame";
 import {UD3Connection} from "./types/UD3Connection";
@@ -86,6 +87,8 @@ export function clearCoils() {
     clearSidFile();
     resetMediaPlayer();
     previewRouter.clear();
+    // Simulated coils: their simulators end with them
+    stopAllSimulators();
 }
 
 export function getMixer(): MixerState | undefined {
