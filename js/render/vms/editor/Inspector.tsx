@@ -15,6 +15,7 @@ import {makeInitialModulation, MIN_PERIOD_MS} from "../../../common/vms/VMSOpera
 import {
     describeBlock,
     formatDisplay,
+    isMidiCC,
     MODULATION_INFO,
     sineFrequencyText,
     sourceInfo,
@@ -49,7 +50,7 @@ type VariableKind = 'helper' | 'cc' | 'frequency' | 'direct';
 /**
  * How the firmware reads a variable (VMS.c, VMS_getParam):
  * - helper values (circ1..4): as they are if range start = end, else 0..1 is mapped to start..end
- * - CC 102..119: 0..127 is mapped to start..end
+ * - CC 5 and CC 102..119: 0..127 is mapped to start..end
  * - the current frequency: 0..10 kHz is mapped to start..start + (end - start) / 2
  * - anything else: as it is, the range is ignored
  * A mapped result is a raw firmware number (not scaled like a constant), see rawToModel.
@@ -57,7 +58,7 @@ type VariableKind = 'helper' | 'cc' | 'frequency' | 'direct';
 function variableKind(value: KnownValue): VariableKind {
     if (value >= KnownValue.circ1 && value <= KnownValue.circ4) {
         return 'helper';
-    } else if (value >= KnownValue.CC_102 && value <= KnownValue.CC_119) {
+    } else if (isMidiCC(value)) {
         return 'cc';
     } else if (value === KnownValue.freqCurrent) {
         return 'frequency';
@@ -173,7 +174,8 @@ function ValueField(props: {label: string, help: string, value: ConstantOrValue,
             source && source.exampleRaw !== 0 ?
                 `${variableLabel(value.value)} is used as it is: ${source.exampleText} gives ` +
                 `${formatDisplay(info, source.exampleRaw / scale)} here.` :
-                source ? `${variableLabel(value.value)} is always 0 (the UD3 has no portamento).` :
+                source ? `${variableLabel(value.value)} is always 0 (an old value the UD3 never sets; for ` +
+                    `portamento use ${variableLabel(KnownValue.portamentoSpeed)} or MIDI CC 5).` :
                     `${variableLabel(value.value)} is used as it is.`;
         return <div className={'tt-vi-variable-row'}>
             <select
@@ -188,8 +190,9 @@ function ValueField(props: {label: string, help: string, value: ConstantOrValue,
                         <option key={k} value={k}>{variableLabel(k)}</option>)}
                 </optgroup>
                 <optgroup label={'MIDI controllers'}>
-                    {KNOWN_VALUES.filter((k) => variableKind(k) === 'cc').map((k) =>
-                        <option key={k} value={k}>{variableLabel(k)}</option>)}
+                    {/* CC 5 first, then by number */}
+                    {[KnownValue.CC_5, ...KNOWN_VALUES.filter((k) => k !== KnownValue.CC_5 && variableKind(k) === 'cc')]
+                        .map((k) => <option key={k} value={k}>{variableLabel(k)}</option>)}
                 </optgroup>
                 <optgroup label={'Values of the note'}>
                     {KNOWN_VALUES.filter((k) => variableKind(k) === 'direct' || variableKind(k) === 'frequency')

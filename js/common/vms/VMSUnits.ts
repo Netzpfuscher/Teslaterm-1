@@ -60,6 +60,14 @@ const TARGETS: {[value: number]: UnitInfo} = {
         toDisplay: (m) => m * 1e5,
         unit: 'Hz',
     },
+    [KnownValue.portamento]: {
+        ...percent('Portamento (glide)', 'Where the pitch is between the previous note and this one: 100 % = the ' +
+            'previous note\'s pitch, 0 % = this note\'s pitch. A block that falls from 100 % to 0 % glides into the ' +
+            'note (e.g. Linear with the step "from Glide speed", which follows MIDI CC 5). Only works in note ranges ' +
+            'with "Glide" ticked. Without such a block the UD3 glides by itself.'),
+        // Glide steps per ms are small (CC 5 = 64: -0.04 % per ms)
+        decimals: 3,
+    },
     [KnownValue.HyperVoice_Count]: {
         decimals: 0,
         // The UD3 drops the decimals (count / 1,000,000)
@@ -125,13 +133,27 @@ const SOURCES: {[value: number]: SourceInfo} = {
     [KnownValue.noise]: factorSource('Noise (%)', '100 %'),
     // max ontime × the coil's min duty offset (%): the shortest pulse the UD3 sends
     [KnownValue.minOnTime]: {exampleRaw: 40, exampleText: '40 µs', name: 'Coil min ontime (µs)'},
-    // The UD3 has no portamento
+    // Legacy value, never set by the UD3 (portamento uses the values below)
     [KnownValue.pTime]: {...ALWAYS_ZERO, name: 'Portamento time (always 0 on the UD3)'},
+    [KnownValue.portamento]: factorSource('Glide now (%)', '100 % (the previous note\'s pitch)'),
+    // -1,000,000 / glide time in ms; the glide time is CC 5 × 5000 / 127 ms
+    [KnownValue.portamentoSpeed]: {
+        exampleRaw: -397,
+        exampleText: '-397 per ms (CC 5 = 64, a 2.52 s glide)',
+        name: 'Glide speed (per ms, from CC 5)',
+    },
 };
+
+/** MIDI CCs a block can read: CC 5 (portamento time) and CC 102…119 */
+export function isMidiCC(value: KnownValue) {
+    return value === KnownValue.CC_5 || (value >= KnownValue.CC_102 && value <= KnownValue.CC_119);
+}
 
 /** Name of a value used as a variable (helper values, MIDI CCs, values of the note) */
 export function sourceName(value: KnownValue): string {
-    if (value >= KnownValue.CC_102 && value <= KnownValue.CC_119) {
+    if (value === KnownValue.CC_5) {
+        return 'MIDI CC 5 (portamento time)';
+    } else if (value >= KnownValue.CC_102 && value <= KnownValue.CC_119) {
         return 'MIDI CC ' + KnownValue[value].replace('CC_', '');
     } else if (value === KnownValue.freqCurrent) {
         return 'Current frequency';

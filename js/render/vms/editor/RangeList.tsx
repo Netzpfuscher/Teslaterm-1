@@ -19,6 +19,14 @@ const FLAGS: Array<{key: keyof MapOptions, label: string, hint: string}> = [
     {hint: 'The coil plays the note louder or quieter depending on the MIDI pan', key: 'enableStereo', label: 'Stereo'},
     {hint: 'MIDI volume (CC7) and velocity change the volume', key: 'enableVolume', label: 'Volume'},
     {hint: 'The damper pedal lowers the volume (to 60 %)', key: 'enableDamper', label: 'Damper'},
+    {
+        hint: 'Portamento: each new note glides from the pitch of the previous note on the same MIDI channel to its ' +
+            'own. MIDI CC 5 (portamento time) sets how long: 0 = no glide, 127 = 5 seconds. The first note on a ' +
+            'channel doesn\'t glide. The UD3 adds its own glide, unless a block of this range changes "Portamento ' +
+            '(glide)": then that block does the glide. Needs a UD3 firmware with portamento; older ones ignore it.',
+        key: 'enablePortamento',
+        label: 'Glide',
+    },
 ];
 
 function NoteInput(props: {value: number, min: number, max: number, label: string, onChange: (v: number) => any}) {

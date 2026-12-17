@@ -523,10 +523,10 @@
 
 .tt-vrl-row {
     display: grid;
-    grid-template-columns: 28px 100px 100px minmax(170px, 1.2fr) 82px minmax(260px, 2fr) 50px 26px;
+    grid-template-columns: 28px 100px 100px minmax(170px, 1.2fr) 82px minmax(310px, 2fr) 50px 26px;
     align-items: center;
     gap: 8px;
-    min-width: 860px;
+    min-width: 910px;
     margin: 0;
     padding: 3px 8px;
     border: 1px solid transparent;
@@ -588,5 +588,5 @@
     font-size: 12px;
 }
 
-.tt-vrl-row { min-width: 820px; padding: 2px 8px; }
+.tt-vrl-row { min-width: 870px; padding: 2px 8px; }
 .tt-vrl-row .form-check-input { width: 14px; height: 14px; }

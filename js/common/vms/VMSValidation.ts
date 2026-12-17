@@ -361,6 +361,14 @@ export function validateProgram(program: Program): Issue[] {
             } else if (role === 'unconnected') {
                 issues.push({...where, level: 'warning', message: `Block #${block.uid} is not connected and never runs`});
             }
+            if (block.target === KnownValue.portamento && !map.options.enablePortamento && role !== 'unconnected') {
+                issues.push({
+                    ...where,
+                    level: 'warning',
+                    message: `Block #${block.uid} changes the portamento, but "Glide" is off for ${label.toLowerCase()}: ` +
+                        'it has no effect. Tick "Glide" in the note range options.',
+                });
+            }
             if (block.modulation.type === ModulationType.sine && block.outputBlocks.length > 0 && !block.persistent) {
                 issues.push({
                     ...where,

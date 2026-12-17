@@ -21,15 +21,22 @@ export enum KnownValue {
     CC_114, CC_115, CC_116, CC_117, CC_118, CC_119,
     HyperVoice_Count, HyperVoice_Phase, HyperVoice_Volume,
     volume, volumeCurrent, volumeTarget, volumeFactor,
+    // Portamento (glide, needs a UD3 firmware that has it; older ones read 0 and ignore it as a target):
+    // the glide factor, 1 = the previous note's pitch, 0 = this note's pitch (target and source)
+    portamento,
+    // Source: how fast the glide factor changes per ms (negative), from MIDI CC 5: -1,000,000 / glide time in ms
+    portamentoSpeed,
+    // Source: MIDI CC 5 (portamento time), range-mapped like CC_102..119
+    CC_5,
 }
 export type AffectedValue = KnownValue.onTime | KnownValue.volume | KnownValue.frequency | KnownValue.freqCurrent |
-    KnownValue.noise |
+    KnownValue.portamento | KnownValue.noise |
     KnownValue.circ1 | KnownValue.circ2 | KnownValue.circ3 | KnownValue.circ4 | KnownValue.HyperVoice_Count |
     KnownValue.HyperVoice_Phase | KnownValue.HyperVoice_Volume;
 export const AFFECTED_VALUES: AffectedValue[] = [
-    KnownValue.onTime, KnownValue.volume, KnownValue.frequency, KnownValue.freqCurrent, KnownValue.noise, KnownValue.circ1,
-    KnownValue.circ2, KnownValue.circ3, KnownValue.circ4, KnownValue.HyperVoice_Count, KnownValue.HyperVoice_Phase,
-    KnownValue.HyperVoice_Volume,
+    KnownValue.onTime, KnownValue.volume, KnownValue.frequency, KnownValue.freqCurrent, KnownValue.portamento,
+    KnownValue.noise, KnownValue.circ1, KnownValue.circ2, KnownValue.circ3, KnownValue.circ4, KnownValue.HyperVoice_Count,
+    KnownValue.HyperVoice_Phase, KnownValue.HyperVoice_Volume,
 ];
 export const KNOWN_VALUES = getEnumValues(KnownValue);
 
@@ -148,7 +155,7 @@ export interface MapOptions {
     enableStereo: boolean;
     enableVolume: boolean;
     enableDamper: boolean;
-    // TODO Currently not in UI since it is not supported in the UD3 yet
+    // Glide from the previous note's pitch on the same channel (MAP_ENA_PORTAMENTO; glide time from MIDI CC 5)
     enablePortamento: boolean;
 }
 
