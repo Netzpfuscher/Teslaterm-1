@@ -38,7 +38,9 @@ const MAX_AHEAD_S = 1;
 // Timed messages less than this apart keep the order they arrived in. Each message's time is mapped from the page clock
 // on its own (PreviewEngine.audioTimeOf), and that mapping moves by nanoseconds between two messages: "note off, note on"
 // of a repeated note at the same song time came out the other way round about 9 times in 10, and the note-off then
-// ended the new note at once. The engine runs in 1 ms steps, so this doesn't change any timing
+// ended the new note at once. The engine runs in 1 ms steps, so this doesn't change any timing. (Messages for the same
+// moment now get the same time anyway, see audioTimeOf; right after a jump of the audio clock the mapping moved by up to
+// 10 ms between two messages, more than this tolerance.)
 const ORDER_TOLERANCE_S = 0.001;
 
 function makeWasi(state) {

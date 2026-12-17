@@ -65,6 +65,9 @@ const OFFSET_DECAY_PER_S = 0.002;
 const OFFSET_JUMP_S = 0.03;
 const OFFSET_SETTLE_S = 0.5;
 const OFFSET_FAST_DECAY_PER_S = 1;
+// Audio times an engine remembers per Date.now() time (see audioTimeOf); the messages of one moment come right after
+// each other, so a few are enough
+const REMEMBERED_TIMES = 64;
 
 function audioClockOffset(context: BaseAudioContext) {
     const now = performance.now() / 1000;
@@ -136,6 +139,8 @@ export class PreviewEngine {
     private readonly ownsContext: boolean;
     private readonly panner?: StereoPannerNode;
     private readonly listeners = new Set<PreviewListener>();
+    // Audio time given to recent Date.now() times, oldest first (audioTimeOf)
+    private readonly rememberedTimes = new Map<number, number>();
     private onReady: () => any;
     private onError: (e: Error) => any;
     public alarms: string[] = [];
@@ -201,9 +206,23 @@ export class PreviewEngine {
         this.node.port.postMessage({bytes, time: this.audioTimeOf(atMs), type: 'midi'});
     }
 
-    /** Audio clock time (seconds) of a Date.now() time */
+    /**
+     * Audio clock time (seconds) of a Date.now() time. Messages for the same moment get the same audio time, so they
+     * play in the order they were sent: the mapping can move between two messages (each arrives on its own, and right
+     * after the audio clock jumped it follows the clock's 10 ms steps for a while). "Note off, note on" of a repeated
+     * note then came out as "on, off" and the note stayed silent.
+     */
     public audioTimeOf(atMs: number) {
-        return audioClockOffset(this.context) + (atMs - performance.timeOrigin) / 1000;
+        const known = this.rememberedTimes.get(atMs);
+        if (known !== undefined) {
+            return known;
+        }
+        const time = audioClockOffset(this.context) + (atMs - performance.timeOrigin) / 1000;
+        this.rememberedTimes.set(atMs, time);
+        if (this.rememberedTimes.size > REMEMBERED_TIMES) {
+            this.rememberedTimes.delete(this.rememberedTimes.keys().next().value);
+        }
+        return time;
     }
 
     /** A terminal command as Teslaterm sends it to a coil ("set pw 120", "tr start", "kill set", ...) */
