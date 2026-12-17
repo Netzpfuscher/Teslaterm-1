@@ -29,6 +29,31 @@ function pauseReason(model: ScreenModel, coil: CoilInfo) {
 }
 
 const DEFAULT_BURST_MS = 500;
+// The burst length used when burst mode is switched on (remembered while it is off)
+const BURST_LENGTH_KEY = 'tt.tr.burstLength';
+
+function storedBurstLength(): number {
+    try {
+        const stored = Number(JSON.parse(localStorage.getItem(BURST_LENGTH_KEY) ?? 'null'));
+        return Number.isFinite(stored) && stored > 0 ? stored : DEFAULT_BURST_MS;
+    } catch {
+        return DEFAULT_BURST_MS;
+    }
+}
+
+/**
+ * Burst mode on / off on all coils (the tick box and the X-Touch's Cycle key): the UD3 has no burst switch, a burst
+ * length of 0 is off. Returns the burst length and, if it had to be set, the pause.
+ */
+export function setBurstMode(on: boolean, burstOff: number, length = storedBurstLength()) {
+    const burstLength = on ? Math.max(1, length) : 0;
+    actions.setBurstOntime(burstLength);
+    if (on && burstOff <= 0) {
+        actions.setBurstOfftime(DEFAULT_BURST_MS);
+        return {burstLength, burstOff: DEFAULT_BURST_MS};
+    }
+    return {burstLength, burstOff};
+}
 
 /** Starts TR on the target coils (the master ontime limit starts at 0, like after connecting) */
 export function startTR(model: ScreenModel, targets: Set<CoilID>) {
@@ -195,16 +220,12 @@ export function BurstControls(props: {model: ScreenModel}) {
     const sliders = model.coils.find((c) => c.sliders)?.sliders;
     const [burstOn, setBurstOn] = useOptimistic(sliders?.burstOntime ?? 0);
     const [burstOff, setBurstOff] = useOptimistic(sliders?.burstOfftime ?? DEFAULT_BURST_MS);
-    const [burstLength, setBurstLength] = useStoredState('tt.tr.burstLength', DEFAULT_BURST_MS);
+    const [burstLength, setBurstLength] = useStoredState(BURST_LENGTH_KEY, DEFAULT_BURST_MS);
     const burst = burstOn > 0;
     const setBurst = (on: boolean) => {
-        const length = on ? Math.max(1, burstLength) : 0;
-        setBurstOn(length);
-        actions.setBurstOntime(length);
-        if (on && burstOff <= 0) {
-            setBurstOff(DEFAULT_BURST_MS);
-            actions.setBurstOfftime(DEFAULT_BURST_MS);
-        }
+        const result = setBurstMode(on, burstOff, burstLength);
+        setBurstOn(result.burstLength);
+        setBurstOff(result.burstOff);
     };
     return <>
         <Hint hint={'Burst mode: the coil fires in bursts (Burst length) with pauses in between, instead ' +

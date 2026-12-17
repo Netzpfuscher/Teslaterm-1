@@ -26,7 +26,12 @@ export async function setMasterOntime(newMaster: number) {
 export async function setMasterOntimePercent(percent: number) {
     let highest = 0;
     forEachCoil((coil) => highest = Math.max(highest, ipcs.sliders(coil)?.maxOntime || 0));
-    await setMasterOntime(highest * percent / 100);
+    await setMasterOntime(Math.round(highest * Math.max(0, Math.min(100, percent)) / 100));
+}
+
+/** The master ontime limit in µs */
+export function getMasterOntime() {
+    return masterOntime;
 }
 
 /** The master ontime limit as a percentage of the highest ontime any coil allows */
@@ -194,6 +199,11 @@ export class SlidersIPC {
         return this.state.burstOfftime;
     }
 
+    // TR mode: the coil's own ontime fader in µs (0..maxOntime)
+    public get ontimeAbs() {
+        return this.state.ontimeAbs;
+    }
+
     public get dutyFraction() {
         return this.state.dutyFraction;
     }
@@ -209,6 +219,18 @@ export class SlidersIPC {
         this.state.dutyFraction = value;
         const key = getToMainIPCPerCoil(this.coil).sliders.setDutyFraction.channel;
         this.delayedCommands.set(key, () => this.setDutyFraction(value));
+    }
+
+    /**
+     * TR ontime of this coil from the control surface, in µs: clamped to 0..the coil's max ontime like the on-screen
+     * fader, and sent with the next slider batch
+     */
+    public queueOntimeAbs(us: number) {
+        const value = Math.round(Math.max(0, Math.min(this.state.maxOntime, us)));
+        // Right away, so that the surface shows it and the next move builds on it
+        this.state.ontimeAbs = value;
+        const key = getToMainIPCPerCoil(this.coil).sliders.setOntimeAbsolute.channel;
+        this.delayedCommands.set(key, () => this.setAbsoluteOntime(value));
     }
 
     public async setAbsoluteOntime(val: number) {

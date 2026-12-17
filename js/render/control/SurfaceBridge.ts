@@ -7,6 +7,7 @@ import {useIPCListener} from "../TTComponent";
 import {actions} from "./Actions";
 import {coilName, isConnected} from "./CoilModel";
 import {TrackUIState} from "./playback/MusicPanel";
+import {setBurstMode} from "./playback/TRPanel";
 import {ScreenModel} from "./ScreenModel";
 
 /*
@@ -138,6 +139,12 @@ export function useSurfaceBridge(
             case 'tr':
                 trListeners.forEach((l) => l(action.run));
                 return;
+            case 'burst': {
+                // Same as the "Burst mode" tick box: the values are the same on all coils
+                const sliders = m.coils.find((c) => c.sliders)?.sliders;
+                setBurstMode(!((sliders?.burstOntime ?? 0) > 0), sliders?.burstOfftime ?? 0);
+                return;
+            }
             case 'toggle':
                 if ('coil' in action) {
                     const coil = m.coils.find((c) => c.id === action.coil);
@@ -170,13 +177,20 @@ export function useSurfaceBridge(
     });
 
     // State for the surface, sent when it changes
-    const status: SurfaceStatus = {coils: {}, tracks: {}};
+    const status: SurfaceStatus = {
+        coils: {},
+        tracks: {},
+        trRunning: model.coils.some((c) => isConnected(c) && c.ud.transientActive) ||
+            model.preview.sync.trCoils.length > 0,
+    };
     for (const coil of model.coils) {
         const ui = model.ui(coil.id);
         const coilStatus = model.status(coil);
         status.coils[coil.id] = {
             blink: /kill|fault|error/i.test(coilStatus.label),
             color: surfaceColor(coilStatus.color),
+            // Like the coil strip's Ontime / Duty fader on the screen
+            faderDisabled: !isConnected(coil) && !model.preview.sync.simulated.includes(coil.id),
             muted: ui.muted,
             name: coilName(coil),
             preview: model.inPreview(coil.id),

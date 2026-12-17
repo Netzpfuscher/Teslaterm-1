@@ -23,6 +23,8 @@ export interface SurfaceCoilStatus extends SurfaceStripStatus {
     color: SurfaceColor;
     // Killed or a fault: the LCD blinks in its colour (hot stays solid)
     blink?: boolean;
+    // The screen's Ontime / Duty fader of this coil is disabled (offline and not simulated): the surface leaves it too
+    faderDisabled?: boolean;
 }
 
 /**
@@ -39,6 +41,8 @@ export interface SurfaceStatus {
     coils: {[coil: number]: SurfaceCoilStatus};
     // By track (channel) id as a string
     tracks: {[track: string]: SurfaceStripStatus};
+    // TR mode: TR runs on some coil (or its preview)
+    trRunning?: boolean;
 }
 
 export type SurfaceToggle = 'mute' | 'solo' | 'preview';
@@ -53,4 +57,6 @@ export type SurfaceAction =
     // The Flip key
     {kind: 'flip'} |
     // TR mode: Play starts / stops TR on the selected coils, Stop stops it
-    {kind: 'tr', run: 'toggle' | 'stop'};
+    {kind: 'tr', run: 'toggle' | 'stop'} |
+    // TR mode: burst mode on / off (the Cycle key)
+    {kind: 'burst'};

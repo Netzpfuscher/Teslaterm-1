@@ -8,7 +8,7 @@ import {SurfaceAction, SurfaceColor, SurfaceStatus, SurfaceToggle} from "../../.
 import {getCoils} from "../../../connection/connection";
 import {IPCListenerRegistration, ipcs, processIPC} from "../../../ipc/IPCProvider";
 import {
-    getMasterDuty, getMasterOntimePercent, getPlayMode, setMasterDuty, setMasterOntimePercent,
+    getMasterDuty, getMasterOntime, getMasterOntimePercent, getPlayMode, setMasterDuty, setMasterOntimePercent,
 } from "../../../ipc/sliders";
 import {PAN_CENTRE} from "../../../midi/MidiMessages";
 import {getUIConfig} from "../../../UIConfigHandler";
@@ -25,11 +25,13 @@ import {
  * Behringer X-Touch in Mackie Control mode over the network (docs/teslaterm-ui-docs/05-xtouch-mapping.md).
  *
  * Fader banks (Fader Bank < >): coil masters, channel (track) masters, then the tracks of each coil. Channel < > pages
- * through a bank with more than eight strips. The surface's state is worked out every 50 ms and only what changed is
- * sent, so the device never gets floods of messages.
+ * through a bank with more than eight strips. In TR mode the TR bank is the only one (faders = ontime of each coil,
+ * knobs = their volume, master = master ontime limit); the bank chosen before comes back when TR mode ends.
+ * The surface's state is worked out every 50 ms and only what changed is sent, so the device never gets floods of
+ * messages.
  */
 
-type Bank = {kind: 'coils'} | {kind: 'channels'} | {kind: 'coilChannels', coil: CoilID};
+type Bank = {kind: 'coils'} | {kind: 'channels'} | {kind: 'coilChannels', coil: CoilID} | {kind: 'tr'};
 // What the knobs of track strips do; none: nothing (default colours)
 type EncoderMode = 'none' | 'pan' | 'program';
 
@@ -80,12 +82,22 @@ let statusListener: IPCListenerRegistration | undefined;
 let scrubMsPerTick = SCRUB_MS_PER_TICK;
 let scrubStepListener: IPCListenerRegistration | undefined;
 
+// TR bank: one click of a knob changes the coil's volume by this many percent
+const TR_VOLUME_STEP = 1;
+
+/** The app is in TR (transient) mode: the X-Touch shows the TR bank */
+function trMode() {
+    return getPlayMode() === 'tr';
+}
+
 // The selected knob function is shown by the LCD colours; without one, tracks are white and coils show their state
 const ENCODER_COLORS: {[mode in EncoderMode]: SurfaceColor} = {none: 'white', pan: 'cyan', program: 'magenta'};
 const COIL_DUTY_COLOR: SurfaceColor = 'blue';
 
 interface StripContent {
     fader?: FaderData;
+    // Where the motor fader goes, in percent (default: the fader's volume)
+    faderPercent?: number;
     top: string;
     bottom: string;
     color: SurfaceColor;
@@ -114,9 +126,17 @@ function bankID(bank: Bank) {
             return 'CL';
         case 'channels':
             return 'CH';
+        case 'tr':
+            return 'TR';
         default:
             return 'C' + ((bank.coil + 1) % 10);
     }
+}
+
+// The ten-digit display: its text and the digits with a dot after them
+interface TimecodeText {
+    text: string;
+    dots: number[];
 }
 
 function twoDigits(n: number) {
@@ -162,9 +182,15 @@ export class XTouchSurface {
     private flipPressedAt = 0;
     private flipChangedDuty = false;
     private readonly flipTaps: number[] = [];
-    // Flip changed while the master fader was being touched: its values are ignored until it is let go (they belong
-    // to the other function and would make it jump)
-    private masterIgnoredUntilRelease = false;
+    // Per fader: its function changed while it was held (Flip, TR mode on / off, TR started): its values are ignored
+    // until it is let go (they belong to the other function and would make it jump)
+    private readonly ignoredUntilRelease: boolean[] = [];
+    // TR bank shown at the last check (a change resets the page and lets go of held faders)
+    private shownTR = false;
+    // TR bank: the master ontime limit this hold of the master fader set last (undefined: not held / nothing set). If
+    // the limit is lower now, something else lowered it (Start TR on the screen, a reset): the fader is ignored until
+    // let go instead of bringing it straight back up
+    private masterOntimeWritten: number | undefined;
 
     // What the device shows now (undefined: unknown, sent with the next render)
     private readonly sentFaders: number[] = [];
@@ -177,7 +203,8 @@ export class XTouchSurface {
     private readonly scrolling: Array<{text: string, since: number} | undefined> = [];
     private sentColors: string = '';
     private sentTimecode: string = '';
-    private sentTimecodeIsTime = true;
+    // Digits with a dot in what was sent (the play time: after minutes and seconds)
+    private sentTimecodeDots = '4,6';
     // Background refresh: one LCD line (or the colours) is sent again at every render, whether it changed or not, so a
     // write the device dropped doesn't stay wrong until the text changes
     private refreshIndex = 0;
@@ -254,12 +281,20 @@ export class XTouchSurface {
     }
 
     private currentBank(): Bank {
+        if (trMode()) {
+            // The only bank in TR mode; bankIndex stays, so the bank chosen before comes back afterwards
+            return {kind: 'tr'};
+        }
         const banks = this.banks();
         this.bankIndex = Math.max(0, Math.min(banks.length - 1, this.bankIndex));
         return banks[this.bankIndex];
     }
 
     private bankFaders(bank: Bank): FaderData[] {
+        if (bank.kind === 'tr') {
+            // The same coils as the coil bank
+            return this.bankFaders({kind: 'coils'});
+        }
         if (bank.kind !== 'coils' && media_state.type === MediaFileType.none && !media_state.live) {
             // No song (and not Live mode): no tracks (the mixer keeps placeholder channels then)
             return [];
@@ -287,6 +322,9 @@ export class XTouchSurface {
             return {bottom: '', color: 'off', mute: false, rec: false, solo: false, top: ''};
         }
         const key = fader.key;
+        if (bank.kind === 'tr') {
+            return this.trStripContent(fader, flash);
+        }
         if (bank.kind === 'coils') {
             const coil = key.coil;
             const coilStatus = status.coils[coil];
@@ -338,6 +376,70 @@ export class XTouchSurface {
         return content;
     }
 
+    /**
+     * TR bank strip: fader = the coil's ontime (like its Ontime fader on the screen in TR mode), knob = its volume,
+     * LCD = name and ontime, backlight = the coil's state colour
+     */
+    private trStripContent(fader: FaderData, flash: string | undefined): StripContent {
+        const coil = fader.key.coil;
+        const coilStatus = status.coils[coil];
+        const sliders = ipcs.sliders(coil);
+        const volume = fader.volume.volumePercent;
+        const max = sliders?.maxOntime ?? 0;
+        const ontime = sliders?.ontimeAbs ?? 0;
+        return {
+            bottom: flash ?? (this.trFaderLocked(coil) ? coilStatus?.state ?? '' : `${Math.round(ontime)} µs`),
+            color: coilStatus?.blink && Date.now() % 1000 >= 500 ? 'off' : coilStatus?.color ?? 'white',
+            fader,
+            faderPercent: max > 0 ? ontime / max * 100 : 0,
+            mute: coilStatus?.muted ?? false,
+            rec: coilStatus?.preview ?? false,
+            ring: [RingMode.fill, Math.round(volume / 100 * 11), false],
+            solo: coilStatus?.solo ?? false,
+            top: coilStatus?.name ?? fader.title,
+        };
+    }
+
+    /**
+     * TR bank: the coil's ontime can't be set, like the disabled fader on the screen (offline and not simulated, no
+     * maximum known yet, or no state from the screen yet)
+     */
+    private trFaderLocked(coil: CoilID) {
+        const coilStatus = status.coils[coil];
+        const sliders = ipcs.sliders(coil);
+        return !coilStatus || coilStatus.faderDisabled === true || !sliders || !(sliders.maxOntime > 0);
+    }
+
+    /** A strip whose fader has no function now: touches are ignored, moves are pushed back */
+    private stripLocked(strip: number) {
+        const fader = this.stripFader(strip);
+        return !fader || (this.currentBank().kind === 'tr' && this.trFaderLocked(fader.key.coil));
+    }
+
+    /**
+     * TR mode switched on or off: other page, no value flashes, and every held fader is ignored until it is let go
+     * (its position belongs to the other function: a volume fader held at 90 % must not become 90 % ontime)
+     */
+    private checkModeChange(now: number) {
+        const tr = trMode();
+        if (tr === this.shownTR) {
+            return;
+        }
+        this.shownTR = tr;
+        this.page = 0;
+        this.flashes.length = 0;
+        this.ignoreHeldFaders(now, MASTER_FADER, ...Array.from({length: STRIPS}, (_, i) => i));
+    }
+
+    /** These faders are ignored until let go if a hand is on them now */
+    private ignoreHeldFaders(now: number, ...indices: number[]) {
+        for (const index of indices) {
+            if (this.isHeld(index, now)) {
+                this.ignoredUntilRelease[index] = true;
+            }
+        }
+    }
+
     /** Tells the user (once) when the device doesn't answer, and what to check */
     private warnIfStillWaiting() {
         if (this.warnedWaiting || Date.now() - this.waitingSince < NOT_CONNECTED_WARN_MS) {
@@ -369,8 +471,9 @@ export class XTouchSurface {
         if (!key) {
             return undefined;
         }
-        // Track banks of single coils show the same as the track bank
-        return this.currentBank().kind === 'coils' ? {id: 'coil ' + key.coil, target: coilLevel(key.coil)} :
+        // Track banks of single coils show the same as the track bank; the TR bank the same as the coil bank
+        const bank = this.currentBank().kind;
+        return bank === 'coils' || bank === 'tr' ? {id: 'coil ' + key.coil, target: coilLevel(key.coil)} :
             {id: 'track ' + key.channel, target: trackLevel(key.channel)};
     }
 
@@ -399,6 +502,7 @@ export class XTouchSurface {
             this.warnIfStillWaiting();
             return;
         }
+        this.checkModeChange(Date.now());
         const out: MidiMessage[] = [];
         const led = (note: number, value: LED | boolean) => {
             const v = value === true ? LED.on : value === false ? LED.off : value;
@@ -417,8 +521,9 @@ export class XTouchSurface {
                 // Let go for good now: back to the value Teslaterm has (it may have changed meanwhile)
                 this.releaseGraceUntil[index] = 0;
                 this.sentFaders[index] = undefined;
+                this.ignoredUntilRelease[index] = false;
                 if (index === MASTER_FADER) {
-                    this.masterIgnoredUntilRelease = false;
+                    this.masterOntimeWritten = undefined;
                 }
             }
             const bumped = this.faderReturns.get(index);
@@ -441,7 +546,7 @@ export class XTouchSurface {
         const now = Date.now();
         for (let strip = 0; strip < STRIPS; ++strip) {
             const content = this.stripContent(strip);
-            fader(strip, content.fader?.volume.volumePercent ?? 0);
+            fader(strip, content.faderPercent ?? content.fader?.volume.volumePercent ?? 0);
             this.renderMeter(strip, content, now, out);
             led(Note.REC + strip, content.rec);
             led(Note.SOLO + strip, content.solo);
@@ -463,7 +568,8 @@ export class XTouchSurface {
             }
             colors.push(content.color);
         }
-        fader(MASTER_FADER, this.flipHeld ? this.flipMasterPercent() :
+        // TR bank: the master ontime limit
+        fader(MASTER_FADER, this.flipHeld ? this.flipMasterPercent() : bank.kind === 'tr' ? getMasterOntimePercent() :
             this.mixer.getFaderStatesFor('coilMaster').masterVolumePercent);
         if (colors.join() !== this.sentColors || refresh === 2 * STRIPS) {
             this.sentColors = colors.join();
@@ -471,20 +577,32 @@ export class XTouchSurface {
         }
 
         // Keys
-        const channelBank = bank.kind !== 'coils';
-        // Assign keys: lit = has a function here (the selected one shows as the LCD colours)
+        const channelBank = bank.kind === 'channels' || bank.kind === 'coilChannels';
+        const tr = bank.kind === 'tr';
+        // Assign keys: lit = has a function here (the selected one shows as the LCD colours). Send = Pan, Inst =
+        // Plug-in, Track = knobs off. TR bank: the knobs are always the volume, no assign key does anything
+        led(Note.ASSIGN_TRACK, !tr);
         led(Note.ASSIGN_PAN, channelBank);
+        led(Note.ASSIGN_SEND, channelBank);
         led(Note.ASSIGN_PLUGIN, channelBank && media_state.midiLike);
-        led(Note.ASSIGN_EQ, !channelBank);
-        led(Note.BANK_LEFT, this.bankIndex > 0);
-        led(Note.BANK_RIGHT, this.bankIndex < this.banks().length - 1);
+        led(Note.ASSIGN_INST, channelBank && media_state.midiLike);
+        led(Note.ASSIGN_EQ, bank.kind === 'coils');
+        // TR bank: the only bank (Fader Bank < > do nothing)
+        led(Note.BANK_LEFT, !tr && this.bankIndex > 0);
+        led(Note.BANK_RIGHT, !tr && this.bankIndex < this.banks().length - 1);
         led(Note.CHANNEL_LEFT, this.page > 0);
         led(Note.CHANNEL_RIGHT, this.page < this.pageCount(bank) - 1);
         led(Note.FLIP, this.flipHeld || Date.now() < this.flipUntil);
         led(Note.SCRUB, this.scrub);
         const state = media_state.state;
         led(Note.MARKER, this.markerHeld);
-        if (this.markerHeld) {
+        // TR mode: Cycle = burst mode on / off (lit while on)
+        led(Note.CYCLE, tr && this.burstOn());
+        if (tr && !this.markerHeld) {
+            // Play = TR runs, Stop = TR stopped
+            led(Note.PLAY, status.trRunning === true);
+            led(Note.STOP, status.trRunning !== true);
+        } else if (this.markerHeld) {
             // Marker held: Play and Stop show whether there is a cue point / stop point
             led(Note.PLAY, media_state.cueMs !== undefined);
             led(Note.STOP, media_state.stopMs !== undefined);
@@ -502,27 +620,26 @@ export class XTouchSurface {
         led(Note.RIGHT, this.mixer.canSkipSong(true));
         led(Note.ZOOM, state === PlayerActivity.idle && this.mixer.canLoadNextSong());
 
-        // Displays
-        const assignment = this.flipHeld ? 'DU' : bankID(bank) + (this.page > 0 ? '.' : '');
+        // Displays. Flip held: DU (master duty) or, in TR mode, VO (master volume)
+        const assignment = this.flipHeld ? tr ? 'VO' : 'DU' : bankID(bank) + (this.page > 0 ? '.' : '');
         if (assignment !== this.sentAssignment) {
             this.sentAssignment = assignment;
             out.push(assignmentDigitMessage(0, assignment[0]), assignmentDigitMessage(1, assignment[1], this.page > 0));
         }
-        // While Flip is held: the master duty instead of the play time; while a fader is touched: its value
-        const touchedValue = this.touchedFaderText();
-        const showsTime = !this.flipHeld && touchedValue === undefined;
-        if (showsTime !== this.sentTimecodeIsTime) {
-            // The dots differ between the two
-            this.sentTimecodeIsTime = showsTime;
+        // While Flip is held: the master duty (TR: master volume) instead of the play time; while a fader is touched:
+        // its value
+        const shown = this.flipHeld ? this.flipText(tr) :
+            this.touchedFaderText() ?? {dots: [4, 6], text: this.timecodeText()};
+        const dots = shown.dots.join();
+        if (dots !== this.sentTimecodeDots) {
+            // Other dots: everything is sent again
+            this.sentTimecodeDots = dots;
             this.sentTimecode = '';
         }
-        const timecode = showsTime ? this.timecodeText() : this.flipHeld ?
-            'DUTY' + `${(getMasterDuty() * 100).toFixed(1).replace('.', '')}`.padStart(6) : touchedValue;
+        const timecode = shown.text;
         for (let digit = 0; digit < 10; ++digit) {
             if (timecode[digit] !== this.sentTimecode[digit]) {
-                // Dots after minutes and seconds
-                const dot = showsTime ? digit === 4 || digit === 6 : digit === 8;
-                out.push(timecodeDigitMessage(digit, timecode[digit], dot));
+                out.push(timecodeDigitMessage(digit, timecode[digit], shown.dots.includes(digit)));
             }
         }
         this.sentTimecode = timecode;
@@ -550,11 +667,18 @@ export class XTouchSurface {
         return left + twoDigits(minutes) + twoDigits(seconds) + String(millis).padStart(3, '0');
     }
 
+    /** Flip held: the master duty in % (TR mode: the master volume, which the master fader then sets) */
+    private flipText(tr: boolean): TimecodeText {
+        const percent = tr ? this.mixer.getFaderStatesFor('coilMaster').masterVolumePercent : getMasterDuty() * 100;
+        return {dots: [8], text: (tr ? 'MVOL' : 'DUTY') + `${percent.toFixed(1).replace('.', '')}`.padStart(6)};
+    }
+
     /**
      * A touched fader's value for the ten-digit display (like the master duty while Flip is held): "MAST" or "VOL" and
-     * the strip number, then the percent with one decimal. undefined if no fader is touched.
+     * the strip number, then the percent with one decimal; TR bank: "MAST" or "ON" and the strip number, then µs.
+     * undefined if no fader is touched.
      */
-    private touchedFaderText() {
+    private touchedFaderText(): TimecodeText | undefined {
         if (ignoreFaderTouch()) {
             // Moves without a touch: no value display, the play time stays
             return undefined;
@@ -576,10 +700,22 @@ export class XTouchSurface {
                 consider(strip);
             }
         }
+        if (this.currentBank().kind === 'tr') {
+            // Ontime in whole µs, no dot
+            const us = (value: number) => String(Math.min(9999, Math.round(value))).padStart(4);
+            if (latest === MASTER_FADER) {
+                return {dots: [], text: 'MAST  ' + us(getMasterOntime())};
+            } else if (latest !== undefined) {
+                const coil = this.stripFader(latest).key.coil;
+                return {dots: [], text: ('ON ' + (latest + 1)).padEnd(6) + us(ipcs.sliders(coil)?.ontimeAbs ?? 0)};
+            }
+            return undefined;
+        }
         if (latest === MASTER_FADER) {
-            return 'MAST  ' + format(this.mixer.getFaderStatesFor('coilMaster').masterVolumePercent);
+            return {dots: [8], text: 'MAST  ' + format(this.mixer.getFaderStatesFor('coilMaster').masterVolumePercent)};
         } else if (latest !== undefined) {
-            return ('VOL ' + (latest + 1)).padEnd(6) + format(this.stripFader(latest).volume.volumePercent);
+            const text = ('VOL ' + (latest + 1)).padEnd(6) + format(this.stripFader(latest).volume.volumePercent);
+            return {dots: [8], text};
         }
         return undefined;
     }
@@ -587,7 +723,7 @@ export class XTouchSurface {
     /** Channel number (1-based) of the first strip, for track banks that need paging */
     private firstStripChannel() {
         const bank = this.currentBank();
-        if (bank.kind === 'coils' || this.bankFaders(bank).length <= STRIPS) {
+        if (bank.kind === 'coils' || bank.kind === 'tr' || this.bankFaders(bank).length <= STRIPS) {
             return undefined;
         }
         const channel = this.stripFader(0)?.key.channel;
@@ -597,6 +733,8 @@ export class XTouchSurface {
     // ---- Input ----
 
     private onMessage(message: MidiMessage) {
+        // A message may come before the next render noticed TR mode going on or off
+        this.checkModeChange(Date.now());
         const [status, data1, data2] = message;
         switch (status & 0xf0) {
             case 0xe0:
@@ -635,36 +773,66 @@ export class XTouchSurface {
                 // The touch dropped out (interference) while the hand still moves it: still held, the value follows
                 this.releaseGraceUntil[index] = now + FADER_RELEASE_GRACE_MS;
             } else {
-                // Moved without a touch (bumped, or something lying on it): changes nothing. Once it is left alone the
-                // motor pushes it back, briefly and again later (render, faderReturns): the motor stops itself when it
-                // is blocked (current limit), and the X-Touch doesn't report where the motor got to
-                this.faderReturns.set(index, {attempt: 0, nextAt: now + FADER_RETURN_SETTLE_MS});
+                this.pushBack(index, now);
                 return;
             }
         }
+        if (index < STRIPS && this.stripLocked(index)) {
+            // No function now (TR: the coil's ontime can't be set, like on the screen): changes nothing, goes back
+            this.pushBack(index, now);
+            return;
+        }
         // The device moved the fader itself: it is where it reports
         this.sentFaders[index] = value;
+        if (this.ignoredUntilRelease[index]) {
+            return;
+        }
         const volumePercent = faderToPercent(value);
+        const tr = this.currentBank().kind === 'tr';
         if (index === MASTER_FADER) {
-            if (this.masterIgnoredUntilRelease) {
-                return;
-            } else if (this.flipHeld) {
+            if (this.flipHeld) {
                 this.flipChangedDuty = true;
-                if (getPlayMode() === 'tr') {
-                    setMasterOntimePercent(volumePercent).catch((e) => console.error('X-Touch: master ontime', e));
+                if (tr) {
+                    // TR bank: Flip makes the master fader the master volume (it is the ontime limit already)
+                    this.mixer.updateVolume({}, {volumePercent}, false);
                 } else {
                     setMasterDuty(volumePercent / 100).catch((e) => console.error('X-Touch: master duty', e));
                 }
+            } else if (tr) {
+                if (this.masterOntimeWritten !== undefined && getMasterOntime() < this.masterOntimeWritten) {
+                    // Lowered elsewhere while the hand is on the fader: not back up until it is let go
+                    this.ignoredUntilRelease[MASTER_FADER] = true;
+                    return;
+                }
+                setMasterOntimePercent(volumePercent).catch((e) => console.error('X-Touch: master ontime', e));
+                // Set right away (before the first await)
+                this.masterOntimeWritten = getMasterOntime();
             } else {
                 this.mixer.updateVolume({}, {volumePercent}, false);
             }
             return;
         }
         const fader = this.stripFader(index);
-        if (fader) {
+        if (!fader) {
+            return;
+        }
+        if (tr) {
+            // The coil's ontime, 0..its max ontime (clamped like the screen's fader)
+            const sliders = ipcs.sliders(fader.key.coil);
+            sliders.queueOntimeAbs(volumePercent / 100 * sliders.maxOntime);
+        } else {
             // The value shows on the timecode display while the fader is touched
             this.mixer.updateVolume(fader.key, {volumePercent}, true);
         }
+    }
+
+    /**
+     * A fader moved without a touch (bumped, or something lying on it), or one without a function: changes nothing.
+     * Once it is left alone the motor pushes it back, briefly and again later (render, faderReturns): the motor stops
+     * itself when it is blocked (current limit), and the X-Touch doesn't report where the motor got to
+     */
+    private pushBack(index: number, now: number) {
+        this.faderReturns.set(index, {attempt: 0, nextAt: now + FADER_RETURN_SETTLE_MS});
     }
 
     private onButton(note: number, pressed: boolean) {
@@ -674,8 +842,8 @@ export class XTouchSurface {
                 return;
             }
             const index = note - Note.FADER_TOUCH;
-            if (pressed && index < STRIPS && !this.stripFader(index)) {
-                // A strip without a value: the touch is ignored
+            if (pressed && index < STRIPS && this.stripLocked(index)) {
+                // A strip without a value (or a TR coil whose ontime can't be set): the touch is ignored
                 return;
             }
             // A touch ends pushing a bumped fader back: the hand decides now
@@ -724,27 +892,50 @@ export class XTouchSurface {
 
     private async onKey(note: number) {
         const banks = this.banks();
+        const bankKind = this.currentBank().kind;
+        const channelBank = bankKind === 'channels' || bankKind === 'coilChannels';
         switch (note) {
-            // Pressing the selected one again: no function, default colours
+            // Pressing the selected one again: no function, default colours. The TR bank has no knob functions to
+            // choose (its knobs are always the coils' volume)
+            case Note.ASSIGN_TRACK:
+                // Knobs off: track banks no function, the coil bank no duty
+                if (channelBank) {
+                    this.encoderMode = 'none';
+                } else if (bankKind === 'coils') {
+                    this.coilDutyKnobs = false;
+                }
+                break;
             case Note.ASSIGN_PAN:
-                if (this.currentBank().kind !== 'coils') {
+            case Note.ASSIGN_SEND:
+                if (channelBank) {
                     this.encoderMode = this.mode() === 'pan' ? 'none' : 'pan';
                 }
                 break;
             case Note.ASSIGN_PLUGIN:
+            case Note.ASSIGN_INST:
                 // The VMS program of the tracks, only for MIDI files
-                if (this.currentBank().kind !== 'coils' && media_state.midiLike) {
+                if (channelBank && media_state.midiLike) {
                     this.encoderMode = this.mode() === 'program' ? 'none' : 'program';
                 }
                 break;
             case Note.ASSIGN_EQ:
                 // Coil strips: duty cycle on the knobs, on / off
-                if (this.currentBank().kind === 'coils') {
+                if (bankKind === 'coils') {
                     this.coilDutyKnobs = !this.coilDutyKnobs;
+                }
+                break;
+            case Note.CYCLE:
+                // TR mode: burst mode on / off (the screen switches it, with its remembered burst length)
+                if (bankKind === 'tr') {
+                    this.sendAction({kind: 'burst'});
                 }
                 break;
             case Note.BANK_LEFT:
             case Note.BANK_RIGHT: {
+                if (bankKind === 'tr') {
+                    // TR mode has only the TR bank
+                    break;
+                }
                 const next = this.bankIndex + (note === Note.BANK_RIGHT ? 1 : -1);
                 if (next >= 0 && next < banks.length) {
                     this.bankIndex = next;
@@ -760,6 +951,11 @@ export class XTouchSurface {
                 break;
             case Note.PLAY:
                 if (getPlayMode() === 'tr' && !this.markerHeld) {
+                    // Start TR sets the master ontime limit to 0 first: a hand on the master fader must not bring
+                    // it straight back up, so the fader is ignored until it is let go (then the motor goes to 0)
+                    if (status.trRunning !== true) {
+                        this.ignoreHeldFaders(Date.now(), MASTER_FADER);
+                    }
                     this.sendAction({kind: 'tr', run: 'toggle'});
                 } else if (this.markerHeld) {
                     this.toggleCue();
@@ -827,14 +1023,18 @@ export class XTouchSurface {
     }
 
     /**
-     * Held: the master fader sets the master duty (it moves there, and back to the master volume when Flip is let go).
-     * Tapped five times quickly: the window turns.
+     * Flip held: the master fader is the master duty (Music) or, in the TR bank where it is the ontime limit, the
+     * master volume, in percent
      */
-    /** Flip held: the master fader is the master duty (Music) or the master ontime limit (TR), in percent */
     private flipMasterPercent() {
-        return getPlayMode() === 'tr' ? getMasterOntimePercent() : getMasterDuty() * 100;
+        return this.currentBank().kind === 'tr' ? this.mixer.getFaderStatesFor('coilMaster').masterVolumePercent :
+            getMasterDuty() * 100;
     }
 
+    /**
+     * Held: the master fader sets the master duty (it moves there, and back when Flip is let go); TR mode: the master
+     * volume. Tapped five times quickly: the window turns.
+     */
     private onFlip(pressed: boolean) {
         const now = Date.now();
         if (this.flipHeld === pressed) {
@@ -846,7 +1046,7 @@ export class XTouchSurface {
         // Held while Flip changes: its values belong to the other function until it is let go. Not with "move
         // without a touch": letting go there means a second without moving, so the fader seemed dead meanwhile
         if (this.isHeld(MASTER_FADER, now) && !ignoreFaderTouch()) {
-            this.masterIgnoredUntilRelease = true;
+            this.ignoredUntilRelease[MASTER_FADER] = true;
         }
         if (pressed) {
             this.flipPressedAt = now;
@@ -875,7 +1075,7 @@ export class XTouchSurface {
         }
         const bank = this.currentBank();
         const key = fader.key;
-        if (bank.kind === 'coils') {
+        if (bank.kind === 'coils' || bank.kind === 'tr') {
             this.sendAction({coil: key.coil, kind: 'toggle', what});
         } else if ((bank.kind === 'coilChannels' || key.channel === 'sidSpecial') && what === 'mute') {
             this.mixer.updateVolume(key, {muted: !fader.volume.muted}, true);
@@ -897,6 +1097,10 @@ export class XTouchSurface {
     }
 
     private resetEncoder(strip: number) {
+        if (this.currentBank().kind === 'tr') {
+            // TR bank: no reset (back to 100 % volume could raise the output while armed)
+            return;
+        }
         const fader = this.stripFader(strip);
         // Live mode, programs on the knobs: pushing the knob goes back to "externally selected"
         if (fader && this.currentBank().kind !== 'coils' && this.mode() === 'program' && media_state.live &&
@@ -918,6 +1122,13 @@ export class XTouchSurface {
             return;
         }
         const key: VolumeKey = fader.key;
+        if (this.currentBank().kind === 'tr') {
+            // The coil's volume, like its Volume fader on the screen
+            const volumePercent = Math.max(0, Math.min(100, fader.volume.volumePercent + ticks * TR_VOLUME_STEP));
+            this.mixer.updateVolume(key, {volumePercent}, true);
+            this.flash(strip, `V ${Math.round(volumePercent)}%`);
+            return;
+        }
         if (this.currentBank().kind === 'coils') {
             const sliders = ipcs.sliders(key.coil);
             if (sliders && this.coilDutyKnobs) {
@@ -990,6 +1201,11 @@ export class XTouchSurface {
             }
             this.scrubTicks = 0;
         }
+    }
+
+    /** TR mode: burst mode is on (the burst length is the same on all coils; 0 = off) */
+    private burstOn() {
+        return [...getCoils()].some((coil) => (ipcs.sliders(coil)?.burstOntime ?? 0) > 0);
     }
 
     /** What the knobs of track strips do; programs only while a MIDI file is loaded (otherwise none) */
