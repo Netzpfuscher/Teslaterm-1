@@ -17,6 +17,8 @@ import {previewRouter} from "../preview/PreviewRouter";
 import {getUIConfig, getVMSSentHash, setUIConfig, setVMSSentHash} from "../UIConfigHandler";
 import {sendBlocks} from "./VMSWireSerializer";
 import {countVMSBlockFrames, parseVMSFrames} from "../../common/vms/VMSWireParser";
+import {programsUsingPortamento, usesRangeScale, withoutRangeScale} from "../../common/vms/VMSRanges";
+import {CoilVMSSupport, vmsSupportOf} from "./VMSCoilSupport";
 
 /*
  * The VMS presets of this Teslaterm session (docs 04). Teslaterm starts with the file chosen in the advanced options
@@ -45,13 +47,63 @@ function defaultSession(): Session {
     return {builtIn: true, name: 'Built-in default', programs, savedTcf: vmsToTCF(programs)};
 }
 
-/** What the coils get from these presets (positions in the editor don't matter) */
-function wireHash(programs: FullVMSData) {
+/**
+ * What the coils get from these presets (positions in the editor don't matter). A coil whose firmware has no range
+ * scales gets scaled ranges multiplied out and cut: a different hash, so they are sent again after a firmware update.
+ */
+function wireHash(programs: FullVMSData, support?: CoilVMSSupport) {
     const stripped = programs.map((p) => ({
         ...p,
         maps: p.maps.map((m) => ({...m, blocks: m.blocks.map(({visualX, visualY, ...rest}) => rest)})),
     }));
-    return crypto.createHash('sha1').update(JSON.stringify(stripped)).digest('hex');
+    const hash = crypto.createHash('sha1').update(JSON.stringify(stripped)).digest('hex');
+    return support && !support.rangeScale && usesRangeScale(programs) ? hash + ':unscaled' : hash;
+}
+
+// Firmware hints already shown in this session (coil name, what, presets)
+const firmwareHintsShown = new Set<string>();
+
+function programLabel(programs: FullVMSData, index: number) {
+    return `${index} "${programs[index].name}"`;
+}
+
+function listText(items: string[], max: number) {
+    return items.slice(0, max).join(', ') + (items.length > max ? ` and ${items.length - max} more` : '');
+}
+
+/** Tells the user once what of these presets the coil's (older) UD3 firmware can't do */
+function showFirmwareLimits(coil: CoilID, coilName: string, programs: FullVMSData, support: CoilVMSSupport) {
+    const hash = wireHash(programs);
+    const once = (what: string, message: string) => {
+        const key = `${coilName}|${what}|${hash}`;
+        if (!firmwareHintsShown.has(key)) {
+            firmwareHintsShown.add(key);
+            ipcs.coilMisc(coil).openToast('VMS presets', message, ToastSeverity.warning, `vms-firmware-${what}`);
+        }
+    };
+    if (!support.rangeScale) {
+        const {cuts} = withoutRangeScale(programs);
+        if (cuts.length > 0) {
+            const byProgram = new Map<number, number[]>();
+            for (const cut of cuts) {
+                byProgram.set(cut.programIndex, [...(byProgram.get(cut.programIndex) || []), cut.blockId]);
+            }
+            const where = [...byProgram.entries()].map(([index, blocks]) =>
+                `program ${programLabel(programs, index)} (block${blocks.length > 1 ? 's' : ''} ` +
+                `${blocks.map((b) => '#' + b).join(', ')})`);
+            once('range', `The UD3 firmware of ${coilName} is older and has no large VMS ranges. These ranges are ` +
+                `cut to what it can do (±2047 units), so they don't reach their full value there: ` +
+                `${listText(where, 6)}. A UD3 firmware update makes them play as set.`);
+        }
+    }
+    if (!support.portamento) {
+        const used = programsUsingPortamento(programs);
+        if (used.length > 0) {
+            once('portamento', `The UD3 firmware of ${coilName} is older and has no portamento: "Glide" and the ` +
+                `portamento values do nothing there. Used in program${used.length > 1 ? 's' : ''} ` +
+                `${listText(used.map((i) => programLabel(programs, i)), 6)}.`);
+        }
+    }
 }
 
 export function getSessionVMS(): FullVMSData {
@@ -235,7 +287,9 @@ async function doUpload(coil: CoilID, programs: FullVMSData): Promise<boolean> {
         });
         return false;
     }
-    const hash = wireHash(programs);
+    const support = vmsSupportOf(coil);
+    const hash = wireHash(programs, support);
+    showFirmwareLimits(coil, coilName, programs, support);
     let lastCurrent = 0;
     let lastTotal = 1;
     ipcs.misc.sendVMSProgress({
@@ -269,9 +323,9 @@ async function doUpload(coil: CoilID, programs: FullVMSData): Promise<boolean> {
 
 /** Sends the presets to every connected coil that doesn't have them yet */
 export function uploadToCoils() {
-    const hash = wireHash(session.programs);
     for (const coil of getConnectedCoils()) {
         const name = getOptionalUD3Connection(coil)?.getUDName();
+        const hash = wireHash(session.programs, vmsSupportOf(coil));
         if (name && (getVMSSentHash(name) !== hash || uploadProblems.has(coil))) {
             void uploadTo(coil, session.programs);
         }
@@ -330,7 +384,7 @@ export function checkCoilVMS(coil: CoilID) {
     if (!name) {
         return;
     }
-    if (getVMSSentHash(name) !== wireHash(session.programs)) {
+    if (getVMSSentHash(name) !== wireHash(session.programs, vmsSupportOf(coil))) {
         ipcs.misc.askVMSSync({coil, coilName: name, known: getVMSSentHash(name) !== undefined, vmsName: session.name});
         return;
     }
@@ -389,7 +443,7 @@ export async function loadVMSFromCoil(coil: CoilID) {
         sessionChanged();
         const name = connection.getUDName();
         if (name) {
-            setVMSSentHash(name, wireHash(programs));
+            setVMSSentHash(name, wireHash(programs, vmsSupportOf(coil)));
         }
         setUploadProblem(coil, undefined);
         ipcs.misc.sendVMSProgress({

@@ -25,6 +25,7 @@ import {
 } from "../../../common/vms/VMSUnits";
 import {BlockRole} from "../../../common/vms/VMSValidation";
 import {AmbiguousValue, getConstantScale} from "../../../common/vms/LegacyVMSParser";
+import {fitRange, isMappedVariable, RANGE_MAX, RANGE_MIN, rangeFactor} from "../../../common/vms/VMSRanges";
 import {Hint, Icon} from "../../TTWidgets";
 import {GraphSelection} from "./BlockGraph";
 import {NumberField} from "./NumberField";
@@ -41,10 +42,6 @@ const UNITLESS: UnitInfo = {
     decimals: 3, fromDisplay: (d) => d, help: '', name: '', toDisplay: (m) => m, unit: '×',
 };
 
-// Firmware limits of a variable's range (12-bit signed fields, VMS.h RangeParameters)
-const RANGE_MIN = -2048;
-const RANGE_MAX = 2047;
-
 type VariableKind = 'helper' | 'cc' | 'frequency' | 'direct';
 
 /**
@@ -53,7 +50,8 @@ type VariableKind = 'helper' | 'cc' | 'frequency' | 'direct';
  * - CC 5 and CC 102..119: 0..127 is mapped to start..end
  * - the current frequency: 0..10 kHz is mapped to start..start + (end - start) / 2
  * - anything else: as it is, the range is ignored
- * A mapped result is a raw firmware number (not scaled like a constant), see rawToModel.
+ * A mapped result is a raw firmware number (not scaled like a constant) times the range scale (×1, ×1000, ×10000):
+ * the editor shows and takes the ends in the field's own unit and picks the scale (VMSRanges.fitRange).
  */
 function variableKind(value: KnownValue): VariableKind {
     if (value >= KnownValue.circ1 && value <= KnownValue.circ4) {
@@ -70,8 +68,6 @@ const variableLabel = sourceName;
 
 // Helper values are stored like target values: 1 is 1,000,000 in the firmware (getConstantScale of a target)
 const HELPER_SCALE = 1e6;
-
-const clampRange = (v: number) => Math.max(RANGE_MIN, Math.min(RANGE_MAX, Math.round(v)));
 
 /** A slider for a constant: maps the displayed number to 0..1 and back */
 export interface SliderScale {
@@ -135,34 +131,55 @@ function ValueField(props: {label: string, help: string, value: ConstantOrValue,
     slider?: SliderScale,
     // Firmware units per model unit of a constant here (getConstantScale): turns a mapped (raw) result into units
     scale: number,
-    // The block's target value: warn if a range can only give a tiny part of 1
-    isTarget?: boolean,
     onChange: (v: ConstantOrValue) => any, readOnly: boolean}) {
     const {value, info, scale} = props;
     const fromVariable = value.type === 'value';
-    const shown = (raw: number) => formatDisplay(info, raw / scale);
     const variableRow = () => {
         if (value.type !== 'value') {
             return null;
         }
         const kind = variableKind(value.value);
         const direct = kind === 'direct' || (kind === 'helper' && value.rangeStart === value.rangeEnd);
+        const factor = rangeFactor(value);
+        // The value at the low and the high end of the source (0 / 0 Hz / CC 0 and 1 / 10 kHz / CC 127), firmware units
+        const lowRaw = value.rangeStart * factor;
+        const highRaw = (kind === 'frequency' ? value.rangeStart + (value.rangeEnd - value.rangeStart) / 2 :
+            value.rangeEnd) * factor;
+        const toRaw = (display: number) => info.fromDisplay(display) * scale;
+        const toDisplay = (raw: number) => +info.toDisplay(raw / scale).toFixed(6);
+        // New ends in firmware units: range start, end and scale for them
+        const setEnds = (low: number, high: number, k: VariableKind = kind, base = value) => {
+            const fitted = fitRange(low, k === 'frequency' ? 2 * high - low : high);
+            if (k === 'helper' && fitted.rangeStart === fitted.rangeEnd) {
+                // Equal ends would mean "use the helper value as it is"
+                fitted.rangeEnd += 1;
+            }
+            const {rangeScale, ...rest} = base;
+            props.onChange({...rest, rangeEnd: fitted.rangeEnd, rangeStart: fitted.rangeStart,
+                ...(fitted.rangeScale ? {rangeScale: fitted.rangeScale} : {})});
+        };
+        // A new range goes from 0 to 1 of the field's unit (e.g. 0 to 100 %)
+        const defaultHigh = scale >= 1000 ? scale : 127;
+        const unmapped = (k: KnownValue) => {
+            const {rangeScale, ...rest} = value;
+            return {...rest, rangeEnd: 0, rangeStart: 0, value: k};
+        };
         const pick = (k: KnownValue) => {
             const newKind = variableKind(k);
-            // Helper values and other values start as "use as it is", CCs and the frequency need a range
-            const range = newKind === 'cc' || newKind === 'frequency' ?
-                (value.rangeStart !== value.rangeEnd ? {rangeEnd: value.rangeEnd, rangeStart: value.rangeStart} :
-                    {rangeEnd: 100, rangeStart: 0}) :
-                {rangeEnd: 0, rangeStart: 0};
-            props.onChange({...value, ...range, value: k});
+            if (newKind === 'cc' || newKind === 'frequency') {
+                // CCs and the frequency need a range: keep the current one, else 0 to 1
+                const mapped = isMappedVariable(value);
+                setEnds(mapped ? lowRaw : 0, mapped ? highRaw : defaultHigh, newKind, {...value, value: k});
+            } else {
+                // Helper values and other values start as "use as it is"
+                props.onChange(unmapped(k));
+            }
         };
-        const setMode = (mapped: boolean) => props.onChange(mapped ?
-            {...value, rangeEnd: 100, rangeStart: 0} : {...value, rangeEnd: 0, rangeStart: 0});
-        const low = value.rangeStart;
-        const high = kind === 'frequency' ? value.rangeStart + (value.rangeEnd - value.rangeStart) / 2 : value.rangeEnd;
-        const input = kind === 'cc' ? ['0', '127'] : kind === 'frequency' ? ['0 Hz', '10 kHz'] : ['0', '1'];
-        // A target value with a big constant scale: a range gives at most 2047 / 1,000,000 of it
-        const tiny = !!props.isTarget && RANGE_MAX / scale < 0.01;
+        const setMode = (mapped: boolean) => mapped ? setEnds(0, defaultHigh) : props.onChange(unmapped(value.value));
+        const input = kind === 'cc' ? ['CC 0', 'CC 127'] : kind === 'frequency' ? ['0 Hz', '10 kHz'] : ['0', '1'];
+        // At the limits of the biggest scale: probably cut when it was entered
+        const atLimit = value.rangeScale === 2 &&
+            [value.rangeStart, value.rangeEnd].some((v) => v <= RANGE_MIN || v >= RANGE_MAX);
         // A helper value h used as it is arrives here as h × 1,000,000 firmware units
         const helperExample = formatDisplay(info, 1.5 * HELPER_SCALE / scale);
         const helperScaleNote = scale !== HELPER_SCALE ? ' Helper values are stored like targets (1 = 100 %), so ' +
@@ -206,30 +223,38 @@ function ValueField(props: {label: string, help: string, value: ConstantOrValue,
                         className={'tt-seg-btn' + (direct ? ' tt-seg-btn-on' : '')}
                         onClick={() => setMode(false)}>As it is</button>
                 </Hint>
-                <Hint hint={'A helper value from 0 to 1 is spread over a range (firmware: range start … end, ' +
-                    'whole numbers from -2048 to 2047)'}>
+                <Hint hint={'A helper value from 0 to 1 is spread over a range: you set what 0 and what 1 give here'}>
                     <button type={'button'} disabled={props.readOnly} aria-pressed={!direct}
                         className={'tt-seg-btn' + (!direct ? ' tt-seg-btn-on' : '')}
                         onClick={() => setMode(true)}>0…1 to a range</button>
                 </Hint>
             </span>}
             {direct ? <div className={'tt-note'}>{directNote}</div> : <>
-                <Hint hint={'Range start and end are whole numbers from -2048 to 2047 (firmware limit)'}>
+                <Hint hint={`What ${variableLabel(value.value)} gives here at its two ends, in ${info.unit ?
+                    `this value's unit (${info.unit})` : 'this value\'s unit'}. In between it changes in a straight ` +
+                    'line. Teslaterm stores the range in the UD3\'s whole-number format and picks its resolution ' +
+                    'automatically.'}>
                     <span className={'tt-vi-range'}>
-                        <NumberField label={'Range start'} value={value.rangeStart} step={1} disabled={props.readOnly}
-                            onCommit={(v) => props.onChange({...value, rangeStart: clampRange(v)})}/>
-                        …
-                        <NumberField label={'Range end'} value={value.rangeEnd} step={1} disabled={props.readOnly}
-                            onCommit={(v) => props.onChange({...value, rangeEnd: clampRange(v)})}/>
+                        <span className={'tt-vi-range-end'}>{input[0]} →</span>
+                        <NumberField label={`Value at ${input[0]}`} value={toDisplay(lowRaw)} unit={info.unit}
+                            disabled={props.readOnly} onCommit={(v) => setEnds(toRaw(v), highRaw)}/>
+                        <span className={'tt-vi-range-end'}>{input[1]} →</span>
+                        <NumberField label={`Value at ${input[1]}`} value={toDisplay(highRaw)} unit={info.unit}
+                            disabled={props.readOnly} onCommit={(v) => setEnds(lowRaw, toRaw(v))}/>
                     </span>
                 </Hint>
-                <div className={'tt-note'}>
-                    {variableLabel(value.value)} {input[0]} → {shown(low)}, {input[1]} → {shown(high)}
-                </div>
-                {tiny && <div className={'tt-vi-warning'}>
-                    <Icon name={'exclamation-triangle'}/> A range can give at most {shown(RANGE_MAX)} here.
-                    {kind === 'helper' ? ' Use the helper value as it is instead, and set it to the value you ' +
-                        'need.' : ' Better use a helper value as it is, set by a block from this variable.'}
+                {factor > 1 && <Hint hint={'The UD3 stores a range as whole numbers from -2048 to 2047 times ' +
+                    `1, 1000 or 10000. This one uses ×${factor.toLocaleString('en')}, so it moves in steps of ` +
+                    `${formatDisplay(info, factor / scale)}. UD3 firmware without range scales (older than ` +
+                    'December 2026) only gets the first 2047 units of it: Teslaterm tells you when it sends such a ' +
+                    'range to a coil.'}>
+                    <div className={'tt-note'}>
+                        Steps of {formatDisplay(info, factor / scale)} (needs a current UD3 firmware)
+                    </div>
+                </Hint>}
+                {atLimit && <div className={'tt-vi-warning'}>
+                    <Icon name={'exclamation-triangle'}/> A range reaches at most
+                    ±{formatDisplay(info, RANGE_MAX * 10000 / scale)} here: the value was cut to that.
                 </div>}
             </>}
         </div>;
@@ -441,7 +466,6 @@ export function Inspector(props: InspectorProps) {
                 info={info}
                 slider={sliderForUnit(info)}
                 scale={getConstantScale(AmbiguousValue.targetFactor, block.modulation.type)}
-                isTarget
                 readOnly={props.readOnly}
                 onChange={(targetFactor) => update({targetFactor})}
             />}

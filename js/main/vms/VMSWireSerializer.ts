@@ -1,9 +1,9 @@
 import {withTimeout} from "../../common/helper";
 import {ToastSeverity} from "../../common/IPCConstantsToRenderer";
 import {FullVMSData} from "../../common/vms/VMS";
-import {buildVMSMessages} from "../../common/vms/VMSWireFormat";
 import {UD3Connection} from "../connection/types/UD3Connection";
 import {ipcs} from "../ipc/IPCProvider";
+import {vmsFramesFor, vmsSupportOf} from "./VMSCoilSupport";
 
 // A frame counts as sent when the UD3 acknowledged it (MIN transport); no answer for this long fails the upload
 const FRAME_TIMEOUT_MS = 3000;
@@ -12,7 +12,7 @@ const FRAME_TIMEOUT_MS = 3000;
 export async function sendBlocks(
     programs: FullVMSData, connection: UD3Connection, onProgress?: (current: number, total: number) => void,
 ) {
-    await sendVMSFramesToUD(connection, buildVMSMessages(programs), onProgress);
+    await sendVMSFramesToUD(connection, vmsFramesFor(programs, vmsSupportOf(connection.getCoil())), onProgress);
 }
 
 export async function sendVMSFramesToUD(

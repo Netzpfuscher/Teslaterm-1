@@ -30,6 +30,10 @@ export const FEATURE_TIMECOUNT = "time_count";
 export const FEATURE_NOTELEMETRY = "notelemetry_supported";
 export const FEATURE_MINSID = "min_sid_support";
 export const FEATURE_PROTOCOL_VERSION = "protocol";
+// UD3 firmware with VMS range scales (RangeParameters bits 6-7: ×1, ×1000, ×10000). Missing = older firmware
+export const FEATURE_VMS_RANGE_SCALE = "vms_range_scale";
+// UD3 firmware with VMS portamento (Glide, the portamento values and CC 5). Missing = older firmware
+export const FEATURE_VMS_PORTAMENTO = "vms_portamento";
 export const LAST_SUPPORTED_PROTOCOL = 3.0;
 export const MIN_MULTICOIL_PROTOCOL = 3.0;
 

@@ -87,7 +87,12 @@ export function jsonToVMS(fileContent: string): FullVMSData {
     }
     const constOrValFromJson = (json: JsonEquivalent<ConstantOrValue>): ConstantOrValue => {
         if (json.type === 'value') {
-            return {...json, value: KnownValue[json.value as string]};
+            const result: any = {...json, value: KnownValue[json.value as string]};
+            // Range scale 1 (×1000) or 2 (×10000); anything else (older files have none) is ×1
+            if (result.rangeScale !== 1 && result.rangeScale !== 2) {
+                delete result.rangeScale;
+            }
+            return result;
         } else {
             return json;
         }
@@ -134,6 +139,10 @@ export function vmsToJSON(vms: FullVMSData): object {
         const result: JsonEquivalent<ConstantOrValue> = {...constOrVal};
         if (constOrVal.type === 'value') {
             result.value = KnownValue[constOrVal.value];
+            // ×1 is the default: files without range scales stay as they were
+            if (!constOrVal.rangeScale) {
+                delete result['rangeScale'];
+            }
         }
         return result;
     };

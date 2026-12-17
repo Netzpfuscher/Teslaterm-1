@@ -5,7 +5,7 @@ import {SynthType} from "../../common/MediaTypes";
 import {PreviewSyncState, TwinMessage} from "../../common/PreviewTypes";
 import {FullVMSData} from "../../common/vms/VMS";
 import {loadVMSFromFile} from "../../common/vms/VMSFileIO";
-import {buildVMSMessages} from "../../common/vms/VMSWireFormat";
+import {vmsFramesFor, vmsSupportOf} from "../vms/VMSCoilSupport";
 import {getConnectedCoils, getCoilCommands, getMixer, getOptionalUD3Connection} from "../connection/connection";
 import {requestConfig} from "../connection/telemetry/TelemetryFrame";
 import {getUD3State} from "../connection/telemetry/UD3State";
@@ -88,7 +88,9 @@ class PreviewRouter implements PreviewHooks {
     private readonly programs = new Map<number, number>();
     // Last glide time (CC 5) per channel in the MIDI stream, for the same (a panic resets it in the UD3: removed then)
     private readonly glides = new Map<number, number>();
-    private vms?: {name: string, frames: number[][]};
+    private vms?: {name: string, programs: FullVMSData};
+    // Range scales in the VMS frames a twin got last (the twin gets the bytes its coil's firmware gets)
+    private twinRangeScale = new Map<CoilID, boolean>();
     private processIPC: MainIPC;
     // Simulated coils (docs 01): offline coils emulated from the settings cached at their last connect. They stay
     // simulated when the real coil connects again, until the user switches to it.
@@ -261,11 +263,30 @@ class PreviewRouter implements PreviewHooks {
     // ===== Actions =====
 
     public setVMS(name: string, programs: FullVMSData) {
-        this.vms = {frames: buildVMSMessages(programs).map((frame) => Array.from(frame)), name};
+        this.vms = {name, programs};
         for (const coil of this.twins.keys()) {
-            this.send({coil, frames: this.vms.frames, type: 'vms'});
+            this.sendVMS(coil);
         }
         this.syncState();
+    }
+
+    /** A twin made before its coil connected (or with other firmware) gets the presets as this coil reads them */
+    private refreshTwinVMS(coil: CoilID) {
+        const support = vmsSupportOf(coil, this.coilNames.get(coil));
+        if (this.twins.has(coil) && this.twinRangeScale.get(coil) !== support.rangeScale) {
+            this.sendVMS(coil);
+        }
+    }
+
+    /** The presets to a twin, in the format of its coil's firmware (with or without range scales) */
+    private sendVMS(coil: CoilID) {
+        if (!this.vms) {
+            return;
+        }
+        const support = vmsSupportOf(coil, this.coilNames.get(coil));
+        this.twinRangeScale.set(coil, support.rangeScale);
+        const frames = vmsFramesFor(this.vms.programs, support).map((frame) => Array.from(frame));
+        this.send({coil, frames, type: 'vms'});
     }
 
     public setCoilPreview(coil: CoilID, on: boolean) {
@@ -354,6 +375,7 @@ class PreviewRouter implements PreviewHooks {
             }
         }
         this.updateTwins();
+        this.refreshTwinVMS(coil);
         this.syncState();
     }
 
@@ -364,6 +386,8 @@ class PreviewRouter implements PreviewHooks {
             return;
         }
         this.coilNames.set(coil, name);
+        // The UD3's features are known by now
+        this.refreshTwinVMS(coil);
         setCoilCache(name, {
             config: config
                 .filter((o) => o.type !== UD3ConfigType.TYPE_STRING && !/\s/.test(o.current))
@@ -448,6 +472,7 @@ class PreviewRouter implements PreviewHooks {
         for (const coil of [...this.twins.keys()]) {
             if (!candidates.includes(coil) || !this.needsTwin(coil)) {
                 this.twins.delete(coil);
+                this.twinRangeScale.delete(coil);
                 this.send({coil, type: 'destroy'});
             }
         }
@@ -465,9 +490,7 @@ class PreviewRouter implements PreviewHooks {
         const twin: Twin = {notes: new Map(), tr: false};
         this.twins.set(coil, twin);
         this.send({coil, type: 'create'});
-        if (this.vms) {
-            this.send({coil, frames: this.vms.frames, type: 'vms'});
-        }
+        this.sendVMS(coil);
         this.sendRuntimeParameters(coil);
         this.sendStereo(coil);
         for (const [channel, program] of this.programs) {

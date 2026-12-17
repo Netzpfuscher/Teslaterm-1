@@ -74,12 +74,18 @@ function parseConstOrValue(
 ): ConstantOrValue {
     const variableFlag = VARIABLE_VALUE_DATA.get(position).flagMask;
     if ((flags & variableFlag) !== 0) {
-        return {
+        // VMS.h RangeParameters: 6 bits value, 2 bits range scale (3 is reserved, the firmware reads it as ×1)
+        const scale = (raw >>> 6) & 0x3;
+        const result: ConstantOrValue = {
             type: 'value',
-            value: raw & 0xff,
+            value: raw & 0x3f,
             rangeStart: signExtend12(raw >>> 8),
             rangeEnd: signExtend12(raw >>> 20),
         };
+        if (scale === 1 || scale === 2) {
+            result.rangeScale = scale;
+        }
+        return result;
     }
     return {type: 'constant', value: raw / getConstantScale(position, modulation)};
 }

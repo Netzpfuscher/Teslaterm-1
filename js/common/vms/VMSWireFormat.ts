@@ -1,5 +1,6 @@
 // Wire format of VMS uploads (MIN_ID_VMS frames), shared by the upload to coils and the PC preview (ud3synth).
 import {AmbiguousValue, getConstantScale, VARIABLE_VALUE_DATA} from "./LegacyVMSParser";
+import {withoutRangeScale} from "./VMSRanges";
 import {
     Block,
     BlockMap,
@@ -55,9 +56,10 @@ class VMSBuffer {
         if (value.type === 'constant') {
             this.writeUint32(value.value * getConstantScale(position, modulation));
         } else {
-            // VMS.h RangeParameters: 8 bits value, 12 bits signed range start, 12 bits signed range end. Masked, so a
-            // negative range start doesn't fill the range end's bits with its sign
-            const combinedValue = (value.value & 0xff) | ((value.rangeStart & 0xfff) << 8) |
+            // VMS.h RangeParameters: 6 bits value, 2 bits range scale, 12 bits signed range start, 12 bits signed range
+            // end. Masked, so a negative range start doesn't fill the range end's bits with its sign
+            const combinedValue = (value.value & 0x3f) | (((value.rangeScale ?? 0) & 0x3) << 6) |
+                ((value.rangeStart & 0xfff) << 8) |
                 ((value.rangeEnd & 0xfff) << 20);
             this.writeUint32(combinedValue >>> 0);
         }
@@ -211,8 +213,17 @@ function buildFlush() {
     return buf.getBuffer();
 }
 
+export interface VMSWireOptions {
+    // The UD3 knows range scales (feature vms_range_scale). Without it the ranges are sent multiplied out and cut to
+    // ±2047, as that firmware reads them
+    rangeScale: boolean;
+}
+
 /** All MIN_ID_VMS frames that upload these programs, in order */
-export function buildVMSMessages(programs: FullVMSData): Buffer[] {
+export function buildVMSMessages(programs: FullVMSData, options: VMSWireOptions = {rangeScale: true}): Buffer[] {
+    if (!options.rangeScale) {
+        programs = withoutRangeScale(programs).programs;
+    }
     let maxID = 0;
     const messages: Buffer[] = [];
     for (const program of programs) {

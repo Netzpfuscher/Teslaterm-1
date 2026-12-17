@@ -64,17 +64,23 @@ interface ConstantRef {
     type: 'constant';
     value: number;
 }
+/**
+ * Multiplier of a range-mapped variable (VMS.h RangeParameters bits 6-7): 0 = ×1 (the only one older UD3 firmware
+ * knows), 1 = ×1000, 2 = ×10000. Code 3 is reserved (the firmware reads it as ×1); Teslaterm never writes it.
+ */
+export type RangeScale = 0 | 1 | 2;
+export const RANGE_SCALE_FACTORS: {[code in RangeScale]: number} = {0: 1, 1: 1000, 2: 10000};
+
 interface KnownValueRef {
     type: 'value';
-    // On wire: Packed, from LSB to MSB (TODO verify):
-    //  - 8 bits value
-    //  - 12 bits rangeStart
-    //  - 12 bits rangeEnd
+    // On wire, packed from LSB to MSB: 6 bits value, 2 bits rangeScale, 12 bits rangeStart, 12 bits rangeEnd (signed)
     value: KnownValue;
-    // Rescale and shift the range of the KnownValue to this range
-    // TODO may not be encoded this way in legacy files? Those have tFRangeEnd etc?
+    // Rescale and shift the range of the KnownValue to this range (firmware units / the scale's factor)
     rangeStart: number;
     rangeEnd: number;
+    // Multiplier of the mapped result (undefined = 0, ×1). Only for mapped sources: helper values with a range, CCs and
+    // the current frequency
+    rangeScale?: RangeScale;
 }
 export type ConstantOrValue = ConstantRef | KnownValueRef;
 

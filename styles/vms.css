@@ -425,6 +425,8 @@
 .tt-vi-variable-row { display: flex; flex-direction: column; gap: 4px; }
 .tt-vi-range { display: inline-flex; align-items: center; gap: 4px; }
 .tt-vi-range .form-control { width: 70px; }
+.tt-vi-range { flex-wrap: wrap; }
+.tt-vi-range-end { color: var(--tt-muted); font-size: 12px; white-space: nowrap; }
 .tt-vi-mode { align-self: flex-start; }
 .tt-vi-warning {
     padding: 4px 6px;
