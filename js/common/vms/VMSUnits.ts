@@ -65,7 +65,7 @@ const TARGETS: {[value: number]: UnitInfo} = {
             'previous note\'s pitch, 0 % = this note\'s pitch. A block that falls from 100 % to 0 % glides into the ' +
             'note (e.g. Linear with the step "from Glide speed", which follows MIDI CC 5). Only works in note ranges ' +
             'with "Glide" ticked. Without such a block the UD3 glides by itself.'),
-        // Glide steps per ms are small (CC 5 = 64: -0.04 % per ms)
+        // Glide steps per ms are small (CC 5 = 64: -0.2 % per ms)
         decimals: 3,
     },
     [KnownValue.HyperVoice_Count]: {
@@ -136,10 +136,10 @@ const SOURCES: {[value: number]: SourceInfo} = {
     // Legacy value, never set by the UD3 (portamento uses the values below)
     [KnownValue.pTime]: {...ALWAYS_ZERO, name: 'Portamento time (always 0 on the UD3)'},
     [KnownValue.portamento]: factorSource('Glide now (%)', '100 % (the previous note\'s pitch)'),
-    // -1,000,000 / glide time in ms; the glide time is CC 5 × 5000 / 127 ms
+    // -1,000,000 / glide time in ms; the glide time is CC 5 × 1000 / 127 ms
     [KnownValue.portamentoSpeed]: {
-        exampleRaw: -397,
-        exampleText: '-397 per ms (CC 5 = 64, a 2.52 s glide)',
+        exampleRaw: -1988,
+        exampleText: '-1988 per ms (CC 5 = 64, a 0.5 s glide)',
         name: 'Glide speed (per ms, from CC 5)',
     },
 };
