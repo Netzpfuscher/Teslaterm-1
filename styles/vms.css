@@ -425,7 +425,9 @@
 .tt-vi-variable-row { display: flex; flex-direction: column; gap: 4px; }
 .tt-vi-range { display: inline-flex; align-items: center; gap: 4px; }
 .tt-vi-range .form-control { width: 70px; }
-.tt-vi-range { flex-wrap: wrap; }
+.tt-vi-range { flex-wrap: wrap; gap: 4px 12px; }
+/* "CC 127 →" stays on one line with its field: the row wraps only between the two ends */
+.tt-vi-range-pair { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .tt-vi-range-end { color: var(--tt-muted); font-size: 12px; white-space: nowrap; }
 .tt-vi-mode { align-self: flex-start; }
 .tt-vi-warning {
@@ -528,7 +530,7 @@
     grid-template-columns: 28px 100px 100px minmax(170px, 1.2fr) 82px minmax(310px, 2fr) 50px 26px;
     align-items: center;
     gap: 8px;
-    min-width: 910px;
+    min-width: 940px;
     margin: 0;
     padding: 3px 8px;
     border: 1px solid transparent;
@@ -590,5 +592,6 @@
     font-size: 12px;
 }
 
-.tt-vrl-row { min-width: 870px; padding: 2px 8px; }
+/* The row box must hold the whole grid (columns 866 + gaps 56 + padding 16 + border 2), else the last cells stick out */
+.tt-vrl-row { min-width: 940px; padding: 2px 8px; }
 .tt-vrl-row .form-check-input { width: 14px; height: 14px; }

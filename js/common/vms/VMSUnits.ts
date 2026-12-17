@@ -134,7 +134,7 @@ const SOURCES: {[value: number]: SourceInfo} = {
     // max ontime × the coil's min duty offset (%): the shortest pulse the UD3 sends
     [KnownValue.minOnTime]: {exampleRaw: 40, exampleText: '40 µs', name: 'Coil min ontime (µs)'},
     // Legacy value, never set by the UD3 (portamento uses the values below)
-    [KnownValue.pTime]: {...ALWAYS_ZERO, name: 'Portamento time (always 0 on the UD3)'},
+    [KnownValue.pTime]: {...ALWAYS_ZERO, name: 'Old portamento time (unused, always 0)'},
     [KnownValue.portamento]: factorSource('Glide now (%)', '100 % (the previous note\'s pitch)'),
     // -1,000,000 / glide time in ms; the glide time is CC 5 × 1000 / 127 ms
     [KnownValue.portamentoSpeed]: {

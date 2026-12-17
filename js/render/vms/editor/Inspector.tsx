@@ -141,6 +141,12 @@ function ValueField(props: {label: string, help: string, value: ConstantOrValue,
         const kind = variableKind(value.value);
         const direct = kind === 'direct' || (kind === 'helper' && value.rangeStart === value.rangeEnd);
         const factor = rangeFactor(value);
+        // One step of the range in the target's unit, with enough decimals to not show 0 (count: 0.01)
+        // (a HyperVoice count is shown rounded down to whole numbers: its step is shown as it is)
+        const stepInfo = info.toDisplay(factor / scale) === 0 ? {...info, toDisplay: (m: number) => m} : info;
+        const stepShown = stepInfo.toDisplay(factor / scale);
+        const stepText = formatDisplay({...stepInfo, decimals: stepShown > 0 && stepShown < 1 ?
+            Math.max(info.decimals, Math.ceil(-Math.log10(stepShown))) : info.decimals}, factor / scale);
         // The value at the low and the high end of the source (0 / 0 Hz / CC 0 and 1 / 10 kHz / CC 127), firmware units
         const lowRaw = value.rangeStart * factor;
         const highRaw = (kind === 'frequency' ? value.rangeStart + (value.rangeEnd - value.rangeStart) / 2 :
@@ -235,21 +241,25 @@ function ValueField(props: {label: string, help: string, value: ConstantOrValue,
                     'line. Teslaterm stores the range in the UD3\'s whole-number format and picks its resolution ' +
                     'automatically.'}>
                     <span className={'tt-vi-range'}>
-                        <span className={'tt-vi-range-end'}>{input[0]} →</span>
-                        <NumberField label={`Value at ${input[0]}`} value={toDisplay(lowRaw)} unit={info.unit}
-                            disabled={props.readOnly} onCommit={(v) => setEnds(toRaw(v), highRaw)}/>
-                        <span className={'tt-vi-range-end'}>{input[1]} →</span>
-                        <NumberField label={`Value at ${input[1]}`} value={toDisplay(highRaw)} unit={info.unit}
-                            disabled={props.readOnly} onCommit={(v) => setEnds(lowRaw, toRaw(v))}/>
+                        <span className={'tt-vi-range-pair'}>
+                            <span className={'tt-vi-range-end'}>{input[0]} →</span>
+                            <NumberField label={`Value at ${input[0]}`} value={toDisplay(lowRaw)} unit={info.unit}
+                                disabled={props.readOnly} onCommit={(v) => setEnds(toRaw(v), highRaw)}/>
+                        </span>
+                        <span className={'tt-vi-range-pair'}>
+                            <span className={'tt-vi-range-end'}>{input[1]} →</span>
+                            <NumberField label={`Value at ${input[1]}`} value={toDisplay(highRaw)} unit={info.unit}
+                                disabled={props.readOnly} onCommit={(v) => setEnds(lowRaw, toRaw(v))}/>
+                        </span>
                     </span>
                 </Hint>
                 {factor > 1 && <Hint hint={'The UD3 stores a range as whole numbers from -2048 to 2047 times ' +
                     `1, 1000 or 10000. This one uses ×${factor.toLocaleString('en')}, so it moves in steps of ` +
-                    `${formatDisplay(info, factor / scale)}. UD3 firmware without range scales (older than ` +
+                    `${stepText}. UD3 firmware without range scales (older than ` +
                     'December 2026) only gets the first 2047 units of it: Teslaterm tells you when it sends such a ' +
                     'range to a coil.'}>
                     <div className={'tt-note'}>
-                        Steps of {formatDisplay(info, factor / scale)} (needs a current UD3 firmware)
+                        Steps of {stepText} (needs a current UD3 firmware)
                     </div>
                 </Hint>}
                 {atLimit && <div className={'tt-vi-warning'}>
