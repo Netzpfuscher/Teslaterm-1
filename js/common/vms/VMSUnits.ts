@@ -55,9 +55,7 @@ const TARGETS: {[value: number]: UnitInfo} = {
     [KnownValue.freqCurrent]: {
         decimals: 0,
         fromDisplay: (d) => d / 1e5,
-        help: 'A fixed frequency instead of the note\'s (e.g. for drums). Use it with a Jump block: it is heard from ' +
-            'the next volume, ontime or noise change, and the next Frequency block or pitch bend replaces it. At ' +
-            'most 10 kHz.',
+        help: 'A fixed frequency instead of the note\'s (e.g. for drums). At most 10 kHz.',
         name: 'Frequency (absolute)',
         toDisplay: (m) => m * 1e5,
         unit: 'Hz',

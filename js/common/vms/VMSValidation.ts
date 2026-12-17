@@ -1,5 +1,5 @@
 import {Block, BlockId, BlockMap, ConstantOrValue, KnownValue, ModulationType, NoteOffBehavior, Program} from "./VMS";
-import {MODULATION_INFO, targetInfo} from "./VMSUnits";
+import {targetInfo} from "./VMSUnits";
 
 /**
  * start: first block of the range. normal: runs while the key is held. inverted: release chain, starts when the key is
@@ -311,12 +311,7 @@ function checkStuckNotes(map: BlockMap, label: string, mapIndex: number): Issue[
 export function validateProgram(program: Program): Issue[] {
     const issues: Issue[] = [];
     if (program.maps.length === 0) {
-        // NoteMapper.c loadNewProgramm: a map header without entries ends the search, so later programs aren't found
-        issues.push({
-            level: 'error',
-            message: 'No note ranges: on the UD3 this program, and every program after it in the list, plays the ' +
-                'built-in plain sound. Add a range or delete the program.',
-        });
+        issues.push({level: 'warning', message: 'No note ranges: the UD3 plays its built-in default sound'});
     }
     for (const [a, b] of rangeCollisions(program)) {
         issues.push({
@@ -375,17 +370,6 @@ export function validateProgram(program: Program): Issue[] {
                     message: `Block #${block.uid} rises exponentially with a factor below 5: if the value starts below ` +
                         '0.5 % (like the volume at note start), the UD3 keeps setting it back to 0 and it never ' +
                         'rises. Use a linear block or a jump first.',
-                });
-            }
-            if (block.target === KnownValue.freqCurrent && (block.modulation.type === ModulationType.exp ||
-                block.modulation.type === ModulationType.exp_inverse || block.modulation.type === ModulationType.linear)) {
-                // VMSWrapper.c: VMSW_getCurrentFactor has no case for freqCurrent, it reads 0
-                issues.push({
-                    ...where,
-                    level: 'warning',
-                    message: `Block #${block.uid} changes the absolute frequency with a ` +
-                        `${MODULATION_INFO[block.modulation.type].name.toLowerCase()} block: the UD3 starts it from 0 ` +
-                        'every period. Use a Jump.',
                 });
             }
             if (block.modulation.type === ModulationType.sine && block.outputBlocks.length > 0 && !block.persistent) {
