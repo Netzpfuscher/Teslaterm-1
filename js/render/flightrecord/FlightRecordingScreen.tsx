@@ -62,8 +62,10 @@ export function FlightRecordingScreen(props: { close: () => any; }) {
         setScope(frData.scope);
         setTab(frData.scope ? 'scope' : 'list');
     });
-    const listEvents = events.filter(
-        (event: ParsedEvent) => event.type !== FRDisplayEventType.telemetry,
+    // Once per file: a new array on every render would make the event list rebuild everything
+    const listEvents = useMemo(
+        () => events.filter((event: ParsedEvent) => event.type !== FRDisplayEventType.telemetry),
+        [events],
     );
     const endTime = events.length === 0 ? 0 : events[events.length - 1].time;
     return (

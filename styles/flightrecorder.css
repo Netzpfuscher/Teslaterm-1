@@ -12,13 +12,11 @@
 }
 
 .tt-fr-list {
-    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     height: 100%;
-}
-
-.tt-min-width-cell {
-    width: 1%;
-    white-space: nowrap;
+    min-height: 0;
 }
 
 .tt-fr-telemetry {

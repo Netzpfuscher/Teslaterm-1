@@ -128,8 +128,9 @@ function makeStringSafe(unsafe: string): string {
 }
 
 function describeTelemetry(frame: TelemetryFrame, appID: number): string {
-    // TODO
-    return 'Telemetry on ' + appID + ': ' + JSON.stringify(frame);
+    // Not shown anywhere (the event list leaves telemetry out, the telemetry tab uses the frame). A long recording has
+    // tens of thousands of these, so no JSON of the frame here: that was a megabyte of text sent to the viewer.
+    return 'Telemetry on ' + appID;
 }
 
 export function parseEventsForDisplay(minEvents: MINFlightEvent[], skipTelemetry: boolean): ParsedEvent[] {

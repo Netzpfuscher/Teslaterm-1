@@ -1,4 +1,4 @@
-import React, {useState} from "react";
+import React, {useCallback, useMemo, useState} from "react";
 import {
     allFREvents,
     FRDisplayEventType,
@@ -7,7 +7,7 @@ import {
     ParsedEvent
 } from "../../common/FlightRecorderTypes";
 import {EventFilter, FRFilter} from "./EventFilter";
-import {EventListProps, FREventList} from "./EventList";
+import {countShownEvents, FREventList} from "./EventList";
 
 export interface FREventsTabProps {
     events: ParsedEvent[];
@@ -25,23 +25,30 @@ function allExceptTelemetry() {
 }
 
 export function EventListTab(props: FREventsTabProps) {
-    const [filter, setFilter] = useState<FRFilter>({
+    const [filter, setFilterState] = useState<FRFilter>({
         selectedTypes: allExceptTelemetry(),
         showToTT: true,
         showToUD3: true,
     });
-    const presentTypes: FREventSet = makeEmptyEventSet();
-    for (const event of props.events) {
-        if (event.type !== FRDisplayEventType.telemetry) {
-            presentTypes[event.type] = true;
+    const setFilter = useCallback((f: Partial<FRFilter>) => setFilterState((old) => ({...old, ...f})), []);
+    const presentTypes: FREventSet = useMemo(() => {
+        const result = makeEmptyEventSet();
+        for (const event of props.events) {
+            if (event.type !== FRDisplayEventType.telemetry) {
+                result[event.type] = true;
+            }
         }
-    }
+        return result;
+    }, [props.events]);
+    const shownCount = useMemo(() => countShownEvents(filter, props.events), [filter, props.events]);
     return (
         <div className={'tt-fr-list-tab'}>
             <EventFilter
                 availableTypes={presentTypes}
                 filter={filter}
-                setFilter={f => setFilter((old) => ({...old, ...f}))}
+                setFilter={setFilter}
+                shownCount={shownCount}
+                totalCount={props.events.length}
             />
             <FREventList
                 filter={filter}

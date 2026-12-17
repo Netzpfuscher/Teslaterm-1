@@ -1290,14 +1290,115 @@ body {
 .tt-fr-list-tab {
     grid-template-columns: 240px minmax(0, 1fr);
     gap: 12px;
+    /* Not 100vw: with the page padding that ran past the right edge of the window */
+    width: 100%;
 }
 
 .tt-fr-list {
-    padding: 8px;
     border: 1px solid var(--tt-border);
     border-radius: var(--tt-radius);
     background: var(--tt-surface);
     box-shadow: var(--tt-shadow-soft);
+}
+
+/* Event list: only the rows near the visible part are in the page (js/render/flightrecord/EventList.tsx). The row
+   sizes here (line height, padding, column widths) are also in the height estimate there. */
+.tt-fr-list-head,
+.tt-fr-list-scroll {
+    scrollbar-gutter: stable;
+}
+
+.tt-fr-list-head {
+    flex: 0 0 auto;
+    overflow: hidden;
+    border-bottom: 1px solid var(--tt-border-strong);
+    background: var(--tt-surface-2);
+}
+
+.tt-fr-list-head .tt-fr-cell {
+    color: var(--tt-muted);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.tt-fr-list-scroll {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    overflow-anchor: none;
+}
+
+.tt-fr-list-scroll:focus-visible {
+    outline: 2px solid var(--tt-accent);
+    outline-offset: -2px;
+}
+
+.tt-fr-list-rows {
+    position: relative;
+}
+
+.tt-fr-row {
+    display: grid;
+    grid-template-columns: 92px 150px 92px minmax(0, 1fr);
+    border-bottom: 1px solid var(--tt-border);
+    color: var(--tt-text);
+    font-size: 13px;
+    line-height: 18px;
+}
+
+.tt-fr-list-rows .tt-fr-row:hover {
+    background: var(--tt-accent-soft);
+}
+
+.tt-fr-cell {
+    padding: 4px 8px;
+    border-right: 1px solid var(--tt-border);
+    overflow-wrap: anywhere;
+}
+
+.tt-fr-cell:last-child {
+    border-right: 0;
+}
+
+.tt-fr-time {
+    font-family: var(--tt-font-mono);
+    font-size: 12px;
+    text-align: right;
+}
+
+.tt-fr-message pre {
+    margin: 0;
+    color: var(--tt-text);
+    font-family: var(--tt-font-mono);
+    font-size: 12px;
+    line-height: 18px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.tt-fr-alarm-warn {
+    color: var(--tt-warn-text);
+}
+
+.tt-fr-alarm-danger {
+    color: var(--tt-fault-text);
+}
+
+.tt-fr-list-empty {
+    position: absolute;
+    inset: 0 0 auto 0;
+    padding: 16px;
+    color: var(--tt-muted);
+    text-align: center;
+}
+
+.tt-fr-filter-count {
+    margin-bottom: 8px;
+    color: var(--tt-muted);
+    font-size: 12px;
 }
 
 .tt-fr-telemetry {
