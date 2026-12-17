@@ -1,4 +1,10 @@
-import {MIN_DEBUG, TRANSPORT_FRAME_RETRANSMIT_TIMEOUT_MS, TRANSPORT_MAX_WINDOW_SIZE} from "./MINConstants";
+import {
+    MIN_DEBUG,
+    TRANSPORT_FRAME_RETRANSMIT_TIMEOUT_MS,
+    TRANSPORT_MAX_RESENDS_PER_FRAME,
+    TRANSPORT_MAX_UNACKED_MS,
+    TRANSPORT_MAX_WINDOW_SIZE,
+} from "./MINConstants";
 import {MINFrameBuilder} from "./MINFrameBuilder";
 
 export class SendingMinFrame {
@@ -8,6 +14,9 @@ export class SendingMinFrame {
     public min_id: number;
     public last_send: number;
     public seq?: number;
+    // Times this frame was sent again, and when it was sent first (see pollResend)
+    public resends: number = 0;
+    public first_send?: number;
 
     constructor(payload: number[], resolve: () => any, reject: (error) => any, min_id: number, last_send: number) {
         this.payload = payload;
@@ -26,8 +35,6 @@ export class TransportFifo {
     public sn_min: number = 0;
     public sn_max: number = 0;
     public last_sent_ack_time_ms: number = 0;
-    public last_sent_seq: number = -1;
-    public last_sent_seq_cnt: number = 0;
     public last_received_anything_ms: number = Date.now();
     public last_received_frame_ms: number = 0;
     public frames: SendingMinFrame[] = [];
@@ -68,8 +75,6 @@ export class TransportFifo {
             frame.reject("Resetting min FIFO");
         }
         this.frames = [];
-        this.last_sent_seq = -1;
-        this.last_sent_seq_cnt = 0;
     }
 
     public nextSequentialFrame(remoteRXSpace: number) {
@@ -82,54 +87,77 @@ export class TransportFifo {
             return undefined;
         }
         nextFrame.seq = this.sn_max;
-        this.last_sent_seq = this.sn_max;
         nextFrame.last_send = Date.now();
+        nextFrame.first_send = nextFrame.last_send;
         this.sn_max++;
         return nextFrame;
     }
 
-    public getFrameToReSend(remoteRXSpace: number) {
-        let oldest = Number.POSITIVE_INFINITY;
-        let frameToResend: SendingMinFrame | undefined;
-        for (const frame of this.frames) {
-            if (frame.last_send < oldest) {
-                frameToResend = frame;
-                oldest = frame.last_send;
-            }
+    /**
+     * The oldest unacknowledged frame, if it has been sent: the frame the other side waits for. MIN receivers take
+     * frames only in sequence order, so every frame sent after a lost one is thrown away until this one gets through.
+     */
+    public getSentHead(): SendingMinFrame | undefined {
+        if (this.sn_max > this.sn_min && this.frames.length > 0) {
+            return this.frames[0];
         }
-        if (!frameToResend) {
-            return undefined;
-        }
-        const sinceLast = Date.now() - frameToResend.last_send;
-        if (sinceLast >= TRANSPORT_FRAME_RETRANSMIT_TIMEOUT_MS && frameToResend.canSend(remoteRXSpace)) {
-            return frameToResend;
-        } else {
-            return undefined;
-        }
+        return undefined;
     }
 
-    public pollResend(frame: SendingMinFrame) {
-        if (frame.seq === this.last_sent_seq) {
-            this.last_sent_seq_cnt++;
-            if (this.last_sent_seq_cnt > 10) {
-                return false;
-            }
-        } else {
-            this.last_sent_seq_cnt = 0;
-            this.last_sent_seq = frame.seq;
+    /**
+     * The head frame (see getSentHead) if it is due to be sent again. Frames behind it are not resent: the other side
+     * would throw them away anyway as long as the head is missing. When the head is acknowledged, the next frame
+     * becomes the head (MINTransceiver also resends it right away if it was dropped for being out of order).
+     */
+    public getHeadFrameToResend(remoteRXSpace: number): SendingMinFrame | undefined {
+        const head = this.getSentHead();
+        if (!head) {
+            return undefined;
         }
-        frame.last_send = Date.now();
+        const sinceLast = Date.now() - head.last_send;
+        if (sinceLast >= TRANSPORT_FRAME_RETRANSMIT_TIMEOUT_MS && head.canSend(remoteRXSpace)) {
+            return head;
+        }
+        return undefined;
+    }
+
+    /** Whether a frame behind the head was (last) sent at or before the given time */
+    public hasLaterFrameSentBefore(time: number): boolean {
+        for (let i = 1; i < this.frames.length && i < this.sn_max - this.sn_min; ++i) {
+            if (this.frames[i].last_send <= time) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Call before sending a frame again. False if it has been sent again too often and for too long (the link is broken;
+     * the caller resets the transport).
+     */
+    public pollResend(frame: SendingMinFrame) {
+        ++frame.resends;
+        const now = Date.now();
+        const unacked = now - (frame.first_send ?? now);
+        if (frame.resends > TRANSPORT_MAX_RESENDS_PER_FRAME && unacked > TRANSPORT_MAX_UNACKED_MS) {
+            return false;
+        }
+        frame.last_send = now;
         return true;
     }
 
-    public markAckedUpTo(minNonAcked: number) {
+    /** @return the last frame this acknowledged (undefined if none) */
+    public markAckedUpTo(minNonAcked: number): SendingMinFrame | undefined {
         this.sn_min = minNonAcked;
+        let lastAcked: SendingMinFrame | undefined;
         while (this.frames.length > 0 && this.frames[0].seq < minNonAcked) {
             const last_pop = this.frames.shift();
+            lastAcked = last_pop;
             last_pop.resolve();
             if (MIN_DEBUG) {
                 console.log(`Popping frame id=${last_pop.min_id} seq=${last_pop.seq}`);
             }
         }
+        return lastAcked;
     }
 }

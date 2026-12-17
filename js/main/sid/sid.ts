@@ -151,8 +151,20 @@ export function getFirstQueuedFrameAfter(afterMicrotime: number) {
     return undefined;
 }
 
+/*
+ * How far ahead SID frames are made. A song file is played 20 frames (0.4 s at 50 Hz) ahead, so the UD3 can play on
+ * through a short stall of the link (a lost frame that has to be sent again) instead of running dry. That is the
+ * longest stall it bridges: frames that are due before they could be sent are dropped (MinConnection).
+ * Pause, stop and seek don't wait for these frames (they flush them on the PC and on the UD3), fader commands are
+ * not queued behind them. It stays below what the UD3 holds without asking to wait (its queue has 64 frames and it
+ * sends "stop" when fewer than 30 are free) and below the 0.5 s UD3FormattedConnection sends ahead at most.
+ * Network SID clients (NetworkSIDServer) keep the old 10 frames: their own player paces them by this.
+ */
+const FILE_LOOKAHEAD_FRAMES = 20;
+const NETWORK_LOOKAHEAD_FRAMES = 10;
+
 export function shouldQueueSIDFrames() {
-    return queuedFutureFrames.length < 10;
+    return queuedFutureFrames.length < NETWORK_LOOKAHEAD_FRAMES;
 }
 
 export function queueSIDFrame(frame: SidFrame) {
@@ -325,7 +337,7 @@ async function updateAsync() {
         }
     }
     if (current_sid_source && media_state.state === PlayerActivity.playing && isSID(media_state.type)) {
-        if (shouldQueueSIDFrames()) {
+        if (queuedFutureFrames.length < FILE_LOOKAHEAD_FRAMES) {
             for (let i = 0; i < 4 && !current_sid_source.isDone(); ++i) {
                 queueSIDFrame(current_sid_source.next_frame());
             }

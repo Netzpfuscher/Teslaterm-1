@@ -4,11 +4,13 @@ import {
     MIN_DEBUG, MIN_INJECT_ERRORS, MINDataBuffer,
     RESET,
     toBigEndianBytes,
+    TRANSPORT_FAST_RETRANSMIT_AFTER_MS,
+    TRANSPORT_MAX_BYTES_PER_SEND,
     TRANSPORT_MAX_WINDOW_SIZE,
 } from "./MINConstants";
 import {MINFrameBuilder} from "./MINFrameBuilder";
 import {MINReceiver, ReceivedMINFrame} from "./MINReceiver";
-import {TransportFifo} from "./TransportFIFO";
+import {SendingMinFrame, TransportFifo} from "./TransportFIFO";
 
 export type MinAckPayloadGetter = () => number[];
 export type MinByteSender = (data: number[]) => any;
@@ -36,7 +38,13 @@ export class MINTransceiver {
     private spuriousACKs: number = 0;
     private resetsReceived: number = 0;
     private transportIdleResetSent: boolean = false;
-    private sendBuffer: number[];
+    // Frames (wire bytes) of the running tick(), sent at its end; undefined outside of tick()
+    private sendBuffer: number[][] | undefined;
+    // Sequence number of the last frame sent again by fast retransmit: once per frame, so it can't storm
+    private fastRetransmittedSeq: number = -1;
+    // Debug counters
+    private headResends: number = 0;
+    private fastRetransmits: number = 0;
 
     constructor(get_ack_payload: MinAckPayloadGetter, sendByte: MinByteSender, handler: MinHandler) {
         this.get_ack_payload = get_ack_payload;
@@ -97,14 +105,30 @@ export class MINTransceiver {
             this.transportIdleResetSent = false;
         }
 
-        // This sends up to MAX_NEW_FRAMES_PER_TICK new frames (as far as the other side has room) or resends one old
-        // frame. One frame per tick was the bottleneck: the tick runs about every 15 ms on Windows (timer resolution),
-        // so about 64 frames per second, and SID playback alone needs about 50 (one batch per tick). Every fader
-        // command or terminal line on top made the window fill up and the SID player skip.
-
         let rxSpaceLeft = this.remote_rx_space;
-        let sentNew = 0;
-        for (; sentNew < MAX_NEW_FRAMES_PER_TICK; ++sentNew) {
+        if (remote_connected) {
+            // The frame the other side waits for, if it got lost: sent again first, also in ticks that send new
+            // frames, so those are in sequence behind it. Frames behind a lost one are not sent again before it is
+            // acknowledged: the other side drops them anyway (it takes frames only in sequence order).
+            const head = this.transport_fifo.getHeadFrameToResend(rxSpaceLeft);
+            if (head) {
+                if (MIN_DEBUG) {
+                    console.log("tx head again seq=" + head.seq);
+                }
+                if (this.resendFrame(head)) {
+                    ++this.headResends;
+                    rxSpaceLeft -= MINFrameBuilder.getPacketSize(head.payload.length);
+                } else {
+                    this.resetTransport(true);
+                }
+            }
+        }
+
+        // This sends up to MAX_NEW_FRAMES_PER_TICK new frames (as far as the other side has room). One frame per tick
+        // was the bottleneck: the tick runs about every 15 ms on Windows (timer resolution), so about 64 frames per
+        // second, and SID playback alone needs about 50 (one batch per tick). Every fader command or terminal line on
+        // top made the window fill up and the SID player skip.
+        for (let sentNew = 0; sentNew < MAX_NEW_FRAMES_PER_TICK; ++sentNew) {
             const frame = this.transport_fifo.nextSequentialFrame(rxSpaceLeft);
             if (!frame) {
                 break;
@@ -115,31 +139,13 @@ export class MINTransceiver {
             this.sendFrame(frame.min_id | 0x80, frame.seq, frame.payload);
             rxSpaceLeft -= MINFrameBuilder.getPacketSize(frame.payload.length);
         }
-        if (sentNew === 0 && remote_connected) {
-            // Sender cannot send new frames so resend old ones (if there's anyone there)
-            const frameToSend = this.transport_fifo.getFrameToReSend(this.remote_rx_space);
-            if (frameToSend) {
-                // There are unacknowledged frames. Can re-send an old frame. Pick the least recently sent one.
-                if (MIN_DEBUG) {
-                    console.log("tx olfFrame seq=" + frameToSend.seq);
-                }
-                if (this.transport_fifo.pollResend(frameToSend)) {
-                    this.sendFrame(frameToSend.min_id | 0x80, frameToSend.seq, frameToSend.payload);
-                } else {
-                    this.resetTransport(true);
-                }
-            }
-        }
 
         // Periodically transmit the ACK with the rn value, unless the line has gone idle
         const sinceLastSentAck = this.now - this.transport_fifo.last_sent_ack_time_ms;
         if (sinceLastSentAck > TRANSPORT_ACK_RETRANSMIT_TIMEOUT_MS && remote_active) {
             this.sendACK();
         }
-        if (this.sendBuffer.length > 0) {
-            this.sendBytesNow(this.sendBuffer);
-        }
-        this.sendBuffer = undefined;
+        this.flushSendBuffer();
     }
 
     private valid_frame_received(frame: ReceivedMINFrame) {
@@ -212,7 +218,7 @@ export class MINTransceiver {
             if (MIN_DEBUG && (num_acked !== 0)) {
                 console.log(`Received ACK seq=${seq}, num_acked=${num_acked}, num_nacked=${num_nacked}`);
             }
-            this.transport_fifo.markAckedUpTo(seq);
+            const lastAcked = this.transport_fifo.markAckedUpTo(seq);
             // Now retransmit the number of frames that were requested
             for (let i = 0; i < num_nacked; i++) {
                 const nextFrame = this.transport_fifo.frames[i];
@@ -221,6 +227,10 @@ export class MINTransceiver {
                 }
                 nextFrame.last_send = this.now;
                 this.sendFrame(nextFrame.min_id | 0x80, nextFrame.seq, nextFrame.payload);
+            }
+            if (num_nacked === 0) {
+                // The UD3 never asks for frames again (it sends no NACKs): find lost frames from the ACKs
+                this.fastRetransmit(lastAcked);
             }
         } else {
             if (MIN_DEBUG) {
@@ -278,6 +288,68 @@ export class MINTransceiver {
         }
     }
 
+    /**
+     * Sends the oldest unacknowledged frame again right away (not after TRANSPORT_FRAME_RETRANSMIT_TIMEOUT_MS) if this
+     * ACK shows that it was lost:
+     * - The ACK acknowledged frames, and the next frame was last sent before the last acknowledged one was: the other
+     *   side got it out of sequence order and dropped it.
+     * - The ACK acknowledged nothing although this frame and one after it went out more than
+     *   TRANSPORT_FAST_RETRANSMIT_AFTER_MS ago (much longer than the round trip).
+     * At most once per frame: if the fast retransmit is lost too, the timeout in tick() takes over.
+     */
+    private fastRetransmit(lastAcked: SendingMinFrame | undefined) {
+        const head = this.transport_fifo.getSentHead();
+        if (!head || head.seq === this.fastRetransmittedSeq || !head.canSend(this.remote_rx_space)) {
+            return;
+        }
+        const now = Date.now();
+        let lost: boolean;
+        if (lastAcked) {
+            lost = head.last_send < lastAcked.last_send;
+        } else {
+            const before = now - TRANSPORT_FAST_RETRANSMIT_AFTER_MS;
+            lost = head.last_send <= before && this.transport_fifo.hasLaterFrameSentBefore(before);
+        }
+        if (!lost) {
+            return;
+        }
+        this.fastRetransmittedSeq = head.seq;
+        if (MIN_DEBUG) {
+            console.log("fast retransmit seq=" + head.seq);
+        }
+        if (this.resendFrame(head)) {
+            ++this.fastRetransmits;
+        } else {
+            this.resetTransport(true);
+        }
+    }
+
+    /** Sends a frame again; false if it was sent again too often (the caller resets the transport) */
+    private resendFrame(frame: SendingMinFrame): boolean {
+        if (!this.transport_fifo.pollResend(frame)) {
+            return false;
+        }
+        this.sendFrame(frame.min_id | 0x80, frame.seq, frame.payload);
+        return true;
+    }
+
+    /** Sends the frames of this tick, in as few sends as possible of at most TRANSPORT_MAX_BYTES_PER_SEND bytes */
+    private flushSendBuffer() {
+        const frames = this.sendBuffer;
+        this.sendBuffer = undefined;
+        let chunk: number[] = [];
+        for (const frame of frames) {
+            if (chunk.length > 0 && chunk.length + frame.length > TRANSPORT_MAX_BYTES_PER_SEND) {
+                this.sendBytesNow(chunk);
+                chunk = [];
+            }
+            chunk.push(...frame);
+        }
+        if (chunk.length > 0) {
+            this.sendBytesNow(chunk);
+        }
+    }
+
     private send_reset() {
         if (MIN_DEBUG) { console.log("send RESET"); }
         this.sendFrame(RESET, 0, []);
@@ -301,6 +373,7 @@ export class MINTransceiver {
         // must not be cleared afterwards.
         this.transport_fifo.reset();
         this.nextReceiveSeq = 0;
+        this.fastRetransmittedSeq = -1;
         // sendBuffer only exists while tick() runs: then drop the frames queued so far in this tick. Outside of tick()
         // (e.g. a reset due to sequence mismatches while receiving) it must stay undefined, so that the RESET below is
         // sent immediately. Creating a buffer here would hide the RESET until the next tick(), which discards it.
@@ -317,7 +390,7 @@ export class MINTransceiver {
     private sendFrame(id_control: number, seq: number, payload: number[]) {
         const data = new MINFrameBuilder(id_control, seq, payload).getBytes();
         if (this.sendBuffer) {
-            this.sendBuffer.push(...data);
+            this.sendBuffer.push(data);
         } else {
             this.sendBytesNow(data);
         }

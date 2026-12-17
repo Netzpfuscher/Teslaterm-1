@@ -11,9 +11,11 @@ export enum FormatVersion {
     v2,
 }
 
-export type SIDDataCallback = (data: Buffer, direct: boolean) => Promise<any>;
+// playTime: microtime at which a SID frame (direct = false) is to be played, so it can be dropped if it waits too long
+export type SIDDataCallback = (data: Buffer, direct: boolean, playTime?: number) => Promise<any>;
 
-// SID frames that may wait for the link at most (about 0.16 s): more and the sound would fall behind more and more
+// SID frames that may wait for the link at most (about 0.16 s of music): while more wait, no new ones are handed over.
+// Waiting frames whose play time comes meanwhile are dropped by the connection (MinConnection.dropStaleSIDFrames).
 const MAX_PENDING_FRAMES = 8;
 
 export class UD3FormattedConnection implements ISidConnection {
@@ -124,7 +126,7 @@ export class UD3FormattedConnection implements ISidConnection {
             data[byteCount] = 0;
         }
         this.lastSentFrameTime = frame.time;
-        this.sendToUD(data, false);
+        this.sendToUD(data, false, frame.time);
     }
 
     public setBusy(busy: boolean): void {

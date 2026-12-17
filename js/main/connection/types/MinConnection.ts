@@ -80,12 +80,23 @@ const HANDSHAKE_ATTEMPTS = 2;
 const HANDSHAKE_TIMEOUT_MS = 1000;
 // SID commands (fader volumes) on the link at once, all channels together; the SID frames keep the rest of the window
 const MAX_SID_COMMANDS_IN_FLIGHT = 2;
+// SID frames still waiting for the link this close to their play time (or later) are dropped instead of sent: the UD3
+// would play them late, in a rush, or drop them as old (after 1 s). It holds the last state meanwhile and goes on with
+// the next frame (each frame has the full register state).
+const SID_STALE_MARGIN_US = 0;
+// Logged at most this often
+const SID_STALE_LOG_INTERVAL_MS = 10_000;
 
 export abstract class MinConnection extends BootloadableConnection {
     private min_wrapper: MINTransceiver | undefined;
     private readonly sidConnection: UD3FormattedConnection;
     private mediaFramesForBatching: Buffer[] = [];
     private mediaFramesForBatchingSID: Buffer[] = [];
+    // Play time (microtime) of each SID frame waiting in mediaFramesForBatchingSID
+    private readonly sidFramePlayTimes = new WeakMap<Buffer, number>();
+    // SID frames dropped because they were due before the link had room for them; logged at most every 10 s
+    private staleSIDFramesDropped = 0;
+    private lastStaleSIDLog = 0;
     // SID commands (channel volumes, noise volume, Hypervoice): newest value per command and channel, see tick()
     private readonly sidCommands = new LatestValueLane<number>(MAX_SID_COMMANDS_IN_FLIGHT);
     private actualUDFeatures: Map<string, string>;
@@ -131,7 +142,7 @@ export abstract class MinConnection extends BootloadableConnection {
         super(coil);
         this.sidConnection = new UD3FormattedConnection(
             () => this.flushSynth(),
-            (data, direct) => this.sendSID(data, direct),
+            (data, direct, playTime) => this.sendSID(data, direct, playTime),
             coil,
         );
         this.actualUDFeatures = new Map(config.defaultUDFeatures.entries());
@@ -543,6 +554,7 @@ export abstract class MinConnection extends BootloadableConnection {
 
             this.sidConnection.tick();
             this.batchFrames(this.mediaFramesForBatching, maxPerFrame, false, UD3MinIDs.MEDIA);
+            this.dropStaleSIDFrames();
             this.batchFrames(this.mediaFramesForBatchingSID, maxPerFrame, true, UD3MinIDs.SID);
             // After the SID frames: they keep playing while a fader moves, the volume follows when there is room
             const minWrapper = this.min_wrapper;
@@ -563,6 +575,8 @@ export abstract class MinConnection extends BootloadableConnection {
     }
 
     public async flushSynth(): Promise<void> {
+        // SID frames still waiting for the link are from before the flush (pause, seek, stop): they must not follow it
+        this.mediaFramesForBatchingSID = [];
         if (this.min_wrapper) {
             await this.min_wrapper.enqueueFrame(UD3MinIDs.SYNTH, [SYNTH_CMD_FLUSH]);
         }
@@ -630,7 +644,7 @@ export abstract class MinConnection extends BootloadableConnection {
         }
     }
 
-    private async sendSID(data: Buffer, direct: boolean) {
+    private async sendSID(data: Buffer, direct: boolean, playTime?: number) {
         if (this.min_wrapper) {
             if (direct && data.length === 5 && data[0] === 0) {
                 // A SID command (frame count 0, command, channel, value): the newest value per command and channel
@@ -639,8 +653,43 @@ export abstract class MinConnection extends BootloadableConnection {
                 await this.min_wrapper.enqueueFrame(this.sidMINChannel, data);
             } else {
                 this.mediaFramesForBatchingSID.push(data);
+                if (playTime !== undefined) {
+                    this.sidFramePlayTimes.set(data, playTime);
+                }
             }
         }
+    }
+
+    /**
+     * Drops the SID frames whose play time has come while they waited for room in the MIN window (a slow link, frames
+     * being sent again). Sending them late would only push the next frames back further; the UD3 drops frames that
+     * are more than 1 s late anyway (alarm "Old SID frame").
+     */
+    private dropStaleSIDFrames() {
+        if (this.mediaFramesForBatchingSID.length === 0) {
+            return;
+        }
+        const limit = microtime.now() + SID_STALE_MARGIN_US;
+        const fresh = this.mediaFramesForBatchingSID.filter((frame) => {
+            const playTime = this.sidFramePlayTimes.get(frame);
+            return playTime === undefined || playTime >= limit;
+        });
+        const dropped = this.mediaFramesForBatchingSID.length - fresh.length;
+        if (dropped === 0) {
+            return;
+        }
+        this.mediaFramesForBatchingSID = fresh;
+        this.staleSIDFramesDropped += dropped;
+        if (Date.now() - this.lastStaleSIDLog > SID_STALE_LOG_INTERVAL_MS) {
+            this.lastStaleSIDLog = Date.now();
+            console.warn(`Coil ${this.getCoil()}: dropped SID frames that were due before the link had room for ` +
+                `them (${this.staleSIDFramesDropped} so far)`);
+        }
+    }
+
+    /** SID frames dropped so far because they were due before the link had room for them */
+    public getStaleSIDFramesDropped(): number {
+        return this.staleSIDFramesDropped;
     }
 
     private batchFrames(buf: Buffer[], maxPerFrame: number, insertFrameCnt: boolean, minID: number) {
