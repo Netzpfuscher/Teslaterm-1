@@ -28,6 +28,7 @@ SOURCES=(
     "$C/min/min.c"
     "$C/ud3core/tasks/tsk_eth_common.c"  # process_midi: MIDI bytes as they arrive in MIN_ID_MIDI frames
     "$C/ud3core/tasks/tsk_midi.c"        # queue_midi_message / qMIDI_rx
+    "$C/ud3core/tasks/tsk_min_vms.c"     # min_vms: the VMS upload handler (moved out of tsk_min.c)
     "$HERE/src/sim_hw_unit.c"      # simulator/sim_hw.c with the timer register from synth.c
     "$C/vms/VMSWrapper.c"
     "$C/vms/NoteMapper.c"
