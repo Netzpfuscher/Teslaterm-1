@@ -221,6 +221,28 @@ export function midiPresetProblem(): string | undefined {
     return presetCheck.problem;
 }
 
+// Songs whose missing presets were already pointed out (once per song and session)
+const warnedPresetProblems = new Set<string>();
+
+/**
+ * On the first play of a song in this session: a warning if it asks for VMS programs the loaded presets don't have.
+ * Those parts play the first preset (the default), see MidiRedirector.
+ */
+export function warnPresetProblemOnce() {
+    const problem = midiPresetProblem();
+    if (problem === undefined || !currentMidiSource || warnedPresetProblems.has(currentMidiSource)) {
+        return;
+    }
+    warnedPresetProblems.add(currentMidiSource);
+    const first = getUIConfig().syncedConfig.midiPrograms[0];
+    ipcs.misc.openGenericToast(
+        'VMS presets',
+        `This song isn't prepared for the loaded VMS presets: ${problem}. Those parts play the default preset` +
+        (first ? ` "${first}"` : '') + '. Choose presets for its tracks to prepare it. (Shown once per song.)',
+        ToastSeverity.warning,
+    );
+}
+
 /** The settings of the loaded MIDI song as they would be stored in its file */
 function currentStoredState(): MIDIStoredMixerState | undefined {
     if (!currentMidiSource || !currentMidiFile) {

@@ -9,16 +9,22 @@ import {getUIConfig} from "../UIConfigHandler";
 
 /**
  * The program change at the start of a song is replaced by the track's preset dropdown; later ones in the file play as
- * they are (they show on the track's lane and can be edited with the track tools).
+ * they are (they show on the track's lane and can be edited with the track tools). A program beyond the loaded presets
+ * plays the first preset (the default); the first play of such a song warns once (warnPresetProblemOnce).
  */
 async function maybeRedirectProgramChange(event: MidiEvent & {type: 'programChange'}): Promise<boolean> {
+    const channel = event.channel;
+    const missing = event.programNumber >= getUIConfig().syncedConfig.midiPrograms.length;
     // Live mode: a program chosen for the channel replaces the input's ("externally selected": the input's plays)
     if (!media_state.live && !isStartProgramChange(event)) {
+        if (missing) {
+            await sendProgramChange(channel, 0);
+            return true;
+        }
         return false;
     }
-    const channel = event.channel;
     const programOverride = getMixer()?.getProgramFor(channel);
-    if (programOverride === undefined && event.programNumber >= getUIConfig().syncedConfig.midiPrograms.length) {
+    if (programOverride === undefined && missing) {
         // A program beyond the loaded presets (file not prepared): the first preset plays
         await sendProgramChange(channel, 0);
         return true;

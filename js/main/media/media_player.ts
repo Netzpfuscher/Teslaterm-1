@@ -17,7 +17,9 @@ import {IPCCollection, ipcs, processIPC} from "../ipc/IPCProvider";
 import {CommonMenuIPC} from "../ipc/Menu";
 import {askAboutUnsavedSongSettings} from "../midi/MidiSettingsPrompt";
 import {liveInputStopped} from "../midi/MidiComms";
-import {clearMidiFile, currentMidiFile, guessMicrosecondsPerQuarter, loadMidiFile} from "../midi/midi_file";
+import {
+    clearMidiFile, currentMidiFile, guessMicrosecondsPerQuarter, loadMidiFile, warnPresetProblemOnce,
+} from "../midi/midi_file";
 import * as scripting from "../scripting";
 import {clearSidFile, loadSidFile} from "../sid/sid";
 import {songSettingsKey} from "./SongSettingsKey";
@@ -383,6 +385,9 @@ export class PlayerState {
                 "media",
             );
             return;
+        }
+        if (this.type === MediaFileType.midi) {
+            warnPresetProblemOnce();
         }
         await doPrecount();
         await this.startCallback();
