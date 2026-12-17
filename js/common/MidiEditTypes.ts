@@ -7,6 +7,8 @@ export type MidiEditRequest =
     {kind: 'sustainOff', channel: number, off: boolean} |
     // Adds a program change at a position, or changes the one there
     {kind: 'programAt', channel: number, ms: number, program: number} |
+    // Changes the file's glide time change (CC 5) at a position (the one the glide fader shows), or adds one there
+    {kind: 'glideAt', channel: number, ms: number, value: number} |
     // Removes the program change at a position (from the list in the state), or all after the start
     {kind: 'removeProgram', channel: number, ms?: number} |
     // Several tracks of the file share this channel: all but the first move to free channels

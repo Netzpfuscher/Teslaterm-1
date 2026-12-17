@@ -1,5 +1,6 @@
 import {IPC_CONSTANTS_TO_RENDERER} from "../../common/IPCConstantsToRenderer";
-import {SongTimeline} from "../../common/SongTimeline";
+import {glideChangeAt, SongTimeline} from "../../common/SongTimeline";
+import {GLIDE_CC_KEY} from "../../common/Glide";
 import {TempoMap} from "./TempoMap";
 import fs from "fs";
 import * as path from "path";
@@ -43,6 +44,8 @@ interface MIDIStoredMixerState {
     masterVolume: Partial<VolumeSetting>;
     channelPrograms: string[];
     channelPans?: number[];
+    // Glide time (CC 5 value) per channel at the start of the song
+    channelGlides?: number[];
     coils?: StoredCoil[];
     cueMs?: number;
     stopMs?: number;
@@ -266,6 +269,7 @@ function currentStoredState(): MIDIStoredMixerState | undefined {
         }
     }
     return {
+        channelGlides: mixerData.channelGlides,
         channelPans: mixerData.channelPans,
         channelPrograms: mixerData.channelPrograms,
         channelVolumes: mixerData.masterSettings.channelSettings,
@@ -372,6 +376,7 @@ export function replaceCurrentMidiData(data: MidiData, undoable = true) {
         const channels = channelsOf(data);
         mixer.setChannels(channels.map((c) => c.id));
         mixer.setChannelNames(new Map(channels.map((c) => [c.id, c.name || `Channel ${c.id + 1}`])));
+        mixer.setFileGlides(findStartGlides(data));
     }
     currentTempoMap = new TempoMap(currentMidiFile);
     currentTimeline = currentTempoMap.buildTimeline(currentMidiFile);
@@ -436,6 +441,9 @@ function applyMixerStateFromMIDI(state: SavedMixerState, midi: MidiData) {
     });
     if (midiData.channelPans) {
         state.channelPans = [...midiData.channelPans];
+    }
+    if (midiData.channelGlides) {
+        state.channelGlides = [...midiData.channelGlides];
     }
     const masterState = state.masterSettings;
     masterState.masterSetting = {
@@ -603,6 +611,7 @@ export async function loadMidiFile(file: DroppedFile) {
         midiControls,
     );
     getMixer()?.setFilePans(findFilePans(currentMidiFile));
+    getMixer()?.setFileGlides(findStartGlides(currentMidiFile));
     ipcs.misc.updateMediaInfo();
     // What the file holds now: changes from here on are unsaved
     const loaded = currentStoredState();
@@ -623,6 +632,25 @@ function findFilePans(data: MidiData): Map<ChannelID, number> {
         }
     }
     return pans;
+}
+
+/** The glide time (CC 5) of every channel at the start of the file (tick 0), like the program at the start */
+function findStartGlides(data: MidiData): Map<ChannelID, number> {
+    const glides = new Map<ChannelID, number>();
+    for (const track of data.tracks) {
+        let tick = 0;
+        for (const event of track) {
+            tick += event.deltaTime;
+            if (tick > 0) {
+                break;
+            }
+            if (event.type === 'controller' && event.controllerType === GLIDE_CC_KEY) {
+                // The last one at tick 0 is the one in effect
+                glides.set(event.channel, event.value);
+            }
+        }
+    }
+    return glides;
 }
 
 export function clearMidiFile() {
@@ -651,6 +679,11 @@ export function filePanAt(channel: number, ms: number): number | undefined {
         }
     }
     return pan;
+}
+
+/** The file's glide time change (CC 5) in effect at a position, after the start; undefined before the first */
+export function fileGlideChangeAt(channel: number, ms: number) {
+    return glideChangeAt(currentTimeline, channel, ms);
 }
 
 /** The note view of a song that is not a MIDI file (SID) */

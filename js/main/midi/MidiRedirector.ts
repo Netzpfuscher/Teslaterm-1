@@ -1,10 +1,11 @@
 import {MidiEvent} from "midi-file";
 import {ChannelID} from "../../common/IPCConstantsToRenderer";
+import {GLIDE_CC_KEY} from "../../common/Glide";
 import {forEachCoilAsync, getMixer} from "../connection/connection";
 import {media_state} from "../media/media_player";
-import {sendPan, sendProgramChange, sendVolume, setExternalVolume} from "./MidiComms";
+import {sendGlide, sendPan, sendProgramChange, sendVolume, setExternalVolume} from "./MidiComms";
 import {PAN_CC_KEY, VOLUME_CC_KEY} from "./MidiMessages";
-import {isStartProgramChange} from "./MidiPlayer";
+import {isSongStartEvent} from "./MidiPlayer";
 import {getUIConfig} from "../UIConfigHandler";
 
 /**
@@ -16,7 +17,7 @@ async function maybeRedirectProgramChange(event: MidiEvent & {type: 'programChan
     const channel = event.channel;
     const missing = event.programNumber >= getUIConfig().syncedConfig.midiPrograms.length;
     // Live mode: a program chosen for the channel replaces the input's ("externally selected": the input's plays)
-    if (!media_state.live && !isStartProgramChange(event)) {
+    if (!media_state.live && !isSongStartEvent(event)) {
         if (missing) {
             await sendProgramChange(channel, 0);
             return true;
@@ -35,6 +36,23 @@ async function maybeRedirectProgramChange(event: MidiEvent & {type: 'programChan
     } else {
         return false;
     }
+}
+
+/**
+ * Glide time (CC 5), like the program: the one at the start of a song is replaced by the track's glide setting (if it
+ * has one), later ones in the file play as they are (the glide fader shows and edits them). Live mode: a glide time
+ * set for the channel replaces the input's.
+ */
+async function maybeRedirectGlide(event: MidiEvent & {type: 'controller'}): Promise<boolean> {
+    if (!media_state.live && !isSongStartEvent(event)) {
+        return false;
+    }
+    const glide = getMixer()?.getGlideFor(event.channel);
+    if (glide === undefined) {
+        return false;
+    }
+    await sendGlide(event.channel, glide);
+    return true;
 }
 
 // TODO always send volume at start of song?
@@ -72,6 +90,8 @@ export async function maybeRedirectEvent(event: MidiEvent): Promise<boolean> {
         return maybeRedirectPan(event.channel);
     } else if (event.type === 'controller' && event.controllerType === VOLUME_CC_KEY) {
         return redirectVolumeChange(event.channel, event.value);
+    } else if (event.type === 'controller' && event.controllerType === GLIDE_CC_KEY) {
+        return maybeRedirectGlide(event);
     } else {
         return false;
     }

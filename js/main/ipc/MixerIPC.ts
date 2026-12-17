@@ -46,6 +46,7 @@ export class MixerIPC {
         processIPC.on(playback.setVolumeTemporary, ([key, volume]) => getMixer()?.updateVolume(key, volume, false));
         processIPC.on(playback.setProgram, ([channel, program]) => getMixer()?.setProgramForChannel(channel, program));
         processIPC.on(playback.setPan, ([channel, pan]) => getMixer()?.setPanForChannel(channel, pan));
+        processIPC.on(playback.setGlide, ([channel, cc]) => getMixer()?.setGlideForChannel(channel, cc));
         processIPC.onAsync(playback.setSidSubtune, (subtune) => setSidSubtune(subtune));
         processIPC.onAsync(playback.saveShow, () => saveShowBundle());
         processIPC.onAsync(

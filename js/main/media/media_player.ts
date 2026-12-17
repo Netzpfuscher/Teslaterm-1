@@ -76,6 +76,11 @@ function applyMixerState(state: LoadedMixerState) {
             mixer.setPanForChannel(channel, pan, false);
         }
     });
+    (state.faders.channelGlides || []).forEach((glide, channel) => {
+        if (typeof glide === 'number') {
+            mixer.setGlideForChannel(channel, glide, false);
+        }
+    });
     state.faders.channelPrograms.forEach((programName, channel) => {
         if (programName !== undefined) {
             const programID = getUIConfig().syncedConfig.midiPrograms.indexOf(programName);

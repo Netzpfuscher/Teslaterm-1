@@ -11,6 +11,8 @@ import {
     getMasterDuty, getMasterOntime, getMasterOntimePercent, getPlayMode, setMasterDuty, setMasterOntimePercent,
 } from "../../../ipc/sliders";
 import {PAN_CENTRE} from "../../../midi/MidiMessages";
+import {changeTrackGlide} from "../../../midi/MidiEdits";
+import {formatGlide, GLIDE_CC_MAX} from "../../../../common/Glide";
 import {getUIConfig} from "../../../UIConfigHandler";
 import {media_state} from "../../media_player";
 import {coilLevel, trackLevel} from "../LevelMeters";
@@ -33,7 +35,7 @@ import {
 
 type Bank = {kind: 'coils'} | {kind: 'channels'} | {kind: 'coilChannels', coil: CoilID} | {kind: 'tr'};
 // What the knobs of track strips do; none: nothing (default colours)
-type EncoderMode = 'none' | 'pan' | 'program';
+type EncoderMode = 'none' | 'pan' | 'program' | 'glide';
 
 const RENDER_INTERVAL_MS = 50;
 // A value shown on the lower LCD line after moving a fader or knob
@@ -91,7 +93,11 @@ function trMode() {
 }
 
 // The selected knob function is shown by the LCD colours; without one, tracks are white and coils show their state
-const ENCODER_COLORS: {[mode in EncoderMode]: SurfaceColor} = {none: 'white', pan: 'cyan', program: 'magenta'};
+const ENCODER_COLORS: {[mode in EncoderMode]: SurfaceColor} = {
+    glide: 'yellow', none: 'white', pan: 'cyan', program: 'magenta',
+};
+// Glide on the knobs: the value turned to counts for the next clicks this long (the file edit is sent with a delay)
+const GLIDE_TURN_MS = 500;
 const COIL_DUTY_COLOR: SurfaceColor = 'blue';
 
 interface StripContent {
@@ -157,6 +163,8 @@ export class XTouchSurface {
     private bankIndex = 0;
     private page = 0;
     private encoderMode: EncoderMode = 'none';
+    // Glide on the knobs: the value each channel was turned to last, and when
+    private readonly glideTurns = new Map<number, {value: number, at: number}>();
     // Coil strips: the knobs set the duty cycle only after EQ was pressed (EQ again: knobs off)
     private coilDutyKnobs = false;
     private scrub = false;
@@ -372,6 +380,10 @@ export class XTouchSurface {
             content.bottom = flash ?? (program !== undefined ? names[program] ?? `#${program}` :
                 media_state.live ? 'Extern' : '');
             content.ring = program !== undefined ? [RingMode.dot, 1 + (program % 11), false] : [RingMode.dot, 0, false];
+        } else if (this.mode() === 'glide') {
+            const glide = this.glideOf(channel);
+            content.bottom = flash ?? formatGlide(glide);
+            content.ring = [RingMode.fill, Math.round(glide / GLIDE_CC_MAX * 11), false];
         }
         return content;
     }
@@ -580,13 +592,14 @@ export class XTouchSurface {
         const channelBank = bank.kind === 'channels' || bank.kind === 'coilChannels';
         const tr = bank.kind === 'tr';
         // Assign keys: lit = has a function here (the selected one shows as the LCD colours). Send = Pan, Inst =
-        // Plug-in, Track = knobs off. TR bank: the knobs are always the volume, no assign key does anything
+        // Plug-in, EQ = glide time on track banks (duty on the coil bank), Track = knobs off. TR bank: the knobs are
+        // always the volume, no assign key does anything
         led(Note.ASSIGN_TRACK, !tr);
         led(Note.ASSIGN_PAN, channelBank);
         led(Note.ASSIGN_SEND, channelBank);
         led(Note.ASSIGN_PLUGIN, channelBank && media_state.midiLike);
         led(Note.ASSIGN_INST, channelBank && media_state.midiLike);
-        led(Note.ASSIGN_EQ, bank.kind === 'coils');
+        led(Note.ASSIGN_EQ, bank.kind === 'coils' || (channelBank && media_state.midiLike));
         // TR bank: the only bank (Fader Bank < > do nothing)
         led(Note.BANK_LEFT, !tr && this.bankIndex > 0);
         led(Note.BANK_RIGHT, !tr && this.bankIndex < this.banks().length - 1);
@@ -919,9 +932,11 @@ export class XTouchSurface {
                 }
                 break;
             case Note.ASSIGN_EQ:
-                // Coil strips: duty cycle on the knobs, on / off
+                // Coil strips: duty cycle on the knobs, on / off. Track strips: the glide time (MIDI only)
                 if (bankKind === 'coils') {
                     this.coilDutyKnobs = !this.coilDutyKnobs;
+                } else if (channelBank && media_state.midiLike) {
+                    this.encoderMode = this.mode() === 'glide' ? 'none' : 'glide';
                 }
                 break;
             case Note.CYCLE:
@@ -1114,6 +1129,11 @@ export class XTouchSurface {
             this.mixer.setPanForChannel(fader.key.channel, PAN_CENTRE);
             this.flash(strip, panText(PAN_CENTRE));
         }
+        // Glide on the knobs: pushing sets it to Off
+        if (fader && this.currentBank().kind !== 'coils' && this.mode() === 'glide' &&
+            typeof fader.key.channel === 'number') {
+            this.turnGlide(strip, fader.key.channel, 0);
+        }
     }
 
     private onEncoder(strip: number, ticks: number) {
@@ -1156,7 +1176,38 @@ export class XTouchSurface {
             if (next !== current) {
                 this.mixer.setProgramForChannel(key.channel, next);
             }
+        } else if (this.mode() === 'glide') {
+            // One click = one CC 5 step (1/127 of a second)
+            const current = this.glideOf(key.channel);
+            const next = Math.max(0, Math.min(GLIDE_CC_MAX, current + ticks));
+            if (next !== current) {
+                this.turnGlide(strip, key.channel, next);
+            }
         }
+    }
+
+    /**
+     * Glide time of a track as the knob shows it (CC 5 value): the one in effect at the play position (follows the
+     * song), or the value it was just turned to
+     */
+    private glideOf(channel: number) {
+        const turned = this.glideTurns.get(channel);
+        if (turned && Date.now() - turned.at < GLIDE_TURN_MS) {
+            return turned.value;
+        }
+        return this.mixer.getGlideInEffect(channel) ?? 0;
+    }
+
+    /** Like the glide fader in the track menu: the file's glide change at the play position, else the start value */
+    private turnGlide(strip: number, channel: number, value: number) {
+        const refused = changeTrackGlide(channel, value);
+        if (refused) {
+            // The file's glide change at the play position can only be edited while the song is stopped
+            this.flash(strip, 'Stop!');
+            return;
+        }
+        this.glideTurns.set(channel, {at: Date.now(), value});
+        this.flash(strip, formatGlide(value));
     }
 
     /** Scrub toggles scrub mode when let go; held, the jog wheel zooms instead (then letting go changes nothing) */
@@ -1208,9 +1259,10 @@ export class XTouchSurface {
         return [...getCoils()].some((coil) => (ipcs.sliders(coil)?.burstOntime ?? 0) > 0);
     }
 
-    /** What the knobs of track strips do; programs only while a MIDI file is loaded (otherwise none) */
+    /** What the knobs of track strips do; programs and glide only while a MIDI file is loaded (otherwise none) */
     private mode(): EncoderMode {
-        return this.encoderMode === 'program' && !media_state.midiLike ? 'none' : this.encoderMode;
+        return (this.encoderMode === 'program' || this.encoderMode === 'glide') && !media_state.midiLike ? 'none' :
+            this.encoderMode;
     }
 
     /** The part of a text that fits the LCD now; longer texts scroll through slowly */

@@ -18,6 +18,9 @@ export interface TrackInfo {
     program?: number;
     // Pan as MIDI CC 10 value (0..127, 64 = centre), only for MIDI
     pan?: number;
+    // Glide time at the start of the song as MIDI CC 5 value (0..127, 0 = off), only for MIDI: the track's setting,
+    // else the file's
+    glide?: number;
     // The track's own volume (applies to all coils)
     volume: VolumeSetting;
     // Per coil: muted = the track does not play on that coil

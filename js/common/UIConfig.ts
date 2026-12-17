@@ -65,6 +65,8 @@ export interface SavedMixerState {
     channelPrograms: string[];
     // Pan per MIDI channel set by the user (CC 10 value 0..127), overrides the file's own pan
     channelPans?: number[];
+    // Glide time (MIDI CC 5 value 0..127) per MIDI channel at the start of the song, replaces the file's CC 5 there
+    channelGlides?: number[];
     // Cue point in ms (songs that can jump, MIDI): loading and stopping the song go there
     cueMs?: number;
     // Stop point in ms (MIDI and SID): playback ends there as if the song were over

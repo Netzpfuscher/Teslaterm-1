@@ -34,6 +34,8 @@ const NOTE_ON = 0x90;
 const CONTROLLER = 0xB0;
 const PROGRAM_CHANGE = 0xC0;
 const VOLUME_CC = 7;
+// Glide time (portamento time), kept per channel like the program: the panic CCs reset it to 0 in the UD3
+const GLIDE_CC = 5;
 // The UD3 stops every note on all channels for each of these (MidiProcessor.c)
 const PANIC_CCS = [120, 121, 123];
 
@@ -84,6 +86,8 @@ class PreviewRouter implements PreviewHooks {
     private readonly realNotes = new Map<CoilID, NoteMap>();
     // Last program per channel in the MIDI stream, for twins created mid-song
     private readonly programs = new Map<number, number>();
+    // Last glide time (CC 5) per channel in the MIDI stream, for the same (a panic resets it in the UD3: removed then)
+    private readonly glides = new Map<number, number>();
     private vms?: {name: string, frames: number[][]};
     private processIPC: MainIPC;
     // Simulated coils (docs 01): offline coils emulated from the settings cached at their last connect. They stay
@@ -128,6 +132,11 @@ class PreviewRouter implements PreviewHooks {
         }
         if ((bytes[0] & 0xf0) === PROGRAM_CHANGE && bytes.length > 1) {
             this.programs.set(bytes[0] & 0x0f, bytes[1]);
+        } else if ((bytes[0] & 0xf0) === CONTROLLER && bytes[1] === GLIDE_CC && bytes.length > 2) {
+            this.glides.set(bytes[0] & 0x0f, bytes[2]);
+        } else if ((bytes[0] & 0xf0) === CONTROLLER && PANIC_CCS.includes(bytes[1])) {
+            // The UD3 resets the controllers of all channels on any of them (MidiProcessor_resetMidi)
+            this.glides.clear();
         }
         const twin = this.twins.get(coil);
         if (twin && this.twinAccepts(coil, bytes)) {
@@ -301,6 +310,10 @@ class PreviewRouter implements PreviewHooks {
                 sendMidiToRealCoil(coil, [PROGRAM_CHANGE | channel, program])
                     .catch((e) => console.error('Restoring programs after the preview', e));
             }
+            for (const [channel, glide] of this.glides) {
+                sendMidiToRealCoil(coil, [CONTROLLER | channel, GLIDE_CC, glide])
+                    .catch((e) => console.error('Restoring glide times after the preview', e));
+            }
             getMixer()?.sendVolumesTo(coil);
             this.updateTwins();
         }
@@ -383,6 +396,10 @@ class PreviewRouter implements PreviewHooks {
                     sendMidiToRealCoil(coil, [PROGRAM_CHANGE | channel, program])
                         .catch((e) => console.error('Restoring programs after simulating', e));
                 }
+                for (const [channel, glide] of this.glides) {
+                    sendMidiToRealCoil(coil, [CONTROLLER | channel, GLIDE_CC, glide])
+                        .catch((e) => console.error('Restoring glide times after simulating', e));
+                }
                 getMixer()?.sendVolumesTo(coil);
             }
             this.updateTwins();
@@ -402,6 +419,7 @@ class PreviewRouter implements PreviewHooks {
         this.listen.clear();
         this.realNotes.clear();
         this.programs.clear();
+        this.glides.clear();
         this.updateTwins();
         this.syncState();
     }
@@ -409,6 +427,7 @@ class PreviewRouter implements PreviewHooks {
     /** A new song: programs and listened tracks belong to the old one */
     public songChanged() {
         this.programs.clear();
+        this.glides.clear();
         if (this.listen.size > 0) {
             this.listen.clear();
             this.updateTwins();
@@ -453,6 +472,9 @@ class PreviewRouter implements PreviewHooks {
         this.sendStereo(coil);
         for (const [channel, program] of this.programs) {
             this.sendMidiToTwin(coil, twin, [PROGRAM_CHANGE | channel, program]);
+        }
+        for (const [channel, glide] of this.glides) {
+            this.sendMidiToTwin(coil, twin, [CONTROLLER | channel, GLIDE_CC, glide]);
         }
         if (this.listen.size > 0) {
             this.sendListenVolumes(coil);
@@ -532,7 +554,8 @@ class PreviewRouter implements PreviewHooks {
         } else if (this.listen.size === 0) {
             // Coils in preview and simulated ones (simulated twins got no MIDI before: they stayed silent)
             return this.playsOnPc(coil);
-        } else if (type === PROGRAM_CHANGE) {
+        } else if (type === PROGRAM_CHANGE || (type === CONTROLLER && bytes[1] === GLIDE_CC)) {
+            // Channel state that a track listened to later needs too
             return true;
         } else if (type === CONTROLLER && PANIC_CCS.includes(bytes[1])) {
             return true;

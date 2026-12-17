@@ -57,6 +57,9 @@ export const actions = {
     saveShow: () => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.saveShow, undefined),
     // Track pan as MIDI CC 10 value, 0..127 (64 = centre)
     setPan: (channel: number, pan: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.setPan, [channel, pan]),
+    // Track glide time at the start of the song as MIDI CC 5 value, 0..127 (0 = off)
+    setGlide: (channel: number, cc: number) =>
+        processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.setGlide, [channel, cc]),
     setTR: (coil: CoilID, on: boolean) => processIPC.send(getToMainIPCPerCoil(coil).commands.setTRState, on),
     setVolume: (key: VolumeKey, update: VolumeUpdate) =>
         processIPC.send(IPC_CONSTANTS_TO_MAIN.centralTab.setVolume, [key, update]),

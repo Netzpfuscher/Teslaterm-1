@@ -104,6 +104,8 @@ export const IPC_CONSTANTS_TO_MAIN = {
         setProgram: makeKey<[ChannelID, number]>('track-set-program'),
         // Track pan as CC 10 value, 0..127
         setPan: makeKey<[ChannelID, number]>('track-set-pan'),
+        // Track glide time at the start of the song as CC 5 value, 0..127 (0 = off)
+        setGlide: makeKey<[ChannelID, number]>('track-set-glide'),
         // .sid files: play another subtune (0-based)
         setSidSubtune: makeKey<number>('sid-set-subtune'),
         // Save the playlist as a show bundle (.zip); main asks for the file name

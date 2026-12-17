@@ -8,14 +8,18 @@ import {
 import {PhysicalMixerConfig} from "../../../common/Options";
 import {forEachCoil, getCoilCommands} from "../../connection/connection";
 import {ipcs} from "../../ipc/IPCProvider";
-import {getForcedProgram, sendPan, sendProgramChange, sendVolume, setForcedProgram} from "../../midi/MidiComms";
+import {
+    getForcedProgram, sendGlide, sendPan, sendProgramChange, sendVolume, setForcedProgram,
+} from "../../midi/MidiComms";
 import {PAN_CENTRE} from "../../midi/MidiMessages";
 import {notifyPreviewSongChanged, notifyPreviewVolumesChanged} from "../../preview/PreviewState";
 import {getActiveSIDConnection, SidCommand} from "../../sid/ISidConnection";
 import {
-    clearDefaultPan, clearDefaultProgram, updateDefaultPan, updateDefaultProgram, updateDefaultVolumes,
+    clearDefaultPan, clearDefaultProgram, updateDefaultGlide, updateDefaultPan, updateDefaultProgram,
+    updateDefaultVolumes,
 } from "../../UIConfigHandler";
 import {clearPanRecording, recordPan} from "../../midi/PanRecorder";
+import {fileGlideChangeAt} from "../../midi/midi_file";
 import {isSID, media_state, setSongFinishedHandler} from "../media_player";
 import {NUM_SPECIFIC_FADERS, VolumeMap} from "../VolumeMap";
 import {makeMixer, PhysicalMixer} from "./PhysicalMixer";
@@ -34,6 +38,10 @@ export class MixerState {
     private readonly userPans = new Set<ChannelID>();
     // The file's first pan per channel (what plays when the user's pan is released)
     private readonly filePans = new Map<ChannelID, number>();
+    // Glide time per channel (CC 5 value) set for the track (saved with the song); replaces the file's CC 5 at the start
+    private readonly glideByVoice = new Map<ChannelID, number>();
+    // The file's glide time at the start (CC 5 at tick 0) per channel: what the glide fader shows without a setting
+    private readonly fileGlides = new Map<ChannelID, number>();
     private nameByVoice: Map<ChannelID, string> = new Map<ChannelID, string>();
     private readonly volumes: VolumeMap = new VolumeMap();
     // See songSettingsApplied
@@ -47,6 +55,8 @@ export class MixerState {
     private readonly playlist = new Playlist();
     private readonly physicalMixer: PhysicalMixer;
     private readonly panThrottle = new SendThrottle<ChannelID>();
+    // Dragging the glide fader or turning its encoder: CC 5 to the coils at most every 50 ms (and the last value)
+    private readonly glideThrottle = new SendThrottle<ChannelID>(50);
 
     constructor(config: PhysicalMixerConfig) {
         this.physicalMixer = makeMixer(config, this);
@@ -152,6 +162,49 @@ export class MixerState {
         return this.userPans.has(channel) ? this.panByVoice.get(channel) : undefined;
     }
 
+    /** The track's glide setting (CC 5 value), undefined if it has none (the file's CC 5 at the start plays) */
+    public getGlideFor(channel: ChannelID): number | undefined {
+        return this.glideByVoice.get(channel);
+    }
+
+    /** Glide time of a track at the start of the song (CC 5 value): its setting, else the file's, else 0 (no glide) */
+    public getStartGlide(channel: ChannelID): number {
+        return this.glideByVoice.get(channel) ?? this.fileGlides.get(channel) ?? 0;
+    }
+
+    /**
+     * A track's glide time at the start of the song (CC 5 value, 0..127): sent now and replaces the file's CC 5 at the
+     * start, like the preset dropdown replaces the start program. Saved with the song unless `save` is false (applying
+     * saved settings).
+     */
+    public setGlideForChannel(channel: ChannelID, cc: number, save: boolean = true) {
+        const value = Math.max(0, Math.min(127, Math.round(cc)));
+        this.glideByVoice.set(channel, value);
+        if (save) {
+            updateDefaultGlide(media_state.settingsKey, channel, value);
+        }
+        this.glideThrottle.run(channel, () => sendGlide(channel, value).catch((x) => console.error('Sending glide', x)));
+        this.syncFaderStatesToRenderer();
+    }
+
+    /**
+     * Glide time in effect at the play position (CC 5 value): the file's last glide change before it, else the start
+     * value (the track's setting or the file's); undefined if neither the track nor the file set one. `atMs`: at
+     * that song position instead (a jump that is about to happen)
+     */
+    public getGlideInEffect(channel: ChannelID, atMs?: number): number | undefined {
+        const change = media_state.type === MediaFileType.midi && !media_state.live && typeof channel === 'number' ?
+            fileGlideChangeAt(channel, atMs ?? media_state.positionMs ?? 0) : undefined;
+        return change?.value ?? this.glideByVoice.get(channel) ?? this.fileGlides.get(channel);
+    }
+
+    /** The loaded file's glide times at the start (CC 5 at tick 0 per channel) */
+    public setFileGlides(glides: Map<ChannelID, number>) {
+        this.fileGlides.clear();
+        glides.forEach((value, channel) => this.fileGlides.set(channel, value));
+        this.syncFaderStatesToRenderer();
+    }
+
     public setProgramForFader(fader: FaderID, program: number) {
         const faderKey = this.getFaderStates().specificFaders[fader]?.key;
         if (faderKey && faderKey.channel !== undefined && faderKey.channel !== 'sidSpecial') {
@@ -198,11 +251,12 @@ export class MixerState {
     }
 
     /**
-     * Sends every track's state to the coils again: volume per coil (incl. mute and solo), pan and program. The UD3
+     * Sends every track's state to the coils again: volume per coil (incl. mute and solo), pan, program and glide
+     * time (the one in effect at the play position, if the track has one). The UD3
      * resets all of them on a MIDI panic (MidiProcessor_resetMidi), which Teslaterm sends on stop, pause and jumps; so
-     * this runs before MIDI playback starts, continues or jumps.
+     * this runs before MIDI playback starts, continues or jumps (`atMs`: the position it jumps to).
      */
-    public async resendChannelState() {
+    public async resendChannelState(atMs?: number) {
         if (!media_state.midiLike) {
             return;
         }
@@ -215,6 +269,10 @@ export class MixerState {
             const pan = this.panByVoice.get(channel);
             if (pan !== undefined) {
                 sends.push(sendPan(channel, pan));
+            }
+            const glide = this.getGlideInEffect(channel, atMs);
+            if (glide !== undefined) {
+                sends.push(sendGlide(channel, glide));
             }
             forEachCoil((coil) => {
                 sends.push(sendVolume(coil, channel, this.volumes.getCoilVoiceMultiplier(coil, channel) * 100));
@@ -342,6 +400,8 @@ export class MixerState {
         this.programByVoice.clear();
         this.panByVoice.clear();
         this.userPans.clear();
+        this.glideByVoice.clear();
+        this.fileGlides.clear();
         this.nameByVoice.clear();
         this.volumes.getNondefaultChannelKeys().forEach((key) => this.markForUpdate(key));
         this.volumes.clearChannelSpecifics();
@@ -421,10 +481,11 @@ export class MixerState {
     public getSnapshot(): MixerSnapshot {
         const coils: {[coil: number]: any} = {};
         forEachCoil((coil) => coils[coil] = this.volumes.getVolumeSetting({coil}));
-        const trackFor = (id: VolumeChannel, name: string, program?: number, pan?: number): TrackInfo => {
+        const trackFor = (id: VolumeChannel, name: string, program?: number, pan?: number,
+                          glide?: number): TrackInfo => {
             const perCoil: {[coil: number]: any} = {};
             forEachCoil((coil) => perCoil[coil] = this.volumes.getVolumeSetting({coil, channel: id}));
-            return {id, name, pan, perCoil, program, volume: this.volumes.getVolumeSetting({channel: id})};
+            return {glide, id, name, pan, perCoil, program, volume: this.volumes.getVolumeSetting({channel: id})};
         };
         const tracks: TrackInfo[] = [];
         if (media_state.type !== MediaFileType.none || media_state.live) {
@@ -436,6 +497,7 @@ export class MixerState {
                     channel, name,
                     sid ? undefined : this.programByVoice.get(channel),
                     sid ? undefined : this.panByVoice.get(channel) ?? PAN_CENTRE,
+                    sid ? undefined : this.getStartGlide(channel),
                 ));
             }
             if (sid) {

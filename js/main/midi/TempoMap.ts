@@ -1,5 +1,6 @@
 import {MidiData} from "midi-file";
 import {NOTE_FIELDS, SongTimeline} from "../../common/SongTimeline";
+import {GLIDE_CC_KEY} from "../../common/Glide";
 
 const DEFAULT_US_PER_QUARTER = 500_000;
 
@@ -128,6 +129,18 @@ export class TempoMap {
             }
         }
         Object.values(programs).forEach((list) => list.sort((a, b) => a.ms - b.ms));
+        // Glide time changes (CC 5) after the start, like the program changes
+        const glides: {[channel: number]: Array<{ms: number, value: number}>} = {};
+        for (const track of data.tracks) {
+            let tick = 0;
+            for (const event of track) {
+                tick += event.deltaTime;
+                if (event.type === 'controller' && event.controllerType === GLIDE_CC_KEY && tick > 0) {
+                    (glides[event.channel] ||= []).push({ms: this.tickToMs(tick), value: event.value});
+                }
+            }
+        }
+        Object.values(glides).forEach((list) => list.sort((a, b) => a.ms - b.ms));
         // Pan changes (CC 10): only channels whose pan really changes during the song
         const allPans: {[channel: number]: Array<{ms: number, pan: number}>} = {};
         for (const track of data.tracks) {
@@ -166,6 +179,7 @@ export class TempoMap {
         return {
             bars: this.barTicks().map((t) => this.tickToMs(t)),
             durationMs: this.durationMs,
+            glides,
             notes,
             pans,
             programs,

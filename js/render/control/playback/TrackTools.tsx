@@ -2,14 +2,17 @@ import React, {useEffect, useLayoutEffect, useRef, useState, useSyncExternalStor
 import {IPC_CONSTANTS_TO_MAIN} from "../../../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER} from "../../../common/IPCConstantsToRenderer";
 import {MidiEditRequest, MidiEditState} from "../../../common/MidiEditTypes";
-import {programChangeAt} from "../../../common/SongTimeline";
+import {glideChangeAt, programChangeAt} from "../../../common/SongTimeline";
+import {formatGlide, GLIDE_CC_MAX} from "../../../common/Glide";
 import {processIPC} from "../../ipc/IPCProvider";
 import {Hint, Icon} from "../../TTWidgets";
+import {actions} from "../Actions";
+import {HFader} from "../Controls";
 import {formatTime, isPaused, isPlaying, positionNow, ScreenModel} from "../ScreenModel";
 
 /*
  * Track tools of the Music tab (main/midi/MidiEdits.ts): a right-click menu on a MIDI track (transpose, simplify
- * chords, limit the notes at once, sustain pedal off, program changes), and Undo / Redo / Save / Save as with the
+ * chords, limit the notes at once, sustain pedal off, glide time, program changes), and Undo / Redo / Save / Save as with the
  * VMS editor's hotkeys (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S).
  */
 
@@ -114,10 +117,62 @@ export interface TrackMenuPosition {
 
 // A right-click this close (px) to a program change marker on the lane picks that one
 const PROGRAM_PICK_PX = 8;
+// The glide fader shows the value it was moved to this long, until the change has come back from the main process
+const GLIDE_ECHO_MS = 600;
+
+/**
+ * Glide time of the track (MIDI CC 5) as a fader, like the preset dropdown: it shows and changes the file's glide change
+ * at the play position (only while stopped), else the track's glide time at the start (sent to the coils at once,
+ * saved with the song). It follows the song: during playback and after a jump it shows the glide time in effect there.
+ */
+function GlideFader(props: {model: ScreenModel, channel: number, startGlide: number}) {
+    const {model, channel} = props;
+    const stopped = !isPlaying(model.media) && !isPaused(model.media);
+    const change = glideChangeAt(model.timeline, channel, positionNow(model.media) ?? 0);
+    const changes = model.timeline?.glides?.[channel]?.length ?? 0;
+    const [moved, setMoved] = useState<{value: number, at: number}>();
+    const fromSong = change ? change.value : props.startGlide;
+    const value = moved && Date.now() - moved.at < GLIDE_ECHO_MS ? moved.value : fromSong;
+    const pick = (cc: number) => {
+        if (!change) {
+            actions.setGlide(channel, cc);
+        } else if (stopped) {
+            sendMidiEdit({channel, kind: 'glideAt', ms: change.ms, value: cc});
+        } else {
+            model.flash('Stop the song first to change a glide change of the file');
+            return;
+        }
+        setMoved({at: Date.now(), value: cc});
+    };
+    const hint = <>
+        How long each note slides from the previous note's pitch on this track (portamento, MIDI CC 5): from Off up to
+        1 s. Only VMS note ranges with "Glide" ticked glide; a UD3 without portamento ignores it.{' '}
+        {changes === 0 ? 'Sent to the coils at once and saved with the song.' :
+            `The file changes the glide time ${changes} time${changes === 1 ? '' : 's'} during the song: the fader ` +
+            'shows the one in effect at the play position and changes ' + (change ? `the change at ` +
+                `${formatTime(change.ms)} (only while the song is stopped; Undo takes it back).` :
+                'the glide time at the start, before the first change.')}
+        {' '}Drag or use the mouse wheel; double-click sets it to Off.
+    </>;
+    return <Hint hint={hint} placement={'right'} className={'tt-track-menu-fader'}>
+        <HFader
+            label={change ? `Glide time (from ${formatTime(change.ms)})` : 'Glide time'}
+            value={value}
+            min={0}
+            max={GLIDE_CC_MAX}
+            defaultValue={0}
+            format={formatGlide}
+            disabled={!!change && !stopped}
+            onChange={pick}
+        />
+    </Hint>;
+}
 
 /** The right-click menu of a MIDI track; the track is highlighted while it is open */
 export function TrackToolsMenu(props: {model: ScreenModel, at: TrackMenuPosition, pxPerMs?: number,
     currentProgram: number | undefined, close: () => any,
+    // The track's glide time at the start of the song (CC 5 value)
+    startGlide: number,
     // Opens drawing the pan on the track's lane
     onDrawPan?: () => any}) {
     const {model, at} = props;
@@ -130,9 +185,11 @@ export function TrackToolsMenu(props: {model: ScreenModel, at: TrackMenuPosition
         if (!box) {
             return;
         }
+        // From the click position, not from where the menu is drawn: a menu as tall as the window (clamped to the top)
+        // would otherwise move a bit further on every render, without end
         const margin = 4;
-        const x = Math.min(0, window.innerWidth - margin - (box.left - shift.x + box.width));
-        const y = Math.min(0, window.innerHeight - margin - (box.top - shift.y + box.height));
+        const x = Math.max(-at.x, Math.min(0, window.innerWidth - margin - (at.x + box.width)));
+        const y = Math.max(-at.y, Math.min(0, window.innerHeight - margin - (at.y + box.height)));
         if (x !== shift.x || y !== shift.y) {
             setShift({x, y});
         }
@@ -208,6 +265,8 @@ export function TrackToolsMenu(props: {model: ScreenModel, at: TrackMenuPosition
         {item((sustainOff ? '✓ ' : '') + 'Ignore the sustain pedal', {channel: at.channel, kind: 'sustainOff',
             off: !sustainOff}, true, 'The sustain pedal (CC 64) of this track is not sent to the coils. Saved with ' +
             'the song like the other settings.')}
+        <div className={'dropdown-divider'}/>
+        <GlideFader model={model} channel={at.channel} startGlide={props.startGlide}/>
         <div className={'dropdown-divider'}/>
         {header('Pan')}
         {item((panArmed ? '✓ ' : '') + 'Record pan while playing', {channel: at.channel, kind: 'panRecord',

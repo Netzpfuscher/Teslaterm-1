@@ -1,4 +1,5 @@
 import {MidiData, MidiEvent} from "midi-file";
+import {GLIDE_CC_KEY} from "../../common/Glide";
 
 /*
  * Edits of one MIDI channel ("track" on the screen) in a whole file. They work on absolute times; every track of the
@@ -215,6 +216,29 @@ export function setProgramChangeAt(data: MidiData, channel: number, tick: number
     const tracks = data.tracks.map(toAbsolute);
     tracks[Math.max(0, target)].push({
         event: {channel, deltaTime: 0, programNumber: program, type: 'programChange'},
+        tick,
+    });
+    rebuild(data, tracks);
+}
+
+/** Changes the glide time (CC 5) at that tick, or adds one there (like setProgramChangeAt) */
+export function setGlideAt(data: MidiData, channel: number, tick: number, value: number) {
+    const cc = Math.max(0, Math.min(127, Math.round(value)));
+    for (const track of data.tracks) {
+        for (const placed of toAbsolute(track)) {
+            if (placed.event.type === 'controller' && placed.event.channel === channel &&
+                placed.event.controllerType === GLIDE_CC_KEY && placed.tick === tick) {
+                placed.event.value = cc;
+                return;
+            }
+        }
+    }
+    // Into the track that has most of the channel's events
+    const counts = data.tracks.map((t) => t.filter((e) => 'channel' in e && e.channel === channel).length);
+    const target = counts.indexOf(Math.max(...counts));
+    const tracks = data.tracks.map(toAbsolute);
+    tracks[Math.max(0, target)].push({
+        event: {channel, controllerType: GLIDE_CC_KEY, deltaTime: 0, type: 'controller', value: cc},
         tick,
     });
     rebuild(data, tracks);

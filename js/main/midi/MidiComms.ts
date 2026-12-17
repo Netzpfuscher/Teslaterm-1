@@ -14,6 +14,7 @@ import {
     ALL_SOUND_OFF_CC_KEY, buildControllerMessage, eventToWireBytes, PAN_CC_KEY, VOLUME_CC_KEY,
 } from "./MidiMessages";
 import {MidiPlayer} from "./MidiPlayer";
+import {GLIDE_CC_KEY} from "../../common/Glide";
 import {routeMidiForPreview} from "../preview/PreviewState";
 import {maybeRedirectEvent} from "./MidiRedirector";
 import {clearMidiLevels, onMidiEvent} from "../media/mixer/ChannelLevels";
@@ -22,14 +23,14 @@ export let activeMidiPlayer: MidiPlayer;
 
 const SUSTAIN_CC = 64;
 
-/** The track state (volumes incl. mute / solo, pan, program) again: the MIDI panic on stop / pause reset it */
-async function resendTrackState() {
-    await getMixer()?.resendChannelState().catch((e) => console.error('Sending the track state', e));
+/** The track state (volumes incl. mute / solo, pan, program, glide) again: the MIDI panic on stop / pause reset it */
+async function resendTrackState(atMs?: number) {
+    await getMixer()?.resendChannelState(atMs).catch((e) => console.error('Sending the track state', e));
 }
 
 export async function startCurrentMidiFile() {
     const startAt = media_state.takeStartPosition();
-    await resendTrackState();
+    await resendTrackState(startAt);
     activeMidiPlayer = new MidiPlayer(
         currentMidiFile,
         currentTempoMap,
@@ -71,7 +72,7 @@ export const midiControls = {
         if (activeMidiPlayer?.isPlaying()) {
             const player = activeMidiPlayer;
             player.pause();
-            void resendTrackState().then(() => {
+            void resendTrackState(ms).then(() => {
                 if (player === activeMidiPlayer) {
                     player.seek(ms);
                     player.resume();
@@ -126,6 +127,11 @@ export function sendProgramChange(voice: ChannelID, program: number) {
 /** Pan (CC 10) to all coils; the UD3 maps it against its stereo position (see the firmware to-do list) */
 export function sendPan(voice: ChannelID, pan: number) {
     return playMidiMessage(buildControllerMessage(PAN_CC_KEY, Math.round(pan), voice));
+}
+
+/** Glide time (CC 5) to all coils; only VMS note ranges with "Glide" ticked use it */
+export function sendGlide(voice: ChannelID, cc: number) {
+    return playMidiMessage(buildControllerMessage(GLIDE_CC_KEY, Math.round(cc), voice));
 }
 
 // Live mode: the volume (CC 7) the input sent last per channel, 0..1; the faders scale it

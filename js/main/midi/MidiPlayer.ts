@@ -1,6 +1,7 @@
 import {AsyncLocalStorage} from "async_hooks";
 import {MidiData, MidiEvent} from "midi-file";
 import {TempoMap} from "./TempoMap";
+import {GLIDE_CC_KEY} from "../../common/Glide";
 
 /** Exact length of a MIDI file in ms, following all tempo changes */
 export function computeMidiDurationMs(data: MidiData): number {
@@ -15,12 +16,12 @@ interface TimedEvent {
 // Events within this time of each other are sent together
 const SCHEDULE_SLACK_MS = 1;
 
-// Program changes at the very start of a song: the track's sound preset dropdown decides instead (later ones play as
-// they are in the file, see MidiRedirector.ts)
-const startProgramChanges = new WeakSet<MidiEvent>();
+// Program changes and glide times (CC 5) at the very start of a song: the track's preset dropdown and glide setting
+// decide instead (later ones play as they are in the file, see MidiRedirector.ts)
+const startEvents = new WeakSet<MidiEvent>();
 
-export function isStartProgramChange(event: MidiEvent) {
-    return startProgramChanges.has(event);
+export function isSongStartEvent(event: MidiEvent) {
+    return startEvents.has(event);
 }
 // Not sent again when jumping: the panic CCs (all sound off, reset all controllers, all notes off) would reset the
 // channel on the UD3 again after its state was sent
@@ -76,8 +77,9 @@ export class MidiPlayer {
                 if (event.type !== 'setTempo') {
                     events.push({event, ms: 0, order: order++, tick});
                 }
-                if (event.type === 'programChange' && tick === 0) {
-                    startProgramChanges.add(event);
+                if (tick === 0 && (event.type === 'programChange' ||
+                    (event.type === 'controller' && event.controllerType === GLIDE_CC_KEY))) {
+                    startEvents.add(event);
                 }
             }
         }

@@ -14,6 +14,9 @@ export interface SongTimeline {
     // Channels whose pan (CC 10) changes during the song: every pan value with its time, sorted (the first one is the
     // pan at the start). Channels with one pan for the whole song aren't listed
     pans?: {[channel: number]: Array<{ms: number, pan: number}>};
+    // Glide time changes (CC 5) after the start per MIDI channel, sorted (the one at the start is the track's glide
+    // setting, like the program)
+    glides?: {[channel: number]: Array<{ms: number, value: number}>};
     // SID songs: no tempo, `bars` are whole seconds and the ruler shows times instead of bar numbers
     timeBased?: boolean;
     // SID songs: per voice, one entry per note (same order as `notes`): 1 if the voice plays noise during it
@@ -51,6 +54,17 @@ export function programChangeAt(timeline: SongTimeline | undefined, channel: num
     for (const pc of list) {
         if (pc.ms <= ms) {
             found = pc;
+        }
+    }
+    return found;
+}
+
+/** The file's glide time change (CC 5) in effect at a position, after the start; undefined before the first */
+export function glideChangeAt(timeline: SongTimeline | undefined, channel: number, ms: number) {
+    let found: {ms: number, value: number} | undefined;
+    for (const change of timeline?.glides?.[channel] || []) {
+        if (change.ms <= ms) {
+            found = change;
         }
     }
     return found;

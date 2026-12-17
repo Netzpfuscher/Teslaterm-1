@@ -752,7 +752,7 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
     return <div className={'tt-track' + (audible || noise ? '' : ' tt-track-silent') + (lane ? ' tt-track-with-lane' : '') +
         (menu ? ' tt-track-menu-open' : '')} onContextMenu={openMenu}>
         {menu && <TrackToolsMenu model={model} at={menu} pxPerMs={menu.pxPerMs} currentProgram={shownProgram}
-            close={() => setMenu(undefined)} onDrawPan={() => setDrawPan(true)}/>}
+            startGlide={track.glide ?? 0} close={() => setMenu(undefined)} onDrawPan={() => setDrawPan(true)}/>}
         <div className={'tt-track-main'}>
         <div className={'tt-track-buttons'}>
             <Hint hint={noise ? 'The noise channel can only be turned down (Hypervoice has its own row below)' :

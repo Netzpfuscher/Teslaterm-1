@@ -345,6 +345,19 @@ export function updateDefaultPan(mediaFile: string, channel: ChannelID, pan: num
     configDirty = true;
 }
 
+/** A channel's glide time at the start of the song (CC 5 value), set in the track's menu or on the X-Touch */
+export function updateDefaultGlide(mediaFile: string, channel: ChannelID, glide: number) {
+    if (!mediaFile || typeof channel !== 'number') {
+        return;
+    }
+    ++songSettingsEdits;
+    const newDefaults: SavedMixerState = {...getDefaultVolumes(mediaFile)};
+    newDefaults.channelGlides = [...(newDefaults.channelGlides || [])];
+    newDefaults.channelGlides[channel] = glide;
+    uiConfig.mixerStateBySong[mediaFile] = newDefaults;
+    configDirty = true;
+}
+
 /** A channel's fixed pan (set with the knob) is removed from the song settings: the file's pans play again */
 export function clearDefaultPan(mediaFile: string, channel: ChannelID) {
     const pans = mediaFile ? getDefaultVolumes(mediaFile).channelPans : undefined;
