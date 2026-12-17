@@ -9,6 +9,7 @@ import {
     SetMeters,
     UD3State,
 } from "../../common/IPCConstantsToRenderer";
+import {StereoSettings} from "../../common/Stereo";
 import {useIPCListeners} from "../TTComponent";
 
 export interface MeterValue {
@@ -29,6 +30,8 @@ export interface CoilInfo {
     sliders?: ISliderState;
     // Telemetry by meter ID, as configured by the UD3
     meters: MeterValue[];
+    // Stereo placement as the UD3 plays it; null: the UD3 has no stereo settings; undefined: not known yet
+    stereo?: StereoSettings | null;
 }
 
 /** UI-only state of a coil that the UD3 doesn't know about */
@@ -249,6 +252,10 @@ export function useCoilInfos(coilIDs: CoilID[]): CoilInfo[] {
     useIPCListeners<CoilID, string>(coilIDs, (coil) => ({
         channel: getToRenderIPCPerCoil(coil).udName,
         listener: (name) => updateCoil(setCoils, coil, index(coil), () => ({name})),
+    }));
+    useIPCListeners<CoilID, StereoSettings | null>(coilIDs, (coil) => ({
+        channel: getToRenderIPCPerCoil(coil).stereo,
+        listener: (stereo) => updateCoil(setCoils, coil, index(coil), () => ({stereo})),
     }));
     useIPCListeners<CoilID, ISliderState>(coilIDs, (coil) => ({
         channel: getToRenderIPCPerCoil(coil).sliders.syncSettings,

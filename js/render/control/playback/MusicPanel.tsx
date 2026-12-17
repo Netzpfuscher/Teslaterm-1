@@ -10,6 +10,7 @@ import {HoldButton, isKeyboardClick, useWheel} from "../Controls";
 import {twinHost} from "../../preview/TwinHost";
 import {MediaState} from "../../../common/IPCConstantsToRenderer";
 import {barAt, bpmAt, programChangeAt} from "../../../common/SongTimeline";
+import {stereoGain} from "../../../common/Stereo";
 import {
     MidiFileTools,
     PresetOffer,
@@ -686,6 +687,9 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
             });
         }
     };
+    // How loud each coil that plays this track plays it at the knob's pan (the UD3's stereo placement, Stereo.ts)
+    const panLevels = routedCoils.filter((c) => c.stereo !== undefined).map((c) => `${coilName(c)} ` +
+        (c.stereo ? `${Math.round(stereoGain(track.pan ?? 64, c.stereo) * 100)} %` : '100 % (no stereo settings)'));
     const shownProgram = activeChange ? activeChange.program : track.program;
     const pickProgram = (program: number) => {
         if (!activeChange) {
@@ -825,8 +829,9 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
             max={63}
             label={'Pan'}
             format={(v) => v === 0 ? 'C' : (v < 0 ? 'L' : 'R') + Math.abs(v)}
-            hint={'Pan (MIDI CC 10, from the file). Each UD3 plays the pan against its stereo position. ' +
-                'Drag up or down, double-click centres it.'}
+            hint={'Pan (MIDI CC 10, from the file). Each UD3 plays the pan against its stereo position' +
+                (panLevels.length ? `; at this pan: ${panLevels.join(', ')}` : '') +
+                '. Drag up or down, double-click centres it.'}
             onChange={(v) => setPan(v + 64)}
         />}
         {panConfirm}

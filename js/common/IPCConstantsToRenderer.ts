@@ -129,6 +129,8 @@ export function getToRenderIPCPerCoil(coil: CoilID) {
         udConfig: makeCoilKey<UD3ConfigOption[]>('ud-config'),
         quickSettings: makeCoilKey<QuickSettings>('quick-settings'),
         udName: makeCoilKey<string>('ud-name'),
+        // The coil's stereo placement as its UD3 plays it; null: the UD3 has no stereo settings (every pan at full volume)
+        stereo: makeCoilKey<StereoSettings | null>('coil-stereo'),
         udState: makeCoilKey<UD3State>('menu-ud3-state'),
         updateConnectionState: makeCoilKey<ConnectionStatus>('update-connection-state'),
     };

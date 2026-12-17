@@ -1,5 +1,6 @@
 import {CoilID} from "../../common/constants";
-import {UD3ConfigOption} from "../../common/IPCConstantsToRenderer";
+import {getToRenderIPCPerCoil, UD3ConfigOption} from "../../common/IPCConstantsToRenderer";
+import {processIPC} from "../ipc/IPCProvider";
 import {StereoSettings, withStereoDefaults} from "../../common/Stereo";
 import {getCoilSettings} from "../UIConfigHandler";
 import {getCoilCommands, getOptionalUD3Connection} from "./connection";
@@ -20,10 +21,16 @@ const UD3_STEREO_OPTIONS: Array<[keyof StereoSettings, string]> = [
 /** Sends the coil's stereo placement to its UD3, if the UD3 (its options in `config`) has the settings */
 export function sendStereoToUD3(coil: CoilID, config: UD3ConfigOption[]) {
     const name = getOptionalUD3Connection(coil)?.getUDName();
-    if (!name || !config.some((option) => option.name === 'stereo_pos')) {
+    if (!name) {
+        return;
+    }
+    if (!config.some((option) => option.name === 'stereo_pos')) {
+        processIPC.send(getToRenderIPCPerCoil(coil).stereo, null);
         return;
     }
     const stereo = withStereoDefaults(getCoilSettings(name).stereo);
+    // The track pan hints (main screen) show what each coil plays
+    processIPC.send(getToRenderIPCPerCoil(coil).stereo, stereo);
     const commands = getCoilCommands(coil);
     for (const [key, option] of UD3_STEREO_OPTIONS) {
         const current = config.find((o) => o.name === option)?.current;
