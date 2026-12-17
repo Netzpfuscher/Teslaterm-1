@@ -27,19 +27,27 @@ const percent = (name: string, help: string): UnitInfo => ({
     unit: '%',
 });
 
-// HyperVoice phase: firmware value / 977 = 0..255 (one full period)
-const PHASE_SCALE = 1e6 / 977 / 256 * 360;
+// HyperVoice phase: firmware value / 977 = 0..1024, 1024 = one full period (SignalGenerator.c, hpvOffset = phase ×
+// period >> 10), so a model value of 1 is about 360°
+const PHASE_SCALE = 1e6 / 977 / 1024 * 360;
 
 const TARGETS: {[value: number]: UnitInfo} = {
-    [KnownValue.onTime]: percent('Ontime', 'Ontime of the note, in % of the ontime the coil is set to'),
-    [KnownValue.volume]: percent('Volume', 'Volume (current) of the note, in % of its MIDI volume'),
-    [KnownValue.noise]: percent('Noise', 'Amount of noise added to the note'),
+    [KnownValue.onTime]: percent('Ontime', 'Pulse length of the note. 100 % = what the ontime slider gives. The UD3 ' +
+        'keeps the duty cycle the same at every pitch, so higher notes get shorter pulses, never longer than the ' +
+        'coil\'s max ontime.'),
+    [KnownValue.volume]: percent('Volume', 'Loudness: sets the current of each pulse, between the coil\'s min and max ' +
+        'current. 100 % = the note\'s full volume (range volume × MIDI volume × velocity × pan). 0 % stops the ' +
+        'pulses. Notes start at 0 %.'),
+    [KnownValue.noise]: percent('Noise', 'Random jitter of the pulse timing (a rough, hissing sound). 100 % = up to ' +
+        '±17 ms, but never more than a quarter of the note\'s period, so a few % already give the full effect on ' +
+        'most notes (A4: about 3 %). Any noise makes the pulses 1.5× longer and turns HyperVoice off.'),
     [KnownValue.HyperVoice_Volume]: percent('HyperVoice volume', 'Volume of the extra HyperVoice pulses, in % of ' +
-        'the note volume'),
+        'the note volume. Needs a HyperVoice count of 1 or more.'),
     [KnownValue.frequency]: {
         decimals: 3,
         fromDisplay: (d) => d,
-        help: 'Frequency of the note as a factor: 1 = the note itself, 2 = one octave up',
+        help: 'Pitch as a factor of the note: ×1 = the note, ×2 = one octave up, ×0.5 = one octave down, ×1.0595 = ' +
+            'one semitone up. Pitch bend is added. The UD3 plays at most 10 kHz.',
         name: 'Frequency',
         toDisplay: (m) => m,
         unit: '×',
@@ -47,23 +55,28 @@ const TARGETS: {[value: number]: UnitInfo} = {
     [KnownValue.freqCurrent]: {
         decimals: 0,
         fromDisplay: (d) => d / 1e5,
-        help: 'Absolute frequency, independent of the note',
+        help: 'A fixed frequency instead of the note\'s (e.g. for drums). Use it with a Jump block: it is heard from ' +
+            'the next volume, ontime or noise change, and the next Frequency block or pitch bend replaces it. At ' +
+            'most 10 kHz.',
         name: 'Frequency (absolute)',
         toDisplay: (m) => m * 1e5,
         unit: 'Hz',
     },
     [KnownValue.HyperVoice_Count]: {
         decimals: 0,
-        fromDisplay: (d) => d,
-        help: 'Number of extra pulses per period (HyperVoice)',
+        // The UD3 drops the decimals (count / 1,000,000)
+        fromDisplay: (d) => Math.max(0, Math.round(d)),
+        help: 'Adds one extra pulse after every Nth note pulse: 1 = after every pulse, 2 = after every second one ' +
+            '(a sub-octave), 0 = off. Whole numbers only.',
         name: 'HyperVoice count',
-        toDisplay: (m) => m,
+        toDisplay: (m) => Math.floor(m + 1e-9),
         unit: '',
     },
     [KnownValue.HyperVoice_Phase]: {
         decimals: 0,
         fromDisplay: (d) => d / PHASE_SCALE,
-        help: 'Position of the HyperVoice pulses within one period',
+        help: 'Where the extra HyperVoice pulse sits between two note pulses: 0° right after the note pulse, 180° ' +
+            'halfway (with count 1 this sounds one octave higher)',
         name: 'HyperVoice phase',
         toDisplay: (m) => m * PHASE_SCALE,
         unit: '°',
@@ -74,11 +87,62 @@ for (const [i, value] of [KnownValue.circ1, KnownValue.circ2, KnownValue.circ3, 
     TARGETS[value] = {
         decimals: 3,
         fromDisplay: (d) => d,
-        help: 'Free value that blocks can use to pass a value to other blocks',
+        help: 'Free value that blocks can use to pass a value to other blocks. Not heard by itself.',
         name: `Helper value ${i + 1}`,
         toDisplay: (m) => m,
         unit: '',
     };
+}
+
+/**
+ * A value of the note read as a variable "as it is" (VMS.c VMS_getParameter, VMSWrapper.c VMSW_getKnownValue): its
+ * name, and an example in its own unit with the raw firmware number it is.
+ */
+export interface SourceInfo {
+    name: string;
+    exampleText: string;
+    exampleRaw: number;
+}
+
+const factorSource = (name: string, exampleText: string): SourceInfo => ({exampleRaw: 1e6, exampleText, name});
+const ALWAYS_ZERO: SourceInfo = {exampleRaw: 0, exampleText: '0', name: ''};
+
+const SOURCES: {[value: number]: SourceInfo} = {
+    [KnownValue.maxOnTime]: {exampleRaw: 400, exampleText: '400 µs', name: 'Coil max ontime (µs)'},
+    [KnownValue.otTarget]: {exampleRaw: 100, exampleText: '100 µs', name: 'Ontime slider (µs)'},
+    [KnownValue.otCurrent]: {exampleRaw: 100, exampleText: '100 µs', name: 'Ontime now (µs)'},
+    [KnownValue.otFactor]: factorSource('Ontime now (%)', '100 %'),
+    [KnownValue.freqTarget]: {exampleRaw: 4400, exampleText: '440 Hz (4400)', name: 'Note frequency (0.1 Hz)'},
+    [KnownValue.freqFactor]: factorSource('Frequency factor now', '×1'),
+    [KnownValue.volumeTarget]: {exampleRaw: 32767, exampleText: '32767 (full)', name: 'Note volume (0…32767)'},
+    [KnownValue.volumeCurrent]: {exampleRaw: 32767, exampleText: '32767 (full)', name: 'Volume now (0…32767)'},
+    [KnownValue.volumeFactor]: factorSource('Volume now (%)', '100 %'),
+    [KnownValue.HyperVoice_Count]: factorSource('HyperVoice count now', '1'),
+    [KnownValue.HyperVoice_Phase]: factorSource('HyperVoice phase now', '360°'),
+    [KnownValue.HyperVoice_Volume]: factorSource('HyperVoice volume now', '100 %'),
+};
+// No case in VMSW_getKnownValue (or always 0 there): reading them gives 0
+for (const [value, name] of [[KnownValue.minOnTime, 'Min ontime'], [KnownValue.pTime, 'Portamento time'],
+    [KnownValue.onTime, 'Ontime'], [KnownValue.frequency, 'Frequency'], [KnownValue.noise, 'Noise'],
+    [KnownValue.volume, 'Volume']] as Array<[KnownValue, string]>) {
+    SOURCES[value] = {...ALWAYS_ZERO, name: `${name} (always 0 on the UD3)`};
+}
+
+/** Name of a value used as a variable (helper values, MIDI CCs, values of the note) */
+export function sourceName(value: KnownValue): string {
+    if (value >= KnownValue.CC_102 && value <= KnownValue.CC_119) {
+        return 'MIDI CC ' + KnownValue[value].replace('CC_', '');
+    } else if (value === KnownValue.freqCurrent) {
+        return 'Current frequency';
+    } else if (value >= KnownValue.circ1 && value <= KnownValue.circ4) {
+        return targetInfo(value).name;
+    }
+    return SOURCES[value]?.name ?? targetInfo(value).name;
+}
+
+/** How a value of the note is read "as it is"; undefined for helper values, CCs and the current frequency */
+export function sourceInfo(value: KnownValue): SourceInfo | undefined {
+    return SOURCES[value];
 }
 
 export function targetInfo(target: AffectedValue | KnownValue): UnitInfo {
@@ -105,11 +169,19 @@ export function formatDisplay(info: UnitInfo, model: number) {
 
 export function valueText(value: ConstantOrValue, info: UnitInfo) {
     if (value.type === 'value') {
-        const name = targetInfo(value.value).name;
+        const name = sourceName(value.value);
         const helper = value.value >= KnownValue.circ1 && value.value <= KnownValue.circ4;
         return helper && value.rangeStart === value.rangeEnd ? `= ${name}` : `from ${name}`;
     }
     return formatDisplay(info, value.value);
+}
+
+/** The value a block shows: its target, or for a sine (which ignores the target) its centre ± amplitude */
+export function blockValueText(modulation: Modulation, targetFactor: ConstantOrValue, info: UnitInfo) {
+    if (modulation.type === ModulationType.sine) {
+        return `${valueText(modulation.offset, info)} ±${valueText(modulation.scale, info)}`;
+    }
+    return valueText(targetFactor, info);
 }
 
 export const MODULATION_INFO: {[type in ModulationType]: {name: string, icon: string, help: string}} = {
@@ -178,7 +250,7 @@ export function describeBlock(target: AffectedValue, modulation: Modulation, tar
     const direction = thresholdDirection(modulation);
     const verb = direction === 'rising' ? 'rises to' : direction === 'falling' ? 'falls to' : 'goes to';
     const constant = (v: ConstantOrValue, f: (n: number) => string) => v.type === 'constant' ? f(v.value) :
-        `from ${KnownValue[v.value]}`;
+        `from ${sourceName(v.value)}`;
     switch (modulation.type) {
         case ModulationType.step:
             return `${info.name} jumps to ${to}`;
@@ -197,16 +269,20 @@ export function describeBlock(target: AffectedValue, modulation: Modulation, tar
     }
 }
 
-/** A full sine cycle is 510 steps (VMS.c: currCount runs from -0xff to 0xff), timeIncrement steps per period */
+/**
+ * VMS.c: the sine's counter starts a cycle at -0xff, adds timeIncrement every period and goes back to -0xff once it is
+ * above 0xff, so a full cycle takes floor(510 / steps) + 1 periods
+ */
 export function sineFrequencyText(modulation: Modulation, periodMS: number) {
     if (modulation.type !== ModulationType.sine || modulation.timeIncrement.type !== 'constant') {
         return 'a variable rate';
     }
-    const steps = modulation.timeIncrement.value;
+    const steps = Math.trunc(modulation.timeIncrement.value);
     if (steps <= 0 || periodMS <= 0) {
         return '0 Hz';
     }
-    const hz = 1000 / (510 / steps * periodMS);
+    const runs = Math.floor(510 / steps) + 1;
+    const hz = 1000 / (runs * periodMS);
     return `${hz < 10 ? hz.toFixed(2) : hz.toFixed(1)} Hz`;
 }
 

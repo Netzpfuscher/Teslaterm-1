@@ -55,8 +55,11 @@ class VMSBuffer {
         if (value.type === 'constant') {
             this.writeUint32(value.value * getConstantScale(position, modulation));
         } else {
-            const combinedValue = value.value | (value.rangeStart << 8) | (value.rangeEnd << 20);
-            this.writeUint32(combinedValue);
+            // VMS.h RangeParameters: 8 bits value, 12 bits signed range start, 12 bits signed range end. Masked, so a
+            // negative range start doesn't fill the range end's bits with its sign
+            const combinedValue = (value.value & 0xff) | ((value.rangeStart & 0xfff) << 8) |
+                ((value.rangeEnd & 0xfff) << 20);
+            this.writeUint32(combinedValue >>> 0);
         }
     }
 

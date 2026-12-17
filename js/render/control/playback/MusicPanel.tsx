@@ -702,7 +702,9 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
     };
     const programHint = live ? 'Sound preset (VMS program) for this channel: "Externally selected" plays the ' +
         'program the MIDI input chooses, a preset replaces the input\'s program changes' :
-        programChanges === 0 ? 'Sound preset (VMS program) for this track' :
+        programChanges === 0 ? 'Sound preset (VMS program) for this track' +
+            (shownProgram === undefined ? '. Default: the program the file chooses at its start; without one, the ' +
+                'coil keeps the program this channel had last.' : '') :
         `Sound preset (VMS program). This track also changes its program ${programChanges} time` +
         `${programChanges === 1 ? '' : 's'} in the file (marked P… on its lane): the list shows and changes the ` +
         (activeChange ? `program change at ${formatTime(activeChange.ms)}, the one at the play position.` :
@@ -817,6 +819,12 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
                         {(live || shownProgram === undefined) &&
                             <option value={''}>{live ? 'Externally selected' : 'Default'}</option>}
                         {programs.map((name, i) => <option key={i} value={i}>{i + 1} · {name}</option>)}
+                        {/* A program change of the file beyond the loaded presets: Teslaterm sends preset 1 instead
+                            (MidiRedirector) */}
+                        {shownProgram !== undefined && shownProgram >= programs.length &&
+                            <option value={shownProgram}>
+                                {shownProgram + 1} · not a loaded preset (plays preset 1)
+                            </option>}
                     </select>
                 </Hint>}
             </div>

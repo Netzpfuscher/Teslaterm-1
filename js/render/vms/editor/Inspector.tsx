@@ -17,6 +17,8 @@ import {
     formatDisplay,
     MODULATION_INFO,
     sineFrequencyText,
+    sourceInfo,
+    sourceName,
     targetInfo,
     UnitInfo,
 } from "../../../common/vms/VMSUnits";
@@ -63,15 +65,10 @@ function variableKind(value: KnownValue): VariableKind {
     return 'direct';
 }
 
-function variableLabel(value: KnownValue) {
-    const kind = variableKind(value);
-    if (kind === 'cc') {
-        return 'MIDI CC ' + KnownValue[value].replace('CC_', '');
-    } else if (kind === 'frequency') {
-        return 'Current frequency';
-    }
-    return targetInfo(value).name;
-}
+const variableLabel = sourceName;
+
+// Helper values are stored like target values: 1 is 1,000,000 in the firmware (getConstantScale of a target)
+const HELPER_SCALE = 1e6;
 
 const clampRange = (v: number) => Math.max(RANGE_MIN, Math.min(RANGE_MAX, Math.round(v)));
 
@@ -165,6 +162,19 @@ function ValueField(props: {label: string, help: string, value: ConstantOrValue,
         const input = kind === 'cc' ? ['0', '127'] : kind === 'frequency' ? ['0 Hz', '10 kHz'] : ['0', '1'];
         // A target value with a big constant scale: a range gives at most 2047 / 1,000,000 of it
         const tiny = !!props.isTarget && RANGE_MAX / scale < 0.01;
+        // A helper value h used as it is arrives here as h × 1,000,000 firmware units
+        const helperExample = formatDisplay(info, 1.5 * HELPER_SCALE / scale);
+        const helperScaleNote = scale !== HELPER_SCALE ? ' Helper values are stored like targets (1 = 100 %), so ' +
+            (scale === 1e3 ? 'a factor here needs the helper set to factor ÷ 1000.' :
+                `a value here needs the helper set to value ÷ ${(HELPER_SCALE / scale).toLocaleString('en')}.`) : '';
+        const source = sourceInfo(value.value);
+        const directNote = kind === 'helper' ?
+            `${variableLabel(value.value)} is used as it is: 1.5 there gives ${helperExample} here.${helperScaleNote}` :
+            source && source.exampleRaw !== 0 ?
+                `${variableLabel(value.value)} is used as it is: ${source.exampleText} gives ` +
+                `${formatDisplay(info, source.exampleRaw / scale)} here.` :
+                source ? `${variableLabel(value.value)} reads 0 on the UD3, so this is always 0.` :
+                    `${variableLabel(value.value)} is used as it is.`;
         return <div className={'tt-vi-variable-row'}>
             <select
                 className={'form-select form-select-sm'}
@@ -188,7 +198,7 @@ function ValueField(props: {label: string, help: string, value: ConstantOrValue,
             </select>
             {kind === 'helper' && <span className={'tt-seg tt-vi-mode'} role={'group'} aria-label={'How it is used'}>
                 <Hint hint={'The helper value is used exactly as it is: a helper value of 1.5 gives ' +
-                    formatDisplay(info, 1.5) + ' here'}>
+                    helperExample + ' here.' + helperScaleNote}>
                     <button type={'button'} disabled={props.readOnly} aria-pressed={direct}
                         className={'tt-seg-btn' + (direct ? ' tt-seg-btn-on' : '')}
                         onClick={() => setMode(false)}>As it is</button>
@@ -200,11 +210,7 @@ function ValueField(props: {label: string, help: string, value: ConstantOrValue,
                         onClick={() => setMode(true)}>0…1 to a range</button>
                 </Hint>
             </span>}
-            {direct ? <div className={'tt-note'}>
-                {kind === 'helper' ?
-                    `${variableLabel(value.value)} is used as it is: 1.5 there gives ${formatDisplay(info, 1.5)} here.` :
-                    `${variableLabel(value.value)} is used as it is (in its own units).`}
-            </div> : <>
+            {direct ? <div className={'tt-note'}>{directNote}</div> : <>
                 <Hint hint={'Range start and end are whole numbers from -2048 to 2047 (firmware limit)'}>
                     <span className={'tt-vi-range'}>
                         <NumberField label={'Range start'} value={value.rangeStart} step={1} disabled={props.readOnly}
@@ -315,7 +321,8 @@ function ModulationFields(props: {block: Block, update: (patch: Partial<Block>) 
                     readOnly={props.readOnly} onChange={(offset) => set({...m, offset})}/>
                 <ValueField
                     label={'Speed (steps per period)'}
-                    help={'One full swing takes 510 steps. Resulting rate: ' + sineFrequencyText(m, block.periodMS)}
+                    help={'One full swing takes about 510 steps (rounded up to whole periods). Resulting rate: ' +
+                        sineFrequencyText(m, block.periodMS)}
                     value={m.timeIncrement}
                     info={{...UNITLESS, decimals: 0, unit: ''}}
                     scale={getConstantScale(AmbiguousValue.param3, m.type)}

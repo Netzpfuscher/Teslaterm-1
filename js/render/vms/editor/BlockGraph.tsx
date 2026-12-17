@@ -2,12 +2,12 @@ import React, {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {BLOCK_HEIGHT, BLOCK_WIDTH} from "../../../common/vms/VMSLayout";
 import {Block, BlockId, BlockMap, OUTPUTS} from "../../../common/vms/VMS";
 import {
+    blockValueText,
     describeBlock,
     DIRECTION_SYMBOL,
     MODULATION_INFO,
     targetInfo,
     thresholdDirection,
-    valueText,
 } from "../../../common/vms/VMSUnits";
 import {BlockRole} from "../../../common/vms/VMSValidation";
 import {Icon} from "../../TTWidgets";
@@ -496,7 +496,7 @@ export function BlockGraph(props: BlockGraphProps) {
                                 <div className={'tt-vb-line tt-vb-target'}>
                                     <span className={'tt-vb-target-name'}>{info.name}</span>
                                     <span className={'tt-vb-dir'}>{direction}</span>
-                                    <span>{valueText(block.targetFactor, info)}</span>
+                                    <span>{blockValueText(block.modulation, block.targetFactor, info)}</span>
                                 </div>
                                 {block.persistent && <span className={'tt-vb-tag tt-vb-tag-hold'}>
                                     <Icon name={'pause-fill'}/>SUSTAIN

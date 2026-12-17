@@ -59,10 +59,18 @@ function FrequencyCell(props: {options: MapOptions, update: (patch: Partial<MapO
                 <option value={'fixed'}>Fixed</option>
             </select>
         </Hint>
-        {freq.type === 'offset' && mode === 'offset' && <NumberField label={'Semitones'} value={freq.midiNotes}
-            unit={'st'} onCommit={(v) => props.update({noteFrequency: {midiNotes: Math.round(v), type: 'offset'}})}/>}
-        {freq.type === 'fixed' && <NumberField label={'Frequency in Hz'} value={freq.frequencyHz} unit={'Hz'} min={0}
-            onCommit={(v) => props.update({noteFrequency: {frequencyHz: v, type: 'fixed'}})}/>}
+        {freq.type === 'offset' && mode === 'offset' && <Hint hint={'Shifts every note by this many semitones (12 = ' +
+            'one octave up). The shifted note must stay within the MIDI notes 1–123, else it is silent.'}>
+            <span><NumberField label={'Semitones'} value={freq.midiNotes} unit={'st'}
+                onCommit={(v) => props.update({noteFrequency: {midiNotes: Math.round(v), type: 'offset'}})}/></span>
+        </Hint>}
+        {freq.type === 'fixed' && <Hint hint={'Fixed frequency in whole Hz, 1 to 10000 (the UD3 plays nothing above ' +
+            '10 kHz)'}>
+            <span><NumberField label={'Frequency in Hz'} value={freq.frequencyHz} unit={'Hz'} min={1} max={10000}
+                onCommit={(v) => props.update({noteFrequency: {
+                    frequencyHz: Math.max(1, Math.min(10000, Math.round(v))), type: 'fixed',
+                }})}/></span>
+        </Hint>}
     </span>;
 }
 
@@ -95,7 +103,8 @@ export function RangeList(props: RangeListProps) {
                 <span>From</span>
                 <span>To</span>
                 <span>Frequency</span>
-                <Hint hint={'Ontime scaler: the volume of notes in this range, in % of the note volume'}>
+                <Hint hint={'Volume of notes in this range: 100 % = full. Multiplied by MIDI volume and velocity (if ' +
+                    'Volume is ticked) and by the pan (if Stereo is ticked).'}>
                     <span>Volume</span>
                 </Hint>
                 <span>Options</span>

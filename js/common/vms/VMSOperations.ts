@@ -119,18 +119,19 @@ export function addConnection(blocks: Block[], blockA: BlockId, connA: BlockIO, 
 export function makeInitialModulation(type: ModulationType, existing: Modulation): Modulation {
     if (type === existing.type) { return existing; }
     const constant = (v: number): ConstantOrValue => ({type: 'constant', value: v});
-    // TODO double check all of these
     switch (type) {
         case ModulationType.step:
             return {type};
         case ModulationType.exp:
             return {type, growthFactor: constant(1.1)};
         case ModulationType.exp_inverse:
-            return {type, growthFactor: constant(1.1)};
+            // Above 1 the firmware jumps straight to the target (VMS.c, VMS_EXP_INV)
+            return {type, growthFactor: constant(0.9)};
         case ModulationType.linear:
-            return {type, slope: constant(1)};
+            return {type, slope: constant(0.05)};
         case ModulationType.sine:
-            return {type, scale: constant(1), offset: constant(0), timeIncrement: constant(1)};
+            // ±5 % around 100 % (a centre of 0 would leave the value at 0 for half of every swing)
+            return {type, scale: constant(0.05), offset: constant(1), timeIncrement: constant(20)};
     }
 }
 
@@ -167,7 +168,7 @@ export function cleanVMSConfig(programs: FullVMSData) {
     return newPrograms;
 }
 
-/** The UD3 can't run blocks much faster than this reasonably (VMS_run is called every few ms) */
+/** Teslaterm keeps block periods at this or more (the UD3's VMS task calls VMS_run every 1 ms) */
 export const MIN_PERIOD_MS = 5;
 
 /**
