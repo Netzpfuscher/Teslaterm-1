@@ -118,13 +118,16 @@ const SOURCES: {[value: number]: SourceInfo} = {
     [KnownValue.HyperVoice_Count]: factorSource('HyperVoice count now', '1'),
     [KnownValue.HyperVoice_Phase]: factorSource('HyperVoice phase now', '360°'),
     [KnownValue.HyperVoice_Volume]: factorSource('HyperVoice volume now', '100 %'),
+    // The values blocks change read as their factor now (the same as otFactor, volumeFactor, freqFactor)
+    [KnownValue.onTime]: factorSource('Ontime (%)', '100 %'),
+    [KnownValue.volume]: factorSource('Volume (%)', '100 %'),
+    [KnownValue.frequency]: factorSource('Frequency factor', '×1'),
+    [KnownValue.noise]: factorSource('Noise (%)', '100 %'),
+    // max ontime × the coil's min duty offset (%): the shortest pulse the UD3 sends
+    [KnownValue.minOnTime]: {exampleRaw: 40, exampleText: '40 µs', name: 'Coil min ontime (µs)'},
+    // The UD3 has no portamento
+    [KnownValue.pTime]: {...ALWAYS_ZERO, name: 'Portamento time (always 0 on the UD3)'},
 };
-// No case in VMSW_getKnownValue (or always 0 there): reading them gives 0
-for (const [value, name] of [[KnownValue.minOnTime, 'Min ontime'], [KnownValue.pTime, 'Portamento time'],
-    [KnownValue.onTime, 'Ontime'], [KnownValue.frequency, 'Frequency'], [KnownValue.noise, 'Noise'],
-    [KnownValue.volume, 'Volume']] as Array<[KnownValue, string]>) {
-    SOURCES[value] = {...ALWAYS_ZERO, name: `${name} (always 0 on the UD3)`};
-}
 
 /** Name of a value used as a variable (helper values, MIDI CCs, values of the note) */
 export function sourceName(value: KnownValue): string {

@@ -361,17 +361,6 @@ export function validateProgram(program: Program): Issue[] {
             } else if (role === 'unconnected') {
                 issues.push({...where, level: 'warning', message: `Block #${block.uid} is not connected and never runs`});
             }
-            const growth = block.modulation.type === ModulationType.exp ? block.modulation.growthFactor : undefined;
-            if (growth?.type === 'constant' && growth.value > 1 && growth.value < 5) {
-                // VMS.c, VMS_EXP: with a factor below 5, values below 5000 (0.5 %) are set to 0
-                issues.push({
-                    ...where,
-                    level: 'warning',
-                    message: `Block #${block.uid} rises exponentially with a factor below 5: if the value starts below ` +
-                        '0.5 % (like the volume at note start), the UD3 keeps setting it back to 0 and it never ' +
-                        'rises. Use a linear block or a jump first.',
-                });
-            }
             if (block.modulation.type === ModulationType.sine && block.outputBlocks.length > 0 && !block.persistent) {
                 issues.push({
                     ...where,

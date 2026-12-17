@@ -173,7 +173,7 @@ function ValueField(props: {label: string, help: string, value: ConstantOrValue,
             source && source.exampleRaw !== 0 ?
                 `${variableLabel(value.value)} is used as it is: ${source.exampleText} gives ` +
                 `${formatDisplay(info, source.exampleRaw / scale)} here.` :
-                source ? `${variableLabel(value.value)} reads 0 on the UD3, so this is always 0.` :
+                source ? `${variableLabel(value.value)} is always 0 (the UD3 has no portamento).` :
                     `${variableLabel(value.value)} is used as it is.`;
         return <div className={'tt-vi-variable-row'}>
             <select

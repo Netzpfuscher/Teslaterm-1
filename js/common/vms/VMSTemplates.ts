@@ -71,7 +71,7 @@ export const TEMPLATES: Template[] = [
     },
     {
         help: 'Volume rises, falls to a sustain level and fades out after the key is released',
-        // A linear attack: an exponential one can't start from 0 % (the UD3 snaps values below 0.5 % back to 0)
+        // A linear attack
         make: (id, x, y) => [
             block(id, x, y, KnownValue.volume, {slope: constant(0.05), type: ModulationType.linear}, 1, 2,
                 {offBlock: id + 3, outputBlocks: [id + 1]}),
