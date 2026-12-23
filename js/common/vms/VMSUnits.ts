@@ -63,9 +63,9 @@ const TARGETS: {[value: number]: UnitInfo} = {
     [KnownValue.portamento]: {
         ...percent('Portamento (glide)', 'Where the pitch is between the previous note and this one: 100 % = the ' +
             'previous note\'s pitch, 0 % = this note\'s pitch. A block that falls from 100 % to 0 % glides into the ' +
-            'note (e.g. Linear with the step "from Glide speed", which follows MIDI CC 5). Only works in note ranges ' +
+            'note (e.g. Linear with a period of 10 ms and the step "from Glide speed", which follows MIDI CC 5). Only works in note ranges ' +
             'with "Glide" ticked. Without such a block the UD3 glides by itself.'),
-        // Glide steps per ms are small (CC 5 = 64 with the default max glide time of 300 ms: -0.66 % per ms)
+        // Glide steps can be small (CC 5 = 127 with a max glide time of 2000 ms: -0.5 % per 10 ms)
         decimals: 3,
     },
     [KnownValue.HyperVoice_Count]: {
@@ -136,12 +136,12 @@ const SOURCES: {[value: number]: SourceInfo} = {
     // Legacy value, never set by the UD3 (portamento uses the values below)
     [KnownValue.pTime]: {...ALWAYS_ZERO, name: 'Old portamento time (unused, always 0)'},
     [KnownValue.portamento]: factorSource('Glide now (%)', '100 % (the previous note\'s pitch)'),
-    // -1,000,000 / glide time in ms; the glide time is CC 5 × porta_max / 127 ms (porta_max: the coil's max glide time,
+    // Change per 10 ms (the period of the UD3's own glide block): -10,000,000 / glide time in ms; the glide time is CC 5 × porta_max / 127 ms (porta_max: the coil's max glide time,
     // a UD3 setting, 300 ms unless changed)
     [KnownValue.portamentoSpeed]: {
-        exampleRaw: -6622,
-        exampleText: '-6622 per ms (CC 5 = 64: a 151 ms glide with the default max glide time of 300 ms)',
-        name: 'Glide speed (per ms, from CC 5)',
+        exampleRaw: -66225,
+        exampleText: '-66225 per 10 ms (CC 5 = 64: a 151 ms glide with the default max glide time of 300 ms)',
+        name: 'Glide speed (per 10 ms, from CC 5)',
     },
 };
 
