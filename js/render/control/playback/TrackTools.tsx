@@ -3,7 +3,8 @@ import {IPC_CONSTANTS_TO_MAIN} from "../../../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER} from "../../../common/IPCConstantsToRenderer";
 import {MidiEditRequest, MidiEditState} from "../../../common/MidiEditTypes";
 import {glideChangeAt, programChangeAt} from "../../../common/SongTimeline";
-import {formatGlide, GLIDE_CC_MAX} from "../../../common/Glide";
+import {formatGlide, GLIDE_CC_MAX, glideMaxOrDefault} from "../../../common/Glide";
+import {CoilInfo, coilName} from "../CoilModel";
 import {processIPC} from "../../ipc/IPCProvider";
 import {Hint, Icon} from "../../TTWidgets";
 import {actions} from "../Actions";
@@ -125,8 +126,13 @@ const GLIDE_ECHO_MS = 600;
  * at the play position (only while stopped), else the track's glide time at the start (sent to the coils at once,
  * saved with the song). It follows the song: during playback and after a jump it shows the glide time in effect there.
  */
-function GlideFader(props: {model: ScreenModel, channel: number, startGlide: number}) {
+function GlideFader(props: {model: ScreenModel, channel: number, startGlide: number, coils: CoilInfo[]}) {
     const {model, channel} = props;
+    // The times are those of the first coil the track plays on whose UD3 has portamento (each UD3 has its own max
+    // glide time, porta_max)
+    const first = props.coils.find((c) => c.glideMax !== null) ?? props.coils[0];
+    const maxMs = glideMaxOrDefault(first?.glideMax);
+    const format = (cc: number) => formatGlide(cc, maxMs);
     const stopped = !isPlaying(model.media) && !isPaused(model.media);
     const change = glideChangeAt(model.timeline, channel, positionNow(model.media) ?? 0);
     const changes = model.timeline?.glides?.[channel]?.length ?? 0;
@@ -144,9 +150,18 @@ function GlideFader(props: {model: ScreenModel, channel: number, startGlide: num
         }
         setMoved({at: Date.now(), value: cc});
     };
+    // Other coils of the track with another max glide time, and coils whose UD3 has no portamento
+    const others = props.coils
+        .filter((c) => c !== first && c.glideMax !== null && glideMaxOrDefault(c.glideMax) !== maxMs)
+        .map((c) => `${coilName(c)} ${formatGlide(value, glideMaxOrDefault(c.glideMax))}`);
+    const without = props.coils.filter((c) => c.glideMax === null).map(coilName);
     const hint = <>
         How long each note slides from the previous note's pitch on this track (portamento, MIDI CC 5): from Off up to
-        1 s. Only VMS note ranges with "Glide" ticked glide; a UD3 without portamento ignores it.{' '}
+        the coil's max glide time ({maxMs} ms{first ? ` on ${coilName(first)}` : ''}; 300 ms unless changed in the UD3
+        settings, "Max glide time"). Only VMS note ranges with "Glide" ticked glide.{' '}
+        {others.length > 0 && `The track also plays on coils with another max glide time; there this setting is: ` +
+            `${others.join(', ')}. `}
+        {without.length > 0 && `${without.join(', ')}: the UD3 firmware has no portamento (no glide there). `}
         {changes === 0 ? 'Sent to the coils at once and saved with the song.' :
             `The file changes the glide time ${changes} time${changes === 1 ? '' : 's'} during the song: the fader ` +
             'shows the one in effect at the play position and changes ' + (change ? `the change at ` +
@@ -161,7 +176,7 @@ function GlideFader(props: {model: ScreenModel, channel: number, startGlide: num
             min={0}
             max={GLIDE_CC_MAX}
             defaultValue={0}
-            format={formatGlide}
+            format={format}
             disabled={!!change && !stopped}
             onChange={pick}
         />
@@ -173,6 +188,8 @@ export function TrackToolsMenu(props: {model: ScreenModel, at: TrackMenuPosition
     currentProgram: number | undefined, close: () => any,
     // The track's glide time at the start of the song (CC 5 value)
     startGlide: number,
+    // The coils the track plays on (their max glide times); the first one's times are shown
+    glideCoils: CoilInfo[],
     // Opens drawing the pan on the track's lane
     onDrawPan?: () => any}) {
     const {model, at} = props;
@@ -266,7 +283,7 @@ export function TrackToolsMenu(props: {model: ScreenModel, at: TrackMenuPosition
             off: !sustainOff}, true, 'The sustain pedal (CC 64) of this track is not sent to the coils. Saved with ' +
             'the song like the other settings.')}
         <div className={'dropdown-divider'}/>
-        <GlideFader model={model} channel={at.channel} startGlide={props.startGlide}/>
+        <GlideFader model={model} channel={at.channel} startGlide={props.startGlide} coils={props.glideCoils}/>
         <div className={'dropdown-divider'}/>
         {header('Pan')}
         {item((panArmed ? '✓ ' : '') + 'Record pan while playing', {channel: at.channel, kind: 'panRecord',

@@ -1,3 +1,5 @@
+import {GLIDE_MAX_OPTION} from "../../common/Glide";
+import {glideMaxSet} from "../connection/GlideMax";
 import {CoilID} from "../../common/constants";
 import {
     getToMainIPCPerCoil,
@@ -62,6 +64,8 @@ export class CommandIPC {
                 await commands.setParam(key, value);
                 if (key === 'max_tr_duty') {
                     ipcs.sliders(coil).setMaxDutyPercent(Number.parseFloat(value));
+                } else if (key === GLIDE_MAX_OPTION) {
+                    glideMaxSet(coil, value);
                 }
             }
         });

@@ -1,4 +1,7 @@
-import {compareSettingNames, OTHER_SETTINGS_TITLE, settingGroupIndex, UD3_SETTING_GROUPS} from "../../common/UD3SettingGroups";
+import {
+    compareSettingNames, OTHER_SETTINGS_TITLE, settingGroupIndex, UD3_SETTING_GROUPS, UD3_SETTING_LABELS,
+} from "../../common/UD3SettingGroups";
+import {Hint} from "../TTWidgets";
 import React from "react";
 import {Button, Form, Tab, Tabs} from "react-bootstrap";
 import {CoilID} from "../../common/constants";
@@ -152,7 +155,8 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
         const matches = this.state.current
             .map((option, index) => ({option, index}))
             .filter(({option}) =>
-                option.name.toLowerCase().includes(needle) || option.help.toLowerCase().includes(needle),
+                option.name.toLowerCase().includes(needle) || option.help.toLowerCase().includes(needle) ||
+                (UD3_SETTING_LABELS[option.name]?.label.toLowerCase().includes(needle) ?? false),
             );
         return <div className={'tt-settings-search-results'}>
             <div className={'tt-settings-section-heading'}>
@@ -174,11 +178,17 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
         const original = this.props.original[option.index];
         const changed = original !== undefined && option.option.current !== original.current;
         const tooLow = belowMinimum(option.option.name, option.option.current);
+        // A plain name with a hover hint, the UD3's name next to it
+        const info = UD3_SETTING_LABELS[option.option.name];
         return <div className={'tt-setting-card' + (changed ? ' tt-setting-card-changed' : '')} key={option.index}>
             <div className={'tt-setting-card-header'}>
-                <label className={'tt-setting-name'} htmlFor={'tt-setting-' + option.index}>
+                {info ? <Hint hint={info.hint} className={'tt-setting-label-hint'}>
+                    <label className={'tt-setting-name'} htmlFor={'tt-setting-' + option.index}>
+                        {info.label} <span className={'tt-setting-raw-name'}>{option.option.name}</span>
+                    </label>
+                </Hint> : <label className={'tt-setting-name'} htmlFor={'tt-setting-' + option.index}>
                     {option.option.name}
-                </label>
+                </label>}
                 {changed && <span className={'tt-setting-modified'}>Changed</span>}
             </div>
             <Form.Control
@@ -192,7 +202,7 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
             <div className={'tt-setting-help'}>{option.option.help}</div>
             {option.option.type !== UD3ConfigType.TYPE_STRING &&
                 <div className={'tt-setting-range'}>
-                    Range {option.option.min ?? '—'} … {option.option.max ?? '—'}
+                    Range {option.option.min ?? '—'} … {option.option.max ?? '—'}{info?.unit ? ` ${info.unit}` : ''}
                 </div>}
         </div>;
     }

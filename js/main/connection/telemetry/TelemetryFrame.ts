@@ -5,6 +5,7 @@ import {bytes_to_signed, convertBufferToString, Endianness, from_32_bit_bytes} f
 import {ipcs} from "../../ipc/IPCProvider";
 import {getCoilCommands} from "../connection";
 import {addAlarm} from "./Alarms";
+import {glideMaxFromConfig} from "../GlideMax";
 import {updateStateFromTelemetry} from "./UD3State";
 
 export type UD3ConfigConsumer = (cfg: UD3ConfigOption[]) => any;
@@ -234,6 +235,8 @@ export function sendTelemetryFrame(frame: TelemetryFrame, coil: CoilID, initiali
                 const consumers = configRequests.get(coil)?.consumers || [];
                 partialConfigs.delete(coil);
                 configRequests.delete(coil);
+                // The coil's max glide time (track glide fader, X-Touch)
+                glideMaxFromConfig(coil, config);
                 for (const request of consumers) {
                     request(config);
                 }

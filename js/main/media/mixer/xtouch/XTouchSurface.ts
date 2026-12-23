@@ -13,6 +13,7 @@ import {
 import {PAN_CENTRE} from "../../../midi/MidiMessages";
 import {changeTrackGlide} from "../../../midi/MidiEdits";
 import {formatGlide, GLIDE_CC_MAX} from "../../../../common/Glide";
+import {glideMaxForTrack} from "../../../connection/GlideMax";
 import {getUIConfig} from "../../../UIConfigHandler";
 import {media_state} from "../../media_player";
 import {coilLevel, trackLevel} from "../LevelMeters";
@@ -382,7 +383,7 @@ export class XTouchSurface {
             content.ring = program !== undefined ? [RingMode.dot, 1 + (program % 11), false] : [RingMode.dot, 0, false];
         } else if (this.mode() === 'glide') {
             const glide = this.glideOf(channel);
-            content.bottom = flash ?? formatGlide(glide);
+            content.bottom = flash ?? formatGlide(glide, this.glideMaxFor(channel));
             content.ring = [RingMode.fill, Math.round(glide / GLIDE_CC_MAX * 11), false];
         }
         return content;
@@ -1199,6 +1200,12 @@ export class XTouchSurface {
     }
 
     /** Like the glide fader in the track menu: the file's glide change at the play position, else the start value */
+    /** The coil whose max glide time the strip shows: the bank's coil (tracks of one coil), else the track's first */
+    private glideMaxFor(channel: number) {
+        const bank = this.currentBank();
+        return glideMaxForTrack(channel, bank.kind === 'coilChannels' ? bank.coil : undefined);
+    }
+
     private turnGlide(strip: number, channel: number, value: number) {
         const refused = changeTrackGlide(channel, value);
         if (refused) {
@@ -1207,7 +1214,7 @@ export class XTouchSurface {
             return;
         }
         this.glideTurns.set(channel, {at: Date.now(), value});
-        this.flash(strip, formatGlide(value));
+        this.flash(strip, formatGlide(value, this.glideMaxFor(channel)));
     }
 
     /** Scrub toggles scrub mode when let go; held, the jog wheel zooms instead (then letting go changes nothing) */

@@ -2094,6 +2094,14 @@ body {
     white-space: nowrap;
 }
 
+/* A setting with a plain name (UD3_SETTING_LABELS): the UD3's own name after it */
+.tt-setting-label-hint { min-width: 0; overflow: hidden; }
+.tt-setting-raw-name {
+    color: var(--tt-muted);
+    font-family: var(--tt-font-mono);
+    font-weight: 400;
+}
+
 .tt-setting-modified {
     flex: 0 0 auto;
     color: var(--tt-warn);

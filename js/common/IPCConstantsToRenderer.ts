@@ -131,6 +131,9 @@ export function getToRenderIPCPerCoil(coil: CoilID) {
         udName: makeCoilKey<string>('ud-name'),
         // The coil's stereo placement as its UD3 plays it; null: the UD3 has no stereo settings (every pan at full volume)
         stereo: makeCoilKey<StereoSettings | null>('coil-stereo'),
+        // The coil's max glide time (UD3 setting porta_max, ms: the glide time at MIDI CC 5 = 127); null: the UD3 has
+        // no such setting
+        glideMax: makeCoilKey<number | null>('coil-glide-max'),
         udState: makeCoilKey<UD3State>('menu-ud3-state'),
         updateConnectionState: makeCoilKey<ConnectionStatus>('update-connection-state'),
     };

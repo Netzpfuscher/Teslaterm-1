@@ -1,3 +1,4 @@
+import {sendGlideMaxSync} from "../connection/GlideMax";
 import {CoilID} from "../../common/constants";
 import {getToMainIPCPerCoil, IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {
@@ -28,6 +29,7 @@ export function sendCoilSync(coil: CoilID) {
     ipcs.scope(coil).sendConfig();
     ipcs.meters(coil).sendConfig();
     ipcs.sliders(coil).sendSliderSync();
+    sendGlideMaxSync(coil);
 }
 
 export class ByCoilMiscIPC {

@@ -33,12 +33,29 @@ export const UD3_SETTING_GROUPS: SettingGroup[] = [
         prefixes: ['ip_'],
         title: 'Comms',
     },
-    {names: ['synth', 'synth_filter', 'vol_mod'], prefixes: ['comp_', 'stereo_', 'sid_'], title: 'Synth / audio'},
+    {
+        names: ['synth', 'synth_filter', 'vol_mod'],
+        prefixes: ['comp_', 'stereo_', 'sid_', 'porta_'],
+        title: 'Synth / audio',
+    },
     {names: ['hw_rev', 'pca9685', 'hwGauge_cfg', 'ivo_led', 'ena_ext_int', 'qcw_coil'], title: 'Hardware / I/O'},
     {names: ['prim_rms_tau'], prefixes: ['tele_'], title: 'Telemetry'},
 ];
 
 export const OTHER_SETTINGS_TITLE = 'Others';
+
+/**
+ * Plain names for some settings in the settings dialog (the UD3's own name stays visible next to it), with a unit and
+ * a hover hint for beginners. Settings a UD3 doesn't have aren't shown at all.
+ */
+export const UD3_SETTING_LABELS: {[name: string]: {label: string, unit?: string, hint: string}} = {
+    porta_max: {
+        hint: 'How long a glide (portamento) takes when a track\'s glide time is at the maximum (MIDI CC 5 = 127). ' +
+            'Only for VMS note ranges with Glide ticked.',
+        label: 'Max glide time',
+        unit: 'ms',
+    },
+};
 
 /** Index of the group a setting belongs to; UD3_SETTING_GROUPS.length for "Others" */
 export function settingGroupIndex(name: string) {

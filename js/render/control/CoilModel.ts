@@ -32,6 +32,9 @@ export interface CoilInfo {
     meters: MeterValue[];
     // Stereo placement as the UD3 plays it; null: the UD3 has no stereo settings; undefined: not known yet
     stereo?: StereoSettings | null;
+    // Max glide time in ms (UD3 setting porta_max: the glide at MIDI CC 5 = 127); null: the UD3 has no such setting
+    // (no portamento); undefined: not known yet
+    glideMax?: number | null;
 }
 
 /** UI-only state of a coil that the UD3 doesn't know about */
@@ -256,6 +259,10 @@ export function useCoilInfos(coilIDs: CoilID[]): CoilInfo[] {
     useIPCListeners<CoilID, StereoSettings | null>(coilIDs, (coil) => ({
         channel: getToRenderIPCPerCoil(coil).stereo,
         listener: (stereo) => updateCoil(setCoils, coil, index(coil), () => ({stereo})),
+    }));
+    useIPCListeners<CoilID, number | null>(coilIDs, (coil) => ({
+        channel: getToRenderIPCPerCoil(coil).glideMax,
+        listener: (glideMax) => updateCoil(setCoils, coil, index(coil), () => ({glideMax})),
     }));
     useIPCListeners<CoilID, ISliderState>(coilIDs, (coil) => ({
         channel: getToRenderIPCPerCoil(coil).sliders.syncSettings,
