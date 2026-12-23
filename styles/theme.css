@@ -2117,6 +2117,22 @@ body {
     font-size: 12px;
 }
 
+/* A 0/1 setting shown as a switch, as tall as the number fields */
+.tt-setting-card .tt-setting-switch {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    margin: 0;
+    padding-left: 0;
+    font-size: 12px;
+}
+
+.tt-setting-card .tt-setting-switch .form-check-input {
+    margin: 0;
+    float: none;
+}
+
 .tt-setting-help {
     margin-top: 5px;
     color: var(--tt-muted);

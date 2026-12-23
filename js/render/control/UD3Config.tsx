@@ -180,6 +180,9 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
         const tooLow = belowMinimum(option.option.name, option.option.current);
         // A plain name with a hover hint, the UD3's name next to it
         const info = UD3_SETTING_LABELS[option.option.name];
+        // A 0/1 setting as a switch (only if the UD3's range really is 0..1)
+        const asSwitch = info?.kind === 'switch' && Number(option.option.min) === 0 && Number(option.option.max) === 1;
+        const on = Number.parseFloat(option.option.current) !== 0;
         return <div className={'tt-setting-card' + (changed ? ' tt-setting-card-changed' : '')} key={option.index}>
             <div className={'tt-setting-card-header'}>
                 {info ? <Hint hint={info.hint} className={'tt-setting-label-hint'}>
@@ -191,16 +194,25 @@ export class UD3Config extends TTComponent<UD3ConfigProps, UD3ConfigState> {
                 </label>}
                 {changed && <span className={'tt-setting-modified'}>Changed</span>}
             </div>
-            <Form.Control
+            {asSwitch ? <Form.Check
+                id={'tt-setting-' + option.index}
+                type={'switch'}
+                className={'tt-setting-switch'}
+                label={on ? 'On' : 'Off'}
+                checked={on}
+                onChange={(ev: React.ChangeEvent<HTMLInputElement>) =>
+                    this.updateOption(option.index, ev.target.checked ? '1' : '0')}
+            /> : <Form.Control
                 id={'tt-setting-' + option.index}
                 type={UD3Config.getTypeFor(option.option.type)}
                 value={option.option.current}
                 isInvalid={!!tooLow}
                 onChange={(ev: React.ChangeEvent<HTMLInputElement>) => this.updateOption(option.index, ev.target.value)}
-            />
+            />}
             {tooLow && <div className={'tt-setting-error'}>{tooLow}</div>}
             <div className={'tt-setting-help'}>{option.option.help}</div>
-            {option.option.type !== UD3ConfigType.TYPE_STRING &&
+            {asSwitch && <div className={'tt-setting-range'}>Off = 0, On = 1</div>}
+            {option.option.type !== UD3ConfigType.TYPE_STRING && !asSwitch &&
                 <div className={'tt-setting-range'}>
                     Range {option.option.min ?? '—'} … {option.option.max ?? '—'}{info?.unit ? ` ${info.unit}` : ''}
                 </div>}

@@ -158,7 +158,8 @@ function GlideFader(props: {model: ScreenModel, channel: number, startGlide: num
     const hint = <>
         How long each note slides from the previous note's pitch on this track (portamento, MIDI CC 5): from Off up to
         the coil's max glide time ({maxMs} ms{first ? ` on ${coilName(first)}` : ''}; 300 ms unless changed in the UD3
-        settings, "Max glide time"). Only VMS note ranges with "Glide" ticked glide.{' '}
+        settings, "Max glide time"). Only VMS note ranges with "Glide" ticked glide. With "Glide only connected notes" on in
+        the UD3 settings, only notes that follow the previous one closely glide.{' '}
         {others.length > 0 && `The track also plays on coils with another max glide time; there this setting is: ` +
             `${others.join(', ')}. `}
         {without.length > 0 && `${without.join(', ')}: the UD3 firmware has no portamento (no glide there). `}
