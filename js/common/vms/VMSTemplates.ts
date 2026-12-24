@@ -70,6 +70,12 @@ export const TEMPLATES: Template[] = [
         name: 'Empty block',
     },
     {
+        help: 'Waits 100 ms, then starts the blocks connected to it. Changes nothing itself: put it in front of a ' +
+            'block to start that one later',
+        make: (id, x, y) => [block(id, x, y, KnownValue.volume, {type: ModulationType.delay}, 0, 100)],
+        name: 'Delay',
+    },
+    {
         help: 'Volume rises, falls to a sustain level and fades out after the key is released',
         // A linear attack
         make: (id, x, y) => [

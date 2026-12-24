@@ -138,6 +138,9 @@ function parseBlock(data: Buffer): Block | undefined {
         case ModulationType.step:
             modulation = {type: ModulationType.step};
             break;
+        case ModulationType.delay:
+            modulation = {type: ModulationType.delay};
+            break;
         default:
             throw new Error(`Unknown VMS modulation type ${modulationType}`);
     }

@@ -7,6 +7,7 @@ import {
     RANGE_SCALE_FACTORS,
     RangeScale,
 } from "./VMS";
+import {changesValue} from "./VMSDelays";
 import {isMidiCC} from "./VMSUnits";
 
 /*
@@ -97,7 +98,8 @@ function mapVariables(block: Block, f: (v: VariableRef) => VariableRef): Block {
             modulation[key] = convert(modulation[key]);
         }
     }
-    return {...block, modulation, targetFactor: convert(block.targetFactor)};
+    // A Delay's target value is not used (and sent as 0)
+    return {...block, modulation, targetFactor: changesValue(block) ? convert(block.targetFactor) : block.targetFactor};
 }
 
 /**
@@ -144,7 +146,7 @@ const PORTAMENTO_VALUES = [KnownValue.portamento, KnownValue.portamentoSpeed, Kn
 export function programsUsingPortamento(programs: FullVMSData): number[] {
     return programs.map((program, index) => {
         const uses = program.maps.some((map) => map.options.enablePortamento || map.blocks.some((block) => {
-            let found = block.target === KnownValue.portamento;
+            let found = changesValue(block) && block.target === KnownValue.portamento;
             mapVariables(block, (v) => {
                 found ||= PORTAMENTO_VALUES.includes(v.value);
                 return v;

@@ -29,7 +29,13 @@ export const VMS_JSON_SUFFIX = '.vms.json';
  */
 export const TCF_SUFFIX = '.tcf';
 const TCF_TYPE = 'tesla-config-file';
-const TCF_VERSION = 1;
+/*
+ * 2 (December 2026): a Jump sets its value at once, waiting is done by Delay blocks (UD3 firmware with
+ * vms_delay_block). Version 1 .tcf files, .vms.json and .mcf files come from the time when a Jump first waited its
+ * period: loading them turns those waits into Delay blocks (VMSDelays.convertOldJumps).
+ */
+const TCF_VERSION = 2;
+const TCF_VERSION_INSTANT_JUMPS = 2;
 
 /** Extensions Teslaterm can open as VMS presets */
 export const VMS_OPEN_SUFFIXES = [TCF_SUFFIX, VMS_JSON_SUFFIX, VMS_LEGACY_SUFFIX];
@@ -46,18 +52,24 @@ export function vmsBaseName(fileName: string) {
     return suffix ? base.substring(0, base.length - suffix.length) : base;
 }
 
-export function loadVMSFromFile(fileName: string, fileContent: string): [string, FullVMSData] {
+/**
+ * The presets of a file: [name without extension, programs, whether its Jumps first wait their period (saved before
+ * the Delay block existed; the caller converts them with VMSDelays.convertOldJumps)]
+ */
+export function loadVMSFromFile(fileName: string, fileContent: string): [string, FullVMSData, boolean] {
     const lower = fileName.toLowerCase();
     let programs: FullVMSData | undefined;
+    let oldJumps = true;
     if (lower.endsWith(TCF_SUFFIX)) {
         programs = tcfToVMS(fileContent);
+        oldJumps = !(JSON.parse(fileContent)?.version >= TCF_VERSION_INSTANT_JUMPS);
     } else if (lower.endsWith(VMS_JSON_SUFFIX)) {
         programs = jsonToVMS(fileContent);
     } else if (lower.endsWith(VMS_LEGACY_SUFFIX)) {
         programs = parseLegacyVMSFile(fileContent);
         programs?.forEach((p) => p.maps.forEach(applyLayout));
     }
-    return programs ? [vmsBaseName(fileName), programs] : undefined;
+    return programs ? [vmsBaseName(fileName), programs, oldJumps] : undefined;
 }
 
 export function tcfToVMS(fileContent: string): FullVMSData | undefined {
@@ -101,6 +113,7 @@ export function jsonToVMS(fileContent: string): FullVMSData {
         const type = ModulationType[modulation.type as string];
         switch (type) {
             case ModulationType.step:
+            case ModulationType.delay:
                 return {type};
             case ModulationType.exp:
             case ModulationType.exp_inverse:
@@ -150,6 +163,7 @@ export function vmsToJSON(vms: FullVMSData): object {
         const type = ModulationType[modulation.type];
         switch (modulation.type) {
             case ModulationType.step:
+            case ModulationType.delay:
                 return {type};
             case ModulationType.exp:
             case ModulationType.exp_inverse:

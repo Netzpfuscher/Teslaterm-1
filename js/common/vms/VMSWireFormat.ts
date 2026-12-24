@@ -86,6 +86,7 @@ function prepareHeaderBuffer() {
 function getModulationParms(modulation: Modulation) {
     switch (modulation.type) {
         case ModulationType.step:
+        case ModulationType.delay:
             return [];
         case ModulationType.exp:
         case ModulationType.exp_inverse:
@@ -121,7 +122,10 @@ function serializeBlock(block: Block) {
     buf.writeUint(block.offBehavior, 8);
     buf.writeUint(block.modulation.type, 8);
     buf.writeUint(block.target, 16);
-    buf.writeConstOrValue(block.targetFactor, AmbiguousValue.targetFactor, block.modulation.type);
+    // A Delay changes nothing: its target value is not used (sent as 0, so it takes no variable)
+    const targetFactor: ConstantOrValue = block.modulation.type === ModulationType.delay ?
+        {type: 'constant', value: 0} : block.targetFactor;
+    buf.writeConstOrValue(targetFactor, AmbiguousValue.targetFactor, block.modulation.type);
     const parameters = getModulationParms(block.modulation);
     while (parameters.length < 3) {
         parameters.push({type: 'constant', value: 0});
@@ -131,7 +135,7 @@ function serializeBlock(block: Block) {
     buf.writeConstOrValue(parameters[2], AmbiguousValue.param3, block.modulation.type);
     buf.writeUint32(block.periodMS);
     const persistentFlag = block.persistent ? 0x80000000 : 0;
-    buf.writeUint32((gatherBlockFlage(block.targetFactor, parameters) | persistentFlag) >>> 0);
+    buf.writeUint32((gatherBlockFlage(targetFactor, parameters) | persistentFlag) >>> 0);
     return buf.getBuffer();
 }
 

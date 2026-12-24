@@ -11,6 +11,7 @@ import {
     ModulationType,
     NoteOffBehavior, Program,
 } from "./VMS";
+import {INSTANT_JUMP_PERIOD_MS, isDelay, usesPeriod} from "./VMSDelays";
 
 export function findBlockIndex(blocks: Block[], block: BlockId) {
     return blocks.findIndex((b) => b.uid === block);
@@ -121,6 +122,7 @@ export function makeInitialModulation(type: ModulationType, existing: Modulation
     const constant = (v: number): ConstantOrValue => ({type: 'constant', value: v});
     switch (type) {
         case ModulationType.step:
+        case ModulationType.delay:
             return {type};
         case ModulationType.exp:
             return {type, growthFactor: constant(1.1)};
@@ -133,6 +135,38 @@ export function makeInitialModulation(type: ModulationType, existing: Modulation
             // ±5 % around 100 % (a centre of 0 would leave the value at 0 for half of every swing)
             return {type, scale: constant(0.05), offset: constant(1), timeIncrement: constant(20)};
     }
+}
+
+/** Time of a new Delay block */
+export const DEFAULT_DELAY_MS = 100;
+
+/**
+ * A block changed to another type, with a period that fits: a new Delay waits DEFAULT_DELAY_MS, a Jump that runs once
+ * gets INSTANT_JUMP_PERIOD_MS (its period isn't used), and a block whose period wasn't a rate before (a Delay's wait, a
+ * Jump's unused period) runs every MIN_PERIOD_MS.
+ */
+export function changeBlockType(block: Block, type: ModulationType): Partial<Block> {
+    if (type === block.modulation.type) {
+        return {};
+    }
+    const modulation = makeInitialModulation(type, block.modulation);
+    if (type === ModulationType.delay) {
+        // A Delay changes nothing: no target value (a variable left there would count as used)
+        return {modulation, periodMS: DEFAULT_DELAY_MS, persistent: false, targetFactor: {type: 'constant', value: 0}};
+    } else if (type === ModulationType.step && !block.persistent) {
+        return {modulation, periodMS: INSTANT_JUMP_PERIOD_MS};
+    } else if (isDelay(block) || !usesPeriod(block)) {
+        return {modulation, periodMS: MIN_PERIOD_MS};
+    }
+    return {modulation, periodMS: Math.max(MIN_PERIOD_MS, block.periodMS)};
+}
+
+/** Sustain on or off; a Jump's period only counts while it sustains (how often it sets its value again) */
+export function setSustain(block: Block, on: boolean): Partial<Block> {
+    if (block.modulation.type === ModulationType.step) {
+        return {periodMS: on ? Math.max(MIN_PERIOD_MS, block.periodMS) : INSTANT_JUMP_PERIOD_MS, persistent: on};
+    }
+    return {persistent: on};
 }
 
 function cleanVMSMap(map: BlockMap, firstBlock: BlockId): BlockId {
@@ -172,14 +206,15 @@ export function cleanVMSConfig(programs: FullVMSData) {
 export const MIN_PERIOD_MS = 5;
 
 /**
- * Blocks with a period below MIN_PERIOD_MS get MIN_PERIOD_MS, with their rate per period recalculated so the curve
+ * Blocks that run every period (not Delays and Jumps that run once: they run only once) with a period below
+ * MIN_PERIOD_MS get MIN_PERIOD_MS, with their rate per period recalculated so the curve
  * stays the same (exponential: factor^(new / old period), linear: slope × new / old, sine: speed × new / old).
  * Values taken from a variable can't be recalculated. Returns a description of each changed block.
  */
 export function enforceMinPeriod(programs: FullVMSData): string[] {
     const changes: string[] = [];
     programs.forEach((program) => program.maps.forEach((map) => map.blocks.forEach((block) => {
-        if (!(block.periodMS < MIN_PERIOD_MS)) {
+        if (!(block.periodMS < MIN_PERIOD_MS) || isDelay(block) || !usesPeriod(block)) {
             return;
         }
         const old = block.periodMS;
@@ -205,6 +240,7 @@ export function enforceMinPeriod(programs: FullVMSData): string[] {
                 m.timeIncrement = scale(m.timeIncrement, (t) => Math.max(1, Math.round(t * ratio)));
                 break;
             case ModulationType.step:
+            case ModulationType.delay:
                 break;
         }
         block.periodMS = MIN_PERIOD_MS;

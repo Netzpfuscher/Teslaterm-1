@@ -5,7 +5,7 @@ import {SynthType} from "../../common/MediaTypes";
 import {PreviewSyncState, TwinMessage} from "../../common/PreviewTypes";
 import {FullVMSData} from "../../common/vms/VMS";
 import {loadVMSFromFile} from "../../common/vms/VMSFileIO";
-import {vmsFramesFor, vmsSupportOf} from "../vms/VMSCoilSupport";
+import {twinFramesFor, vmsSupportOf} from "../vms/VMSCoilSupport";
 import {getConnectedCoils, getCoilCommands, getMixer, getOptionalUD3Connection} from "../connection/connection";
 import {requestConfig} from "../connection/telemetry/TelemetryFrame";
 import {getUD3State} from "../connection/telemetry/UD3State";
@@ -285,7 +285,7 @@ class PreviewRouter implements PreviewHooks {
         }
         const support = vmsSupportOf(coil, this.coilNames.get(coil));
         this.twinRangeScale.set(coil, support.rangeScale);
-        const frames = vmsFramesFor(this.vms.programs, support).map((frame) => Array.from(frame));
+        const frames = twinFramesFor(this.vms.programs, support).map((frame) => Array.from(frame));
         this.send({coil, frames, type: 'vms'});
     }
 

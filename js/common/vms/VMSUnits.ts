@@ -201,7 +201,11 @@ export function valueText(value: ConstantOrValue, info: UnitInfo) {
 }
 
 /** The value a block shows: its target, or for a sine (which ignores the target) its centre ± amplitude */
-export function blockValueText(modulation: Modulation, targetFactor: ConstantOrValue, info: UnitInfo) {
+export function blockValueText(modulation: Modulation, targetFactor: ConstantOrValue, info: UnitInfo,
+                               periodMS?: number) {
+    if (modulation.type === ModulationType.delay) {
+        return periodMS === undefined ? '' : `${periodMS} ms`;
+    }
     if (modulation.type === ModulationType.sine) {
         return `${valueText(modulation.offset, info)} ±${valueText(modulation.scale, info)}`;
     }
@@ -233,9 +237,16 @@ export const MODULATION_INFO: {[type in ModulationType]: {name: string, icon: st
         name: 'Sine',
     },
     [ModulationType.step]: {
-        help: 'Jumps to the target immediately',
+        help: 'Jumps to the target at once. As a sustain block it sets the value again every period (for a value ' +
+            'from a variable, e.g. a MIDI controller). To wait before a jump, put a Delay in front of it.',
         icon: 'arrow-bar-right',
         name: 'Jump',
+    },
+    [ModulationType.delay]: {
+        help: 'Waits, then starts the next blocks. Changes nothing itself. Releasing the key during the wait starts ' +
+            'its off block, like any other block.',
+        icon: 'hourglass-split',
+        name: 'Delay',
     },
 };
 
@@ -258,6 +269,7 @@ export function thresholdDirection(modulation: Modulation): Direction {
             return s === undefined ? 'any' : s > 0 ? 'rising' : 'falling';
         }
         case ModulationType.sine:
+        case ModulationType.delay:
             return 'none';
         case ModulationType.step:
             return 'any';
@@ -278,6 +290,8 @@ export function describeBlock(target: AffectedValue, modulation: Modulation, tar
     switch (modulation.type) {
         case ModulationType.step:
             return `${info.name} jumps to ${to}`;
+        case ModulationType.delay:
+            return `Waits ${periodMS} ms, then starts the next blocks`;
         case ModulationType.exp:
             return `${info.name} ${verb} ${to}, ×${constant(modulation.growthFactor, (n) => n.toFixed(3))} every ` +
                 `${periodMS} ms`;

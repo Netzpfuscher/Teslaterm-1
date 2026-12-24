@@ -11,7 +11,8 @@ import {
     Modulation,
     ModulationType,
 } from "../../../common/vms/VMS";
-import {makeInitialModulation, MIN_PERIOD_MS} from "../../../common/vms/VMSOperations";
+import {changeBlockType, MIN_PERIOD_MS, setSustain} from "../../../common/vms/VMSOperations";
+import {isDelay, isInstantJump} from "../../../common/vms/VMSDelays";
 import {
     describeBlock,
     formatDisplay,
@@ -324,6 +325,7 @@ function ModulationFields(props: {block: Block, update: (patch: Partial<Block>) 
     const m = block.modulation;
     switch (m.type) {
         case ModulationType.step:
+        case ModulationType.delay:
             return null;
         case ModulationType.exp:
         case ModulationType.exp_inverse:
@@ -404,7 +406,9 @@ export function Inspector(props: InspectorProps) {
             <div className={'tt-vi-title'}>Connection</div>
             <div className={'tt-note'}>
                 {selection.type === 'next' ?
-                    `When block #${selection.from} reaches its target, block #${selection.to} starts.` :
+                    (isDelay(map.blocks.find((b) => b.uid === selection.from) ?? {} as Block) ?
+                        `When block #${selection.from} has waited its time, block #${selection.to} starts.` :
+                        `When block #${selection.from} reaches its target, block #${selection.to} starts.`) :
                     `When the key is released during block #${selection.from}, block #${selection.to} starts.`}
             </div>
             {!props.readOnly && <button
@@ -436,6 +440,8 @@ export function Inspector(props: InspectorProps) {
     const role = props.roles.get(block.uid) || 'unconnected';
     const update = (patch: Partial<Block>) => props.updateBlock(block.uid, patch);
     const info = targetInfo(block.target);
+    const delay = isDelay(block);
+    const instantJump = isInstantJump(block);
     return <div className={'tt-vi'}>
         <div className={'tt-vi-title'}>
             Block #{block.uid}
@@ -447,54 +453,77 @@ export function Inspector(props: InspectorProps) {
         </div>
         {/* Keyed by block: an edit still pending when another block is selected goes to this block */}
         <fieldset key={block.uid} disabled={props.readOnly} className={'tt-vi-fields'}>
-            <label className={'tt-field-label'} htmlFor={'tt-vi-type'}>Waveform</label>
+            <label className={'tt-field-label'} htmlFor={'tt-vi-type'}>Type</label>
             <select
                 id={'tt-vi-type'}
                 className={'form-select form-select-sm'}
                 value={block.modulation.type}
                 title={MODULATION_INFO[block.modulation.type].help}
-                onChange={(ev) => update({modulation: makeInitialModulation(Number(ev.target.value), block.modulation)})}
+                onChange={(ev) => update(changeBlockType(block, Number(ev.target.value)))}
             >
                 {[ModulationType.step, ModulationType.exp, ModulationType.exp_inverse, ModulationType.linear,
-                    ModulationType.sine].map((t) => <option key={t} value={t}>{MODULATION_INFO[t].name}</option>)}
+                    ModulationType.sine, ModulationType.delay].map((t) =>
+                    <option key={t} value={t}>{MODULATION_INFO[t].name}</option>)}
             </select>
             <div className={'tt-note'}>{MODULATION_INFO[block.modulation.type].help}</div>
-            <label className={'tt-field-label'} htmlFor={'tt-vi-target'}>Changes</label>
-            <select
-                id={'tt-vi-target'}
-                className={'form-select form-select-sm'}
-                value={block.target}
-                title={info.help}
-                onChange={(ev) => update({target: Number(ev.target.value) as AffectedValue})}
-            >
-                {AFFECTED_VALUES.map((v) => <option key={v} value={v}>{targetInfo(v).name}</option>)}
-            </select>
-            {block.modulation.type !== ModulationType.sine && <ValueField
-                label={block.modulation.type === ModulationType.step ? 'Jumps to' : 'Target'}
-                help={'The block is done when the value reaches this. ' + info.help}
-                value={block.targetFactor}
-                info={info}
-                slider={sliderForUnit(info)}
-                scale={getConstantScale(AmbiguousValue.targetFactor, block.modulation.type)}
-                readOnly={props.readOnly}
-                onChange={(targetFactor) => update({targetFactor})}
-            />}
-            <ModulationFields block={block} update={update} readOnly={props.readOnly}/>
-            <details className={'tt-vi-more'}>
-                <summary>Timing: updates every {block.periodMS} ms</summary>
-                <div className={'tt-vi-field'}>
-                    <Hint hint={'How often the block updates the value. Rarely needs changing: the speed is usually ' +
-                        'set with the values above.'}>
-                        <span className={'tt-field-label'}>Period</span>
-                    </Hint>
-                    <NumberField label={'Period'} value={block.periodMS} unit={'ms'} step={1} min={MIN_PERIOD_MS}
-                        onCommit={(v) => update({periodMS: Math.max(MIN_PERIOD_MS, Math.round(v))})}/>
-                </div>
-            </details>
-            <label className={'tt-check-row' + (role === 'inverted' ? ' tt-disabled' : '')}>
+            {delay && <div className={'tt-vi-field'}>
+                <Hint hint={'How long the block waits before it starts its next blocks, in whole milliseconds. ' +
+                    'Releasing the key during the wait starts its off block instead.'}>
+                    <span className={'tt-field-label'}>Waits</span>
+                </Hint>
+                <NumberField label={'Waits'} value={block.periodMS} unit={'ms'} step={1} min={1}
+                    onCommit={(v) => update({periodMS: Math.max(1, Math.round(v))})}/>
+            </div>}
+            {!delay && <>
+                <label className={'tt-field-label'} htmlFor={'tt-vi-target'}>Changes</label>
+                <select
+                    id={'tt-vi-target'}
+                    className={'form-select form-select-sm'}
+                    value={block.target}
+                    title={info.help}
+                    onChange={(ev) => update({target: Number(ev.target.value) as AffectedValue})}
+                >
+                    {AFFECTED_VALUES.map((v) => <option key={v} value={v}>{targetInfo(v).name}</option>)}
+                </select>
+                {block.modulation.type !== ModulationType.sine && <ValueField
+                    label={block.modulation.type === ModulationType.step ? 'Jumps to' : 'Target'}
+                    help={'The block is done when the value reaches this. ' + info.help}
+                    value={block.targetFactor}
+                    info={info}
+                    slider={sliderForUnit(info)}
+                    scale={getConstantScale(AmbiguousValue.targetFactor, block.modulation.type)}
+                    readOnly={props.readOnly}
+                    onChange={(targetFactor) => update({targetFactor})}
+                />}
+                <ModulationFields block={block} update={update} readOnly={props.readOnly}/>
+                {instantJump ? <Hint hint={'A Jump sets its value the moment it starts and then starts its ' +
+                    'next blocks, so it has no period. To wait first, put a Delay block in front of it. (As a ' +
+                    'sustain block a Jump sets its value again every period.)'}>
+                    <div className={'tt-note'}>A jump happens at once. Use a Delay block to wait.</div>
+                </Hint> : <details className={'tt-vi-more'}>
+                    <summary>
+                        Timing: {block.modulation.type === ModulationType.step ? 'sets the value again' : 'updates'}
+                        {' '}every {block.periodMS} ms
+                    </summary>
+                    <div className={'tt-vi-field'}>
+                        <Hint hint={block.modulation.type === ModulationType.step ?
+                            'How often the sustain Jump sets its value again while the key is held. Matters when ' +
+                            'the value comes from a variable, e.g. a MIDI controller: that is how often it follows ' +
+                            'it.' :
+                            'How often the block updates the value. Rarely needs changing: the speed is usually ' +
+                            'set with the values above.'}>
+                            <span className={'tt-field-label'}>Period</span>
+                        </Hint>
+                        <NumberField label={'Period'} value={block.periodMS} unit={'ms'} step={1}
+                            min={MIN_PERIOD_MS}
+                            onCommit={(v) => update({periodMS: Math.max(MIN_PERIOD_MS, Math.round(v))})}/>
+                    </div>
+                </details>}
+            </>}
+            {!delay && <label className={'tt-check-row' + (role === 'inverted' ? ' tt-disabled' : '')}>
                 <input type={'checkbox'} className={'form-check-input'} checked={!!block.persistent && role !== 'inverted'}
                     disabled={role === 'inverted'}
-                    onChange={() => update({persistent: !block.persistent})}/>
+                    onChange={() => update(setSustain(block, !block.persistent))}/>
                 <Hint hint={role === 'inverted' ?
                     'Release blocks cannot sustain: the key is already released, so nothing would end them.' :
                     'Sustain: the block keeps running after reaching its target, until the key is released. ' +
@@ -502,7 +531,7 @@ export function Inspector(props: InspectorProps) {
                     'whose blocks have all finished can get stuck.'}>
                     <span>Sustain: hold until the key is released</span>
                 </Hint>
-            </label>
+            </label>}
             <div className={'tt-vi-actions'}>
                 <Hint hint={'An exact copy of this block, without its connections (Ctrl+D)'}>
                     <button type={'button'} className={'btn btn-outline-secondary btn-sm'}

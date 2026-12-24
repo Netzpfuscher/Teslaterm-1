@@ -1,4 +1,5 @@
 import {Block, BlockId, BlockMap, ConstantOrValue, KnownValue, ModulationType, NoteOffBehavior, Program} from "./VMS";
+import {changesValue, isDelay} from "./VMSDelays";
 import {targetInfo} from "./VMSUnits";
 
 /**
@@ -54,6 +55,10 @@ export function computeRoles(map: BlockMap): Map<BlockId, BlockRole> {
  */
 export function normalizeMap(map: BlockMap) {
     for (const block of map.blocks) {
+        if (block.persistent && isDelay(block)) {
+            // A Delay waits once and goes on: it can't sustain
+            block.persistent = false;
+        }
         if (block.persistent && block.outputBlocks.length > 0) {
             block.outputBlocks = [];
         }
@@ -155,6 +160,9 @@ function addEntries(map: BlockMap, running: string[], ids: BlockId[]) {
 
 function applyTarget(state: SimState, block: Block): SimState {
     const result = {...state, last: block.uid};
+    if (!changesValue(block)) {
+        return result;
+    }
     if (block.target === KnownValue.volume) {
         result.volumeZero = isZero(block.targetFactor);
     } else if (block.target === KnownValue.onTime) {
@@ -211,7 +219,8 @@ function simulate(map: BlockMap, start: SimState, budget: {left: number}): Simul
 function writeConflicts(map: BlockMap, states: SimState[]): Array<[Block, Block]> {
     const result = new Map<string, [Block, Block]>();
     for (const state of states) {
-        const blocks = state.running.map((e) => findIn(map, Number(e.replace('!', '')))).filter((b) => b);
+        const blocks = state.running.map((e) => findIn(map, Number(e.replace('!', ''))))
+            .filter((b) => b && changesValue(b));
         for (let i = 0; i < blocks.length; ++i) {
             for (let j = i + 1; j < blocks.length; ++j) {
                 const [a, b] = blocks[i].uid <= blocks[j].uid ? [blocks[i], blocks[j]] : [blocks[j], blocks[i]];
@@ -330,7 +339,7 @@ export function validateProgram(program: Program): Issue[] {
         const roles = computeRoles(map);
         // VMSW_startNote clears the voice: volume and noise start at 0 %, ontime and frequency at 100 %
         const raisesVolume = map.blocks.some((b) => (roles.get(b.uid) === 'start' || roles.get(b.uid) === 'normal') &&
-            b.target === KnownValue.volume && !(b.targetFactor.type === 'constant' && b.targetFactor.value === 0));
+            changesValue(b) && b.target === KnownValue.volume && !(b.targetFactor.type === 'constant' && b.targetFactor.value === 0));
         if (!raisesVolume) {
             issues.push({
                 level: 'warning',
@@ -361,7 +370,16 @@ export function validateProgram(program: Program): Issue[] {
             } else if (role === 'unconnected') {
                 issues.push({...where, level: 'warning', message: `Block #${block.uid} is not connected and never runs`});
             }
-            if (block.target === KnownValue.portamento && !map.options.enablePortamento && role !== 'unconnected') {
+            if (isDelay(block) && block.outputBlocks.length === 0 && role !== 'unconnected') {
+                issues.push({
+                    ...where,
+                    level: 'warning',
+                    message: `Block #${block.uid} is a Delay without next blocks: it waits and starts nothing, so it ` +
+                        'does nothing. Connect the blocks it should start after the wait.',
+                });
+            }
+            if (changesValue(block) && block.target === KnownValue.portamento && !map.options.enablePortamento &&
+                role !== 'unconnected') {
                 issues.push({
                     ...where,
                     level: 'warning',

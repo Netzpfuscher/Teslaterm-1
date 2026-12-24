@@ -470,6 +470,12 @@
 /* Sustain block: holds its value until the key is released (no next output) */
 /* Sustain: a thick right edge (the block holds there until the key is released) */
 .tt-vb.tt-vb-sustain { border-right: 7px solid var(--tt-off); }
+/* Delay: changes nothing, only waits. A tinted body and a thick left edge (it holds the chain back there) */
+.tt-vb.tt-vb-delay {
+    border-left: 7px solid var(--tt-muted);
+    background: color-mix(in srgb, var(--tt-muted) 12%, var(--tt-surface-solid));
+}
+.tt-vb-wait { font-family: var(--tt-font-mono); font-weight: 600; color: var(--tt-text); }
 
 .tt-vb-tag-hold {
     display: inline-flex;

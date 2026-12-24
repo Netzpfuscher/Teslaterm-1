@@ -56,6 +56,8 @@ export function modulationToString(mType: ModulationType) {
             return 'Linear';
         case ModulationType.sine:
             return 'Sine';
+        case ModulationType.delay:
+            return 'Delay';
     }
     mType satisfies never;
 }
@@ -89,7 +91,12 @@ export enum ModulationType {
     exp_inverse,
     linear,
     sine,
+    // Jump (VMS_JUMP): sets the target at once (UD3 firmware with vms_delay_block; older firmware first waits one
+    // period). A sustain Jump then sets it again every period
     step,
+    // Delay (VMS_DELAY, firmware with vms_delay_block): changes nothing, waits its period once, then starts its next
+    // blocks. Its target and target value are not used
+    delay,
 }
 
 export interface ExpModulation {
@@ -119,7 +126,11 @@ export interface SineModulation {
 export interface StepModulation {
     type: ModulationType.step;
 }
-export type Modulation = ExpModulation | InverseExpModulation | LinearModulation | SineModulation | StepModulation;
+export interface DelayModulation {
+    type: ModulationType.delay;
+}
+export type Modulation = ExpModulation | InverseExpModulation | LinearModulation | SineModulation | StepModulation |
+    DelayModulation;
 
 export interface Block {
     // Own ID

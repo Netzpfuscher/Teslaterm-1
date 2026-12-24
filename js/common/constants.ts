@@ -34,6 +34,9 @@ export const FEATURE_PROTOCOL_VERSION = "protocol";
 export const FEATURE_VMS_RANGE_SCALE = "vms_range_scale";
 // UD3 firmware with VMS portamento (Glide, the portamento values and CC 5). Missing = older firmware
 export const FEATURE_VMS_PORTAMENTO = "vms_portamento";
+// UD3 firmware whose Jump block sets its value at once and that has the Delay block. Missing = older firmware (a Jump
+// first waits one period, no Delay)
+export const FEATURE_VMS_DELAY_BLOCK = "vms_delay_block";
 export const LAST_SUPPORTED_PROTOCOL = 3.0;
 export const MIN_MULTICOIL_PROTOCOL = 3.0;
 

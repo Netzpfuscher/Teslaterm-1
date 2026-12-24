@@ -1,6 +1,6 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {BLOCK_HEIGHT, BLOCK_WIDTH} from "../../../common/vms/VMSLayout";
-import {Block, BlockId, BlockMap, OUTPUTS} from "../../../common/vms/VMS";
+import {Block, BlockId, BlockMap, ModulationType, OUTPUTS} from "../../../common/vms/VMS";
 import {
     blockValueText,
     describeBlock,
@@ -440,6 +440,7 @@ export function BlockGraph(props: BlockGraphProps) {
                     const info = targetInfo(block.target);
                     const modulation = MODULATION_INFO[block.modulation.type];
                     const direction = DIRECTION_SYMBOL[thresholdDirection(block.modulation)];
+                    const delay = block.modulation.type === ModulationType.delay;
                     const showPorts = !props.readOnly && hover === block.uid && !gesture;
                     return <g
                         key={block.uid}
@@ -452,7 +453,7 @@ export function BlockGraph(props: BlockGraphProps) {
                             <div
                                 style={{height: BLOCK_H, margin: BLOCK_PAD, width: BLOCK_W}}
                                 className={'tt-vb' + roleClass(role) + (selected ? ' tt-vb-selected' : '') +
-                                    (block.persistent ? ' tt-vb-sustain' : '') +
+                                    (block.persistent ? ' tt-vb-sustain' : '') + (delay ? ' tt-vb-delay' : '') +
                                     (props.runningBlocks?.has(block.uid) ?
                                         (role === 'inverted' ? ' tt-vb-running-release' : ' tt-vb-running') : '')}
                                 title={describeBlock(block.target, block.modulation, block.targetFactor, block.periodMS)}
@@ -493,11 +494,16 @@ export function BlockGraph(props: BlockGraphProps) {
                                     <span className={'tt-vb-type'}>{modulation.name}</span>
                                     <span className={'tt-vb-id'}>#{block.uid}</span>
                                 </div>
-                                <div className={'tt-vb-line tt-vb-target'}>
+                                {delay ? <div className={'tt-vb-line tt-vb-target'}>
+                                    <span className={'tt-vb-target-name'}>Waits</span>
+                                    <span className={'tt-vb-wait'}>
+                                        {blockValueText(block.modulation, block.targetFactor, info, block.periodMS)}
+                                    </span>
+                                </div> : <div className={'tt-vb-line tt-vb-target'}>
                                     <span className={'tt-vb-target-name'}>{info.name}</span>
                                     <span className={'tt-vb-dir'}>{direction}</span>
                                     <span>{blockValueText(block.modulation, block.targetFactor, info)}</span>
-                                </div>
+                                </div>}
                                 {block.persistent && <span className={'tt-vb-tag tt-vb-tag-hold'}>
                                     <Icon name={'pause-fill'}/>SUSTAIN
                                 </span>}

@@ -30,6 +30,8 @@ export const BLOCK_WIDTH = 190;
 export const BLOCK_HEIGHT = 66;
 const GAP_X = 70;
 const GAP_Y = 28;
+// From one column of blocks to the next
+export const COLUMN_STEP = BLOCK_WIDTH + GAP_X;
 // Extra space between the normal path and the off chains below it (in rows)
 const OFF_GAP_ROWS = 0.8;
 

@@ -19,6 +19,8 @@ import {sendBlocks} from "./VMSWireSerializer";
 import {countVMSBlockFrames, parseVMSFrames} from "../../common/vms/VMSWireParser";
 import {programsUsingPortamento, usesRangeScale, withoutRangeScale} from "../../common/vms/VMSRanges";
 import {CoilVMSSupport, vmsSupportOf} from "./VMSCoilSupport";
+import {convertOldJumps, JumpConversion, OLD_JUMP_WAIT_MS, usesDelayBlocks} from "../../common/vms/VMSDelays";
+import {applyLayout} from "../../common/vms/VMSLayout";
 
 /*
  * The VMS presets of this Teslaterm session (docs 04). Teslaterm starts with the file chosen in the advanced options
@@ -49,15 +51,22 @@ function defaultSession(): Session {
 
 /**
  * What the coils get from these presets (positions in the editor don't matter). A coil whose firmware has no range
- * scales gets scaled ranges multiplied out and cut: a different hash, so they are sent again after a firmware update.
+ * scales gets scaled ranges multiplied out and cut, one without Delay blocks gets them as Jumps: a different hash, so
+ * they are sent again after a firmware update.
  */
 function wireHash(programs: FullVMSData, support?: CoilVMSSupport) {
     const stripped = programs.map((p) => ({
         ...p,
         maps: p.maps.map((m) => ({...m, blocks: m.blocks.map(({visualX, visualY, ...rest}) => rest)})),
     }));
-    const hash = crypto.createHash('sha1').update(JSON.stringify(stripped)).digest('hex');
-    return support && !support.rangeScale && usesRangeScale(programs) ? hash + ':unscaled' : hash;
+    let hash = crypto.createHash('sha1').update(JSON.stringify(stripped)).digest('hex');
+    if (support && !support.rangeScale && usesRangeScale(programs)) {
+        hash += ':unscaled';
+    }
+    if (support && !support.delayBlock && usesDelayBlocks(programs)) {
+        hash += ':nodelay';
+    }
+    return hash;
 }
 
 // Firmware hints already shown in this session (coil name, what, presets)
@@ -146,29 +155,62 @@ function loadFileIntoSession(name: string, content: string, path?: string) {
     if (!loaded) {
         throw new Error(`${name} is not a VMS preset file`);
     }
-    const [baseName, programs] = loaded;
-    // The file's content counts as saved; blocks made slower below are an unsaved change
+    const [baseName, programs, oldJumps] = loaded;
+    // The file's content counts as saved; Delay blocks put in and blocks made slower below are an unsaved change (the
+    // file is saved in the new format then)
     const savedTcf = vmsToTCF(programs);
+    const jumps = oldJumps ? convertOldJumps(programs) : [];
     const changes = enforceMinPeriod(programs);
     session = {builtIn: false, name: baseName, path, programs, savedTcf};
     ++loadId;
-    if (changes.length > 0) {
-        showPeriodChanges(name, changes);
+    const shownKey = `${path || name}|${crypto.createHash('sha1').update(content).digest('hex')}`;
+    if ((changes.length > 0 || jumps.length > 0) && !loadChangesShown.has(shownKey)) {
+        loadChangesShown.add(shownKey);
+        showLoadChanges(name, changes, jumps);
     }
     // A legacy file arranged by Teslaterm counts as unchanged
     sessionChanged();
 }
 
-/** Tells the user which blocks were too fast for the UD3 and were recalculated */
-function showPeriodChanges(file: string, changes: string[]) {
-    const detail = `The UD3 can't run blocks faster than every ${MIN_PERIOD_MS} ms reasonably. These blocks now run ` +
-        `every ${MIN_PERIOD_MS} ms, with their rate recalculated so the curve stays the same:\n\n` +
-        changes.slice(0, 20).join('\n') + (changes.length > 20 ? `\n… and ${changes.length - 20} more` : '') +
-        '\n\nSave the presets to keep the change in the file.';
+// Files (path or name and content) whose changes at loading were shown in this session
+const loadChangesShown = new Set<string>();
+
+function linesText(lines: string[], max: number) {
+    return lines.slice(0, max).join('\n') + (lines.length > max ? `\n… and ${lines.length - max} more` : '');
+}
+
+/** "Program" #12 waited 500 ms: now Delay #40 */
+function jumpText(jump: JumpConversion) {
+    return `"${jump.programName}" block #${jump.jumpId}: waited ${jump.waitMS} ms → ` +
+        (jump.delayId === jump.jumpId ? 'is a Delay block now' : `Delay block #${jump.delayId} before it`);
+}
+
+/**
+ * Tells the user once what was changed when the file was loaded: Jumps that waited got Delay blocks, blocks that were
+ * too fast for the UD3 were recalculated
+ */
+function showLoadChanges(file: string, changes: string[], jumps: JumpConversion[]) {
+    const parts: string[] = [];
+    const titles: string[] = [];
+    if (jumps.length > 0) {
+        titles.push(`${jumps.length} Jump block${jumps.length > 1 ? 's' : ''} in ${file} waited before jumping`);
+        parts.push(`The file is from a Teslaterm whose Jump blocks first waited their period. Now a Jump happens at ` +
+            `once and a Delay block does the waiting (as the current UD3 firmware does). These Jumps waited more ` +
+            `than ${OLD_JUMP_WAIT_MS} ms, so a Delay block of that time now comes before them (shorter waits are ` +
+            `dropped):\n\n${linesText(jumps.map(jumpText), 20)}\n\nCoils with older UD3 firmware get the Delays ` +
+            'sent as Jumps that wait, so the presets play there as before.');
+    }
+    if (changes.length > 0) {
+        titles.push(`${changes.length} block${changes.length > 1 ? 's' : ''} in ${file} ran faster than ` +
+            `${MIN_PERIOD_MS} ms`);
+        parts.push(`The UD3 can't run blocks faster than every ${MIN_PERIOD_MS} ms reasonably. These blocks now run ` +
+            `every ${MIN_PERIOD_MS} ms, with their rate recalculated so the curve stays the same:\n\n` +
+            linesText(changes, 20));
+    }
+    const detail = parts.join('\n\n') + '\n\nSave the presets to keep the change in the file.';
     const show = () => mainWindow ?
         void dialog.showMessageBox(mainWindow, {
-            detail, message: `${changes.length} block${changes.length > 1 ? 's' : ''} in ${file} ran faster than ` +
-                `${MIN_PERIOD_MS} ms`, title: 'VMS presets', type: 'info',
+            detail, message: titles.join('; '), title: 'VMS presets', type: 'info',
         }) :
         ipcs.misc.openGenericToast('VMS', detail, ToastSeverity.info);
     // At startup the window isn't there yet
@@ -433,6 +475,12 @@ export async function loadVMSFromCoil(coil: CoilID) {
         if (programs.length === 0) {
             throw new Error('the coil did not return any VMS programs');
         }
+        // Older firmware: its Jumps wait their period first. As Delay blocks, as Teslaterm has them now
+        const support = vmsSupportOf(coil);
+        const jumps = support.delayBlock ? [] : convertOldJumps(programs);
+        if (jumps.length > 0) {
+            programs.forEach((p) => p.maps.forEach(applyLayout));
+        }
         session = {
             builtIn: false,
             name: `From ${coilName}`,
@@ -443,13 +491,16 @@ export async function loadVMSFromCoil(coil: CoilID) {
         sessionChanged();
         const name = connection.getUDName();
         if (name) {
-            setVMSSentHash(name, wireHash(programs, vmsSupportOf(coil)));
+            setVMSSentHash(name, wireHash(programs, support));
         }
         setUploadProblem(coil, undefined);
         ipcs.misc.sendVMSProgress({
             current: 1, operation: 'download', state: 'done', target: coilName, total: 1,
         });
-        ipcs.coilMisc(coil).openToast('VMS', `Loaded ${programs.length} VMS programs from ${coilName}`, ToastSeverity.info);
+        ipcs.coilMisc(coil).openToast('VMS', `Loaded ${programs.length} VMS programs from ${coilName}` +
+            (jumps.length > 0 ? `. Its UD3 firmware is older: ${jumps.length} Jump${jumps.length > 1 ? 's' : ''} ` +
+                `that waited before jumping now ${jumps.length > 1 ? 'have' : 'has'} a Delay block in front` : ''),
+            ToastSeverity.info);
     } catch (e) {
         console.error('Loading the VMS presets from', coilName, e);
         ipcs.misc.sendVMSProgress({
