@@ -182,6 +182,7 @@ export function QuickSettingsPanel(props: {coil: CoilInfo, visible: boolean, onS
         </section>
         {!settings && <div className={'tt-empty-note'}>Reading the settings of the UD3…</div>}
         {settings && <DutyCompressorCard
+            coilKey={coil.name || `coil ${coil.index + 1}`}
             options={settings.options}
             value={compressorValue}
             edit={(name, value) => setEdits({...edits, [name]: value})}

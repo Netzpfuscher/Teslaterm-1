@@ -1,4 +1,4 @@
-import React from "react";
+import React, {useEffect} from "react";
 import {UD3ConfigOption} from "../../common/IPCConstantsToRenderer";
 import {UD3_MINIMUMS} from "../../common/UD3Minimums";
 import {Hint, Icon} from "../TTWidgets";
@@ -66,6 +66,29 @@ const MIN_OFFSET = UD3_MINIMUMS.comp_dutyOffset.min;
 const UNITY = 32767;
 const TICK_MS = 10;
 const DEFAULT_ATTACK = 20;
+
+/*
+ * The UD3 has no separate on/off for the compressor: off is comp_attac = 0. So that switching it off and on again keeps
+ * the attack, the last attack above 0 is remembered on this computer, per UD3 (also across restarts).
+ */
+const ATTACK_STORE_PREFIX = 'tt-comp-attack:';
+
+function rememberedAttack(coilKey: string) {
+    try {
+        const value = Number(localStorage.getItem(ATTACK_STORE_PREFIX + coilKey));
+        return Number.isInteger(value) && value > 0 && value <= 255 ? value : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function rememberAttack(coilKey: string, attack: number) {
+    try {
+        localStorage.setItem(ATTACK_STORE_PREFIX + coilKey, String(attack));
+    } catch {
+        // Then switching on uses the default attack
+    }
+}
 
 const perSecond = (step: number) => step * (1000 / TICK_MS) / UNITY * 100;
 
@@ -164,12 +187,20 @@ export function DutyCompressorCard(props: {
     edit: (name: string, value: string) => any,
     maxDutyPercent?: number,
     tools: CardTools,
+    // The UD3's name: the attack is remembered per UD3 while the compressor is off
+    coilKey: string,
 }) {
     const has = (name: string) => props.options.some((o) => o.name === name);
+    const num = (name: string) => Number(props.value(name)) || 0;
+    const attack = num('comp_attac');
+    useEffect(() => {
+        if (attack > 0 && attack <= 255) {
+            rememberAttack(props.coilKey, attack);
+        }
+    }, [attack, props.coilKey]);
     if (!COMPRESSOR_OPTIONS.every(has)) {
         return null;
     }
-    const num = (name: string) => Number(props.value(name)) || 0;
     const values: CompressorValues = {
         attack: num('comp_attac'),
         offset: num('comp_dutyOffset'),
@@ -205,9 +236,14 @@ export function DutyCompressorCard(props: {
                     type={'checkbox'}
                     className={'form-check-input'}
                     checked={on}
-                    onChange={() => props.edit('comp_attac', on ? '0' : String(DEFAULT_ATTACK))}
+                    onChange={() => props.edit('comp_attac', on ? '0' :
+                        String(rememberedAttack(props.coilKey) ?? DEFAULT_ATTACK))}
                 />
-                <span className={'form-check-label'}>{on ? 'On' : 'Off'}</span>
+                <Hint hint={on ? 'Switching it off keeps all values; switching it on again brings this attack back' :
+                    `Switching it on brings back the attack it had before (${rememberedAttack(props.coilKey) ??
+                        `default ${DEFAULT_ATTACK}`}); the other values were kept`}>
+                    <span className={'form-check-label'}>{on ? 'On' : 'Off'}</span>
+                </Hint>
             </label>
             <CardToolButtons tools={props.tools}/>
         </div>
