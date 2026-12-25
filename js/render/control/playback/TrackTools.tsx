@@ -3,7 +3,7 @@ import {IPC_CONSTANTS_TO_MAIN} from "../../../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER} from "../../../common/IPCConstantsToRenderer";
 import {MidiEditRequest, MidiEditState} from "../../../common/MidiEditTypes";
 import {glideChangeAt, programChangeAt} from "../../../common/SongTimeline";
-import {formatGlide, GLIDE_CC_MAX, glideMaxOrDefault} from "../../../common/Glide";
+import {formatGlide, GLIDE_CC_MAX, GLIDE_MIN_MS, glideMaxOrDefault} from "../../../common/Glide";
 import {CoilInfo, coilName} from "../CoilModel";
 import {processIPC} from "../../ipc/IPCProvider";
 import {Hint, Icon} from "../../TTWidgets";
@@ -158,8 +158,9 @@ function GlideFader(props: {model: ScreenModel, channel: number, startGlide: num
     const hint = <>
         How long each note slides from the previous note's pitch on this track (portamento, MIDI CC 5): from Off up to
         the coil's max glide time ({maxMs} ms{first ? ` on ${coilName(first)}` : ''}; 300 ms unless changed in the UD3
-        settings, "Max glide time"). Only VMS note ranges with "Glide" ticked glide. With "Glide only connected notes" on in
-        the UD3 settings, only notes that follow the previous one closely glide.{' '}
+        settings, "Max glide time"). A glide time under {GLIDE_MIN_MS} ms counts as Off (no glide). Only VMS note ranges
+        with "Glide" ticked glide. With "Glide only connected notes" on in the UD3 settings, only notes that follow the
+        previous one closely glide.{' '}
         {others.length > 0 && `The track also plays on coils with another max glide time; there this setting is: ` +
             `${others.join(', ')}. `}
         {without.length > 0 && `${without.join(', ')}: the UD3 firmware has no portamento (no glide there). `}
