@@ -197,7 +197,8 @@ export function midiPresetProblem(): string | undefined {
     const check = (): string | undefined => {
         const storedChannels = new Set<number>();
         for (const [channel, name] of (getStoredMixerData(currentMidiFile)?.channelPrograms || []).entries()) {
-            if (name) {
+            // A preset chosen in Teslaterm for the channel replaces the one saved in the file
+            if (name && mixer?.getProgramFor(channel) === undefined) {
                 if (!names.includes(name)) {
                     return `the preset "${name}" of channel ${channel + 1} isn't among the loaded VMS presets`;
                 }

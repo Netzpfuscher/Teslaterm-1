@@ -3,6 +3,7 @@ import * as path from "path";
 import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER, ToastSeverity} from "../../common/IPCConstantsToRenderer";
 import {MediaFileType, PlayerActivity} from "../../common/MediaTypes";
+import {drumPresetIndex} from "../../common/DrumPreset";
 import {MidiEditRequest, MidiEditState} from "../../common/MidiEditTypes";
 import {ipcs, MainIPC} from "../ipc/IPCProvider";
 import {mainWindow} from "../main_electron";
@@ -37,6 +38,7 @@ import {
     removeProgramChanges,
     replacePanRange,
     setGlideAt,
+    setAllPrograms,
     setProgramChangeAt,
     simplifyChords,
     transposeChannel,
@@ -347,15 +349,31 @@ async function handle(request: MidiEditRequest) {
             });
             break;
         case 'resetPresets': {
+            // Every track's preset and every program change of the file (also later ones, which the track presets
+            // don't replace): the first preset, channel 10 a drum preset if there is one. Also while playing: only
+            // values change, the player takes the edited file (undo restores the file's program changes)
             const mixer = getMixer();
             const names = getUIConfig().syncedConfig.midiPrograms;
-            const drums = names.findIndex((name) => /drum/i.test(name));
+            const drums = drumPresetIndex(names);
+            const programFor = (channel: number) => channel === 9 && drums >= 0 ? drums : 0;
+            let changed = 0;
+            const needed = currentMidiFile && media_state.type === MediaFileType.midi &&
+                setAllPrograms(structuredClone(currentMidiFile), programFor) > 0;
+            if (needed && !editData((data) => {
+                changed = setAllPrograms(data, programFor);
+                return undefined;
+            }, undefined, true)) {
+                break;
+            }
+            // Sent to the coils at once (the program in effect is now the same everywhere on the channel)
             for (const channel of mixer?.getChannels() ?? []) {
                 if (typeof channel === 'number') {
-                    mixer.setProgramForChannel(channel, channel === 9 && drums >= 0 ? drums : 0);
+                    mixer.setProgramForChannel(channel, programFor(channel));
                 }
             }
-            toast(`All tracks use "${names[0]}"` + (drums >= 0 ? `, channel 10 "${names[drums]}"` : ''));
+            toast(`All tracks use "${names[0]}"` + (drums >= 0 ? `, channel 10 "${names[drums]}"` : '') +
+                (changed > 0 ? ` (${changed} program change${changed === 1 ? '' : 's'} of the file changed too; ` +
+                    'Undo takes them back)' : ''));
             break;
         }
         case 'sustainOff':

@@ -221,6 +221,23 @@ export function setProgramChangeAt(data: MidiData, channel: number, tick: number
     rebuild(data, tracks);
 }
 
+/**
+ * Gives every program change of the file the program `programFor` picks for its channel; no event is added, removed or
+ * moved (so the running player can take the edit). Returns how many program changes got another program.
+ */
+export function setAllPrograms(data: MidiData, programFor: (channel: number) => number) {
+    let changed = 0;
+    for (const track of data.tracks) {
+        for (const event of track) {
+            if (event.type === 'programChange' && event.programNumber !== programFor(event.channel)) {
+                event.programNumber = programFor(event.channel);
+                ++changed;
+            }
+        }
+    }
+    return changed;
+}
+
 /** Changes the glide time (CC 5) at that tick, or adds one there (like setProgramChangeAt) */
 export function setGlideAt(data: MidiData, channel: number, tick: number, value: number) {
     const cc = Math.max(0, Math.min(127, Math.round(value)));

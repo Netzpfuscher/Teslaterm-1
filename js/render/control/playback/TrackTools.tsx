@@ -1,6 +1,7 @@
 import React, {useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from "react";
 import {IPC_CONSTANTS_TO_MAIN} from "../../../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER} from "../../../common/IPCConstantsToRenderer";
+import {drumPresetIndex} from "../../../common/DrumPreset";
 import {MidiEditRequest, MidiEditState} from "../../../common/MidiEditTypes";
 import {glideChangeAt, programChangeAt} from "../../../common/SongTimeline";
 import {formatGlide, GLIDE_CC_MAX, GLIDE_MIN_MS, glideMaxOrDefault} from "../../../common/Glide";
@@ -329,23 +330,33 @@ export function TrackToolsMenu(props: {model: ScreenModel, at: TrackMenuPosition
     </div>;
 }
 
+// Banners of the preset offer that were answered (song and problem): gone at once, also while main still works on it
+const answeredPresetOffers = new Set<string>();
+
 /**
  * A MIDI file whose program numbers don't fit the loaded VMS presets: offers to give every track the first preset
- * (channel 10 a drum preset, if there is one).
+ * (channel 10 a drum preset, if there is one), also every program change of the file. Goes away when pressed.
  */
 export function PresetOffer(props: {model: ScreenModel, programs: string[]}) {
     const problem = props.model.media.presetProblem;
-    if (!problem || props.model.showMode) {
+    const [, setAnswered] = useState(0);
+    const key = `${props.model.media.title}|${problem}`;
+    if (!problem || props.model.showMode || answeredPresetOffers.has(key)) {
         return null;
     }
-    const drums = props.programs.find((name) => /drum/i.test(name));
+    const drums = props.programs[drumPresetIndex(props.programs)];
     return <div className={'tt-log-prompt'}>
         This file isn't prepared for the loaded VMS presets ({problem}).
         <span className={'tt-spacer'}/>
         <Hint hint={`Every track gets "${props.programs[0]}"` + (drums ? `, channel 10 "${drums}"` : '') +
-            '. Saved with the song like other preset choices.'}>
+            ', for the whole song: the program changes in the file get it too (also while the song plays; Undo ' +
+            'takes those back). Saved with the song like other preset choices.'}>
             <button type={'button'} className={'btn btn-outline-primary btn-sm'}
-                onClick={() => sendMidiEdit({kind: 'resetPresets'})}>
+                onClick={() => {
+                    answeredPresetOffers.add(key);
+                    setAnswered((n) => n + 1);
+                    sendMidiEdit({kind: 'resetPresets'});
+                }}>
                 Set all to preset 1{drums ? ` (channel 10: ${drums})` : ''}
             </button>
         </Hint>
