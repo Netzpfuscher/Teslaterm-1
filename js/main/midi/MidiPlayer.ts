@@ -44,7 +44,7 @@ export function playingEventTime(): number | undefined {
  */
 export class MidiPlayer {
     public readonly tempo: TempoMap;
-    private readonly events: TimedEvent[];
+    private events: TimedEvent[];
     private readonly playCallback: (ev: MidiEvent) => any;
     private readonly endCallback: () => any;
     private readonly startMs: number;
@@ -67,6 +67,12 @@ export class MidiPlayer {
         this.tempo = tempo;
         this.playCallback = playCallback;
         this.endCallback = endCallback;
+        this.events = MidiPlayer.timedEvents(data, tempo);
+        this.startMs = skipStartSilence ? tempo.tickToMs(tempo.firstNoteTick) : 0;
+    }
+
+    /** All events of the file (except tempo) with their time, in playing order */
+    private static timedEvents(data: MidiData, tempo: TempoMap): TimedEvent[] {
         const events: Array<TimedEvent & {tick: number, order: number}> = [];
         let order = 0;
         for (const track of data.tracks) {
@@ -86,8 +92,22 @@ export class MidiPlayer {
         // Stable: events at the same tick keep the order of the tracks
         events.sort((a, b) => a.tick - b.tick || a.order - b.order);
         events.forEach((e) => e.ms = tempo.tickToMs(e.tick));
+        return events;
+    }
+
+    /**
+     * The loaded file was edited while this player plays it, and only values changed (e.g. the program of a program
+     * change): the edited events are played from now on, at the same position. False (nothing changed) if any event
+     * was added, removed or moved: then the edit has to wait until the song is stopped.
+     */
+    public adoptData(data: MidiData): boolean {
+        const events = MidiPlayer.timedEvents(data, this.tempo);
+        if (events.length !== this.events.length ||
+            events.some((e, i) => e.ms !== this.events[i].ms || e.event.type !== this.events[i].event.type)) {
+            return false;
+        }
         this.events = events;
-        this.startMs = skipStartSilence ? tempo.tickToMs(tempo.firstNoteTick) : 0;
+        return true;
     }
 
     public get durationMs() {

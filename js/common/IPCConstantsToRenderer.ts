@@ -28,6 +28,8 @@ function makeKey<Type>(channel: string): IPCToRendererKey<Type> {
 export const IPC_CONSTANTS_TO_RENDERER = {
     // Track tools state: undo / redo, unsaved changes, sustain off (common/MidiEditTypes.ts)
     midiEditState: makeKey<MidiEditState>('midi-edit-state'),
+    // A note in the short message at the bottom of the main window (like "Stop the song first"), shown for `ms`
+    noteFlash: makeKey<{text: string, ms: number}>('note-flash'),
     // Closing the window was refused (show mode): a short note near the close button
     closeBlocked: makeKey<undefined>('close-blocked'),
     // A question for the user, shown in Teslaterm's own dialog (common/AppQuestion.ts)

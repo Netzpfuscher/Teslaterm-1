@@ -691,13 +691,13 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
     const panLevels = routedCoils.filter((c) => c.stereo !== undefined).map((c) => `${coilName(c)} ` +
         (c.stereo ? `${Math.round(stereoGain(track.pan ?? 64, c.stereo) * 100)} %` : '100 % (no stereo settings)'));
     const shownProgram = activeChange ? activeChange.program : track.program;
+    // A MIDI song: the program in effect at the play position (the file's program change there, also while playing,
+    // else the program at the start; main/midi/MidiEdits.ts changeTrackProgram)
     const pickProgram = (program: number) => {
-        if (!activeChange) {
+        if (midiChannel === undefined) {
             actions.setProgram(track.id as number, program);
-        } else if (stopped) {
-            sendMidiEdit({channel: midiChannel, kind: 'programAt', ms: activeChange.ms, program});
         } else {
-            model.flash('Stop the song first to change a program change of the file');
+            sendMidiEdit({channel: midiChannel, kind: 'trackProgram', program});
         }
     };
     const programHint = live ? 'Sound preset (VMS program) for this channel: "Externally selected" plays the ' +
@@ -708,8 +708,8 @@ function TrackRow(props: MusicPanelProps & {track: TrackInfo, isSid: boolean, vi
         `Sound preset (VMS program). This track also changes its program ${programChanges} time` +
         `${programChanges === 1 ? '' : 's'} in the file (marked P… on its lane): the list shows and changes the ` +
         (activeChange ? `program change at ${formatTime(activeChange.ms)}, the one at the play position.` :
-            'program at the start, before the first change.') + ' Right-click the track to add or remove program ' +
-        'changes.';
+            'program at the start, before the first change.') + ' Also while the song plays: the coils switch at ' +
+        'once, the other program changes stay as they are. Right-click the track to add or remove program changes.';
     const openMenu = (ev: React.MouseEvent) => {
         if (midiChannel === undefined || model.showMode) {
             return;

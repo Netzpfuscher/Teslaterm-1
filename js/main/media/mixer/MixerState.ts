@@ -15,11 +15,11 @@ import {PAN_CENTRE} from "../../midi/MidiMessages";
 import {notifyPreviewSongChanged, notifyPreviewVolumesChanged} from "../../preview/PreviewState";
 import {getActiveSIDConnection, SidCommand} from "../../sid/ISidConnection";
 import {
-    clearDefaultPan, clearDefaultProgram, updateDefaultGlide, updateDefaultPan, updateDefaultProgram,
+    clearDefaultPan, clearDefaultProgram, getUIConfig, updateDefaultGlide, updateDefaultPan, updateDefaultProgram,
     updateDefaultVolumes,
 } from "../../UIConfigHandler";
 import {clearPanRecording, recordPan} from "../../midi/PanRecorder";
-import {fileGlideChangeAt} from "../../midi/midi_file";
+import {fileGlideChangeAt, fileProgramChangeAt} from "../../midi/midi_file";
 import {isSID, media_state, setSongFinishedHandler} from "../media_player";
 import {NUM_SPECIFIC_FADERS, VolumeMap} from "../VolumeMap";
 import {makeMixer, PhysicalMixer} from "./PhysicalMixer";
@@ -217,6 +217,20 @@ export class MixerState {
         this.syncFaderStatesToRenderer();
     }
 
+    public getChannelName(channel: ChannelID) {
+        return this.nameByVoice.get(channel);
+    }
+
+    /**
+     * The program a track plays at a position (default: the play position): the file's program change in effect
+     * there, else the track's program at the start (its preset dropdown). As in the file: may be beyond the presets.
+     */
+    public getProgramInEffect(channel: ChannelID, atMs?: number): number | undefined {
+        const change = media_state.type === MediaFileType.midi && !media_state.live && typeof channel === 'number' ?
+            fileProgramChangeAt(channel, atMs ?? media_state.positionMs ?? 0) : undefined;
+        return change?.program ?? this.programByVoice.get(channel);
+    }
+
     public setChannelNames(nameByVoice: Map<ChannelID, string>) {
         this.nameByVoice = nameByVoice;
         this.syncFaderStatesToRenderer();
@@ -262,7 +276,11 @@ export class MixerState {
         }
         const sends: Array<Promise<any>> = [];
         for (const channel of this.volumes.getChannelMap()) {
-            const program = getForcedProgram() ?? this.programByVoice.get(channel);
+            // The program in effect at the position (a program change of the file after the start, e.g. on resume);
+            // one beyond the loaded presets plays the first one, as when the player sends it (MidiRedirector)
+            const inEffect = this.getProgramInEffect(channel, atMs);
+            const program = getForcedProgram() ??
+                (inEffect !== undefined && inEffect >= getUIConfig().syncedConfig.midiPrograms.length ? 0 : inEffect);
             if (program !== undefined) {
                 sends.push(sendProgramChange(channel, program));
             }

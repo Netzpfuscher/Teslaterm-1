@@ -12,7 +12,7 @@ import {media_state} from "../media/media_player";
 import {getDefaultVolumes, getUIConfig, setSongSustainOff} from "../UIConfigHandler";
 import {getMixer} from "../connection/connection";
 import {buildControllerMessage} from "./MidiMessages";
-import {playMidiMessage} from "./MidiComms";
+import {activeMidiPlayer, playMidiEvent, playMidiMessage} from "./MidiComms";
 import {SendThrottle} from "../SendThrottle";
 import {
     canRedoMidiEdit,
@@ -45,7 +45,8 @@ import {
 /*
  * The track tools of the Music tab (right-click on a track): edits of the notes and program changes go into the
  * loaded file's data (undo / redo, saved with Save / Save as, asked about like the song settings); "sustain off" is a
- * song setting. Edits only while the song is stopped: the player plays the data it started with.
+ * song setting. Edits only while the song is stopped: the player plays the data it started with. Exception: the program
+ * of a track (changeTrackProgram) also while playing, as it moves no event (MidiPlayer.adoptData).
  */
 
 const SUSTAIN_CC = 64;
@@ -90,25 +91,94 @@ const EDIT_MERGE_MS = 2000;
 let lastMerge: {key: string, at: number} | undefined;
 
 /**
- * An edit of the notes / program changes on a copy of the data; only while stopped. Edits with the same `mergeKey`
- * shortly after each other (a fader being dragged) are one undo step.
+ * An edit of the notes / program changes on a copy of the data; only while stopped, unless `whilePlaying` (an edit
+ * that only changes values: the player plays the edited data from then on). Edits with the same `mergeKey` shortly
+ * after each other (a fader being dragged) are one undo step. False if nothing was edited.
  */
-function editData(edit: (data: typeof currentMidiFile) => string | undefined, mergeKey?: string) {
+function editData(edit: (data: typeof currentMidiFile) => string | undefined, mergeKey?: string, whilePlaying = false) {
     if (!currentMidiFile || media_state.type !== MediaFileType.midi) {
-        return;
+        return false;
     }
-    if (media_state.state !== PlayerActivity.idle) {
+    if (media_state.state !== PlayerActivity.idle && !whilePlaying) {
         toast('Stop the song first to edit its tracks', ToastSeverity.warning);
-        return;
+        return false;
     }
     const merge = mergeKey !== undefined && lastMerge?.key === mergeKey && Date.now() - lastMerge.at < EDIT_MERGE_MS &&
         canUndoMidiEdit();
     const copy = structuredClone(currentMidiFile);
     const message = edit(copy);
+    if (media_state.state !== PlayerActivity.idle && activeMidiPlayer && !activeMidiPlayer.adoptData(copy)) {
+        toast('Stop the song first to edit its tracks', ToastSeverity.warning);
+        return false;
+    }
     replaceCurrentMidiData(copy, !merge);
     lastMerge = mergeKey !== undefined ? {at: Date.now(), key: mergeKey} : undefined;
     if (message) {
         toast(message);
+    }
+    return true;
+}
+
+// How long the note about a track with several program changes stays (it is longer than the usual short messages)
+const PROGRAM_NOTE_MS = 9000;
+// Tracks (song and channel) the note was shown for in this session
+const programNoteShown = new Set<string>();
+
+function songTime(ms: number) {
+    const seconds = Math.max(0, ms) / 1000;
+    const minutes = Math.floor(seconds / 60);
+    return `${String(minutes).padStart(2, '0')}:${(seconds - minutes * 60).toFixed(1).padStart(4, '0')}`;
+}
+
+/**
+ * The preset dropdown of a track or its X-Touch encoder picked a program: it replaces the program in effect at the
+ * play position: the file's program change there (also while playing or paused: the coils get it at once; later
+ * changes stay), else the track's program at the start (its preset, saved with the song). The first time per track and
+ * song a note says that the track changes its program during the song and only this one was replaced.
+ */
+export function changeTrackProgram(channel: number, program: number) {
+    const mixer = getMixer();
+    const live = media_state.type !== MediaFileType.midi || media_state.live || !currentMidiFile || !currentTempoMap;
+    if (live) {
+        mixer?.setProgramForChannel(channel, program);
+        return;
+    }
+    const position = media_state.positionMs ?? 0;
+    const changes = laterProgramChanges(currentMidiFile, channel)
+        .map((pc) => ({...pc, ms: currentTempoMap.tickToMs(pc.tick)}));
+    const change = changes.filter((pc) => pc.ms <= position).pop();
+    if (!change) {
+        mixer?.setProgramForChannel(channel, program);
+    } else if (change.program !== program) {
+        if (refusedInShowMode('Editing tracks')) {
+            return;
+        }
+        const edited = editData((data) => {
+            setProgramChangeAt(data, channel, change.tick, program);
+            return undefined;
+        }, `program ${channel} ${change.tick}`, true);
+        if (!edited) {
+            return;
+        }
+        if (activeMidiPlayer) {
+            // In effect now: the coils switch at once (paused: on resume, which sends the program at the position)
+            playMidiEvent({channel, deltaTime: 0, programNumber: program, type: 'programChange'})
+                .catch((e) => console.error('Sending program change', e));
+        }
+        getMixer()?.updatePhysicalMixer();
+    }
+    const key = `${media_state.settingsKey}:${channel}`;
+    if (changes.length > 0 && !programNoteShown.has(key)) {
+        programNoteShown.add(key);
+        const name = mixer?.getChannelName(channel) ?? `Channel ${channel + 1}`;
+        const what = change ? `the change at ${songTime(change.ms)}` :
+            `the program at the start (until the first change at ${songTime(changes[0].ms)})`;
+        processIPC?.send(IPC_CONSTANTS_TO_RENDERER.noteFlash, {
+            ms: PROGRAM_NOTE_MS,
+            text: `${name} changes its program ${changes.length} time${changes.length === 1 ? '' : 's'} during the ` +
+                `song (the P… marks on its lane). Only ${what} was replaced; the other changes still happen as ` +
+                'before.',
+        });
     }
 }
 
@@ -178,6 +248,11 @@ async function saveAs() {
 }
 
 async function handle(request: MidiEditRequest) {
+    // The track's program at the start can be changed in show mode too (it checks itself for edits of the file)
+    if (request.kind === 'trackProgram') {
+        changeTrackProgram(request.channel, request.program);
+        return;
+    }
     if (refusedInShowMode('Editing tracks')) {
         return;
     }

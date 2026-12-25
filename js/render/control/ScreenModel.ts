@@ -49,7 +49,8 @@ export interface ScreenModel {
     maxOntime: number;
     openTab: (tab: TabKey) => any;
     // Short message at the bottom of the screen, e.g. "Hold the button to arm"
-    flash: (text: string) => any;
+    // A short message at the bottom of the window ("Stop the song first ..."); `ms`: how long (default 1.8 s)
+    flash: (text: string, ms?: number) => any;
     log: (level: AlarmLevel, message: string, coil?: CoilID) => any;
     // Double-click resets may never raise the output while anything is armed
     allowReset: (current: number, target: number) => boolean;

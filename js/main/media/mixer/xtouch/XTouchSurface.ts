@@ -11,7 +11,7 @@ import {
     getMasterDuty, getMasterOntime, getMasterOntimePercent, getPlayMode, setMasterDuty, setMasterOntimePercent,
 } from "../../../ipc/sliders";
 import {PAN_CENTRE} from "../../../midi/MidiMessages";
-import {changeTrackGlide} from "../../../midi/MidiEdits";
+import {changeTrackGlide, changeTrackProgram} from "../../../midi/MidiEdits";
 import {formatGlide, GLIDE_CC_MAX} from "../../../../common/Glide";
 import {glideMaxForTrack} from "../../../connection/GlideMax";
 import {getUIConfig} from "../../../UIConfigHandler";
@@ -375,7 +375,8 @@ export class XTouchSurface {
             content.bottom = flash ?? panText(pan);
             content.ring = [RingMode.boostCut, 1 + Math.round((pan / 127) * 10), pan === PAN_CENTRE];
         } else if (this.mode() === 'program') {
-            const program = this.mixer.getProgramFor(channel);
+            // The program in effect at the play position (follows the file's program changes, like the dropdown)
+            const program = this.mixer.getProgramInEffect(channel);
             const names = getUIConfig().syncedConfig.midiPrograms;
             // Live mode without a program: the input chooses ("externally selected")
             content.bottom = flash ?? (program !== undefined ? names[program] ?? `#${program}` :
@@ -1172,10 +1173,15 @@ export class XTouchSurface {
             // Live mode: left of the first program is "externally selected" (-1, the input's program changes apply)
             const count = getUIConfig().syncedConfig.midiPrograms.length;
             const lowest = media_state.live ? -1 : 0;
-            const current = this.mixer.getProgramFor(key.channel) ?? lowest;
+            const current = this.mixer.getProgramInEffect(key.channel) ?? lowest;
             const next = Math.max(lowest, Math.min(count - 1, current + ticks));
             if (next !== current) {
-                this.mixer.setProgramForChannel(key.channel, next);
+                if (media_state.live) {
+                    this.mixer.setProgramForChannel(key.channel, next);
+                } else {
+                    // Like the preset dropdown: the file's program change at the play position, else the start
+                    changeTrackProgram(key.channel, next);
+                }
             }
         } else if (this.mode() === 'glide') {
             // One click = one CC 5 step (1/127 of a second)
@@ -1199,13 +1205,13 @@ export class XTouchSurface {
         return this.mixer.getGlideInEffect(channel) ?? 0;
     }
 
-    /** Like the glide fader in the track menu: the file's glide change at the play position, else the start value */
     /** The coil whose max glide time the strip shows: the bank's coil (tracks of one coil), else the track's first */
     private glideMaxFor(channel: number) {
         const bank = this.currentBank();
         return glideMaxForTrack(channel, bank.kind === 'coilChannels' ? bank.coil : undefined);
     }
 
+    /** Like the glide fader in the track menu: the file's glide change at the play position, else the start value */
     private turnGlide(strip: number, channel: number, value: number) {
         const refused = changeTrackGlide(channel, value);
         if (refused) {

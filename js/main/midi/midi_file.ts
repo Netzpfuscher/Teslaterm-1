@@ -1,5 +1,5 @@
 import {IPC_CONSTANTS_TO_RENDERER} from "../../common/IPCConstantsToRenderer";
-import {glideChangeAt, SongTimeline} from "../../common/SongTimeline";
+import {glideChangeAt, programChangeAt, SongTimeline} from "../../common/SongTimeline";
 import {GLIDE_CC_KEY} from "../../common/Glide";
 import {TempoMap} from "./TempoMap";
 import fs from "fs";
@@ -682,6 +682,11 @@ export function filePanAt(channel: number, ms: number): number | undefined {
 }
 
 /** The file's glide time change (CC 5) in effect at a position, after the start; undefined before the first */
+/** The program change after the start in effect at a position (undefined: before the first one, or none) */
+export function fileProgramChangeAt(channel: number, ms: number) {
+    return programChangeAt(currentTimeline, channel, ms);
+}
+
 export function fileGlideChangeAt(channel: number, ms: number) {
     return glideChangeAt(currentTimeline, channel, ms);
 }

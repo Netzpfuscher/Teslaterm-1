@@ -227,11 +227,13 @@ export function MainScreen(props: MainScreenProps) {
     // Short message at the bottom ("Hold the button to arm")
     const [flashText, setFlashText] = useState<string>();
     const flashTimer = useRef<number>(undefined);
-    const flash = (text: string) => {
+    const flash = (text: string, ms = 1800) => {
         setFlashText(text);
         window.clearTimeout(flashTimer.current);
-        flashTimer.current = window.setTimeout(() => setFlashText(undefined), 1800);
+        flashTimer.current = window.setTimeout(() => setFlashText(undefined), ms);
     };
+    // Notes from main in the same place (e.g. the first program pick on a track with several program changes)
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.noteFlash, (note: {text: string, ms: number}) => flash(note.text, note.ms));
 
     // Effective mute of the coils: muted by hand, or another coil is soloed
     const anyCoilSolo = props.coils.some((c) => ui(c).solo);
