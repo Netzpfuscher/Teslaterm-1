@@ -3,7 +3,9 @@ import {Overlay, Popover} from "react-bootstrap";
 import {Hint, Icon} from "../TTWidgets";
 import {actions} from "./Actions";
 import {CoilInfo, coilColor, coilName, isConnected, statusIcon, temperature} from "./CoilModel";
-import {ScreenModel, TabKey} from "./ScreenModel";
+import {MediaState} from "../../common/IPCConstantsToRenderer";
+import {MediaFileType} from "../../common/MediaTypes";
+import {isPaused, isPlaying, ScreenModel, TabKey} from "./ScreenModel";
 
 function CoilTab(props: {model: ScreenModel, coil: CoilInfo, active: boolean}) {
     const {coil, model} = props;
@@ -72,13 +74,30 @@ function CoilTab(props: {model: ScreenModel, coil: CoilInfo, active: boolean}) {
     </div>;
 }
 
+/** Icon and hover text of the Playback tab: the state of the song player and the song */
+function playbackTabState(media: MediaState): {icon: string, hint: string, playing: boolean} {
+    if (media.type === MediaFileType.none) {
+        return {hint: 'No song loaded', icon: 'stop-fill', playing: false};
+    } else if (isPlaying(media)) {
+        return {hint: `Playing: ${media.title}`, icon: 'play-fill', playing: true};
+    } else if (isPaused(media)) {
+        return {hint: `Paused: ${media.title}`, icon: 'pause-fill', playing: false};
+    } else {
+        return {hint: `Stopped: ${media.title}`, icon: 'stop-fill', playing: false};
+    }
+}
+
 /** The Playback tab and one tab per coil */
 export function CoilTabs(props: {model: ScreenModel, tab: TabKey}) {
+    const playback = playbackTabState(props.model.media);
     return <div className={'tt-tabs'} role={'tablist'}>
-        <div className={'tt-tab' + (props.tab === 'play' ? ' tt-tab-active' : '')}>
-            <button type={'button'} className={'tt-tab-main'} onClick={() => props.model.openTab('play')}>
-                <Icon name={'play-fill'}/>Playback
-            </button>
+        <div className={'tt-tab' + (props.tab === 'play' ? ' tt-tab-active' : '') +
+            (playback.playing ? ' tt-tab-playing' : '')}>
+            <Hint hint={playback.hint}>
+                <button type={'button'} className={'tt-tab-main'} onClick={() => props.model.openTab('play')}>
+                    <Icon name={playback.icon} className={'tt-tab-state-icon'}/>Playback
+                </button>
+            </Hint>
         </div>
         {props.model.coils.map((coil) => <CoilTab
             key={coil.id}

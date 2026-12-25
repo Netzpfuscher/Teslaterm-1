@@ -227,21 +227,6 @@
 
 .tt-scope-stat-values b { margin-right: 3px; font-weight: 400; }
 
-.tt-media-progress {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    max-width: 100%;
-    overflow: hidden;
-    color: var(--tt-scope-muted);
-    font-size: 12px;
-}
-
-.tt-media-progress-icon { flex: 0 0 auto; color: var(--tt-accent); font-size: 10px; }
-.tt-media-progress-active { color: var(--tt-scope-text); }
-.tt-media-progress-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
 .tt-trace-stats { margin-top: 5px; margin-right: 10px; overflow: hidden; font-size: 12px; }
 .tt-trace-stat { margin-right: 10px; overflow: hidden; }
 

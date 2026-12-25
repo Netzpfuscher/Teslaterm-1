@@ -4,15 +4,11 @@ import {CoilID} from "../../../common/constants";
 import {NumericTelemetryMetadata} from "../../../common/TelemetryTypes";
 import {
     getToRenderIPCPerCoil,
-    IPC_CONSTANTS_TO_RENDERER,
-    MediaState,
     ScopeLine,
     ScopeText,
 } from "../../../common/IPCConstantsToRenderer";
-import {MediaFileType, PlayerActivity} from "../../../common/MediaTypes";
 import {useIPCListener} from "../../TTComponent";
 import {ControlledDraw, ControlledDrawProps, DrawCommand} from "./ControlledDraw";
-import {MediaProgress} from "./MediaProgress";
 import {QCWRamp} from "./QCWRamp";
 import {ScopeSettings} from "./ScopeSettings";
 import {CursorOverlay, CursorState, MeasurementPanel, useMeasurementSettings} from "./Measurements";
@@ -125,7 +121,7 @@ function TabWrapper(props: {tabs: TitledTab[], currentTab: number, setTab: (t: n
 }
 
 function MainOscilloscope(props: {
-    traces: OscilloscopeTrace[], media: MediaState, clearStats: () => void, state: ScopeState, totalTicks: number,
+    traces: OscilloscopeTrace[], clearStats: () => void, state: ScopeState, totalTicks: number,
     sources?: NumericTelemetryMetadata[], shown?: ShownSources, onToggleSource?: (name: string) => any,
     // Keeps the samples and the state of the screen, so popping the scope out or back in loses nothing
     store: ScopeStore,
@@ -252,9 +248,7 @@ function MainOscilloscope(props: {
                     <span className={'tt-scope-box-sub'}>{tickRate ? `${tickRate.toFixed(1)} Sa/s` : ''}</span>
                 </span>
             </Hint>
-            <div className={'tt-scope-toolbar-meta'}>
-                <MediaProgress {...props.media}/>
-            </div>
+            <div className={'tt-scope-toolbar-meta'}/>
             <Hint hint={'Back to the default scale: the newest samples at the right edge, one sample per pixel, each ' +
                 'channel over its full range (or double-click the picture). Zoom in time with the mouse wheel in the ' +
                 'picture, each channel with the buttons in its box below (or Ctrl+wheel for the selected channel).'}>
@@ -347,7 +341,6 @@ export function SavedScope(props: {store: ScopeStore, rate: number}) {
     useSyncExternalStore(store.subscribe, store.getVersion);
     return <MainOscilloscope
         traces={store.traces}
-        media={{progressPercent: 0, state: PlayerActivity.idle, title: "", type: MediaFileType.none}}
         clearStats={() => store.clearStats()}
         state={'saved'}
         totalTicks={store.totalTicks}
@@ -362,14 +355,9 @@ export function SavedScope(props: {store: ScopeStore, rate: number}) {
 export function Oscilloscope(props: OscilloscopeProps) {
     const store = useScopeStore(props.coil);
     const [currentTabWrapping, setCurrentTab] = useState(0);
-    const [mediaState, setMediaState] = useState<MediaState>(
-        {progressPercent: 0, state: PlayerActivity.idle, title: "", type: MediaFileType.none},
-    );
-    useIPCListener(IPC_CONSTANTS_TO_RENDERER.redrawMedia, setMediaState);
     const tabContents: TitledTab[] = [{
         content: <MainOscilloscope
             traces={store.traces}
-            media={mediaState}
             clearStats={() => store.clearStats()}
             state={props.state || 'idle'}
             totalTicks={store.totalTicks}
