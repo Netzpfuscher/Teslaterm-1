@@ -42,7 +42,8 @@ export function makeDefaultOptions(startNote = 0, endNote = 127): MapOptions {
 export function plainEnvelope(firstId: BlockId, x = 0, y = 0): Block[] {
     return [
         block(firstId, x, y, KnownValue.volume, JUMP, 1, 1, {outputBlocks: [firstId + 1], offBlock: firstId + 2}),
-        block(firstId + 1, x + 240, y, KnownValue.volume, JUMP, 1, 1, {offBlock: firstId + 2, persistent: true}),
+        // Sustain: sets the volume again every 10 ms (the UD3's default block period)
+        block(firstId + 1, x + 240, y, KnownValue.volume, JUMP, 1, 10, {offBlock: firstId + 2, persistent: true}),
         block(firstId + 2, x + 240, y + 150, KnownValue.volume, JUMP, 0, 1,
             {offBehavior: NoteOffBehavior.INVERTED}),
     ];
@@ -84,7 +85,7 @@ export const TEMPLATES: Template[] = [
             block(id + 1, x + 240, y, KnownValue.volume,
                 {growthFactor: constant(0.95), type: ModulationType.exp}, 0.6, 5,
                 {offBlock: id + 3, outputBlocks: [id + 2]}),
-            block(id + 2, x + 480, y, KnownValue.volume, JUMP, 0.6, 1, {offBlock: id + 3, persistent: true}),
+            block(id + 2, x + 480, y, KnownValue.volume, JUMP, 0.6, 10, {offBlock: id + 3, persistent: true}),
             block(id + 3, x + 240, y + 150, KnownValue.volume,
                 {growthFactor: constant(0.85), type: ModulationType.exp}, 0, 5,
                 {offBehavior: NoteOffBehavior.INVERTED}),
