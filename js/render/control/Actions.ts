@@ -17,6 +17,7 @@ export const actions = {
     loadSong: (index: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.loadIndex, index),
     stepSong: (step: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.step, step),
     loadNextSong: () => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.loadNext, undefined),
+    skipSong: (forward: boolean) => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.skip, forward),
     clearPlaylist: () => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.clear, undefined),
     moveSong: (from: number, to: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.move, [from, to]),
     reconnect: (coil: CoilID) => processIPC.send(getToMainIPCPerCoil(coil).menu.reconnect, undefined),

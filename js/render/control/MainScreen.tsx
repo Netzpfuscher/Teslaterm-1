@@ -6,6 +6,7 @@ import {
     ConfirmationRequest,
     ConnectionStatus,
     IPC_CONSTANTS_TO_RENDERER,
+    MediaKey,
     MediaState,
     SongListData,
     ToastSeverity,
@@ -514,6 +515,45 @@ export function MainScreen(props: MainScreenProps) {
         window.addEventListener('keydown', listener, true);
         return () => window.removeEventListener('keydown', listener, true);
     }, []);
+
+    // The keyboard's media keys (if switched on in "Keyboard Settings", main/MediaKeys.ts). They arrive whatever
+    // window has the focus, so they are stricter than the keys above: Play/Pause is the Space key's action, and
+    // nothing starts in TR or Live mode or while a dialog is open. Stopping and pausing always work.
+    const mediaKey = (key: MediaKey) => {
+        const trOn = trRunning || coils.some((c) => c.ud.transientActive);
+        const outputOn = trOn || isPlaying(media);
+        const dialogOpen = !!document.querySelector('.modal.show');
+        const mayStart = () => {
+            if (mode !== 'music') {
+                flash(`The media keys only start songs in Music mode (${mode === 'tr' ? 'TR' : 'Live'} mode is on)`);
+            } else if (dialogOpen) {
+                flash('Close the dialog first, then the media keys can start a song');
+            } else {
+                return true;
+            }
+            return false;
+        };
+        if (key === 'playPause') {
+            // Pauses the song or stops TR; otherwise starts the song
+            if (outputOn || mayStart()) {
+                playPause();
+            }
+        } else if (key === 'stop') {
+            if (trOn) {
+                // Stops TR (and a song, should one play)
+                stopOutput();
+            } else if (media.type !== MediaFileType.none) {
+                // Like the Stop button: stops; while stopped, back to the cue point or the start
+                actions.stopMedia();
+            }
+        } else if ((key === 'next' || key === 'previous') && mayStart()) {
+            // Next / previous song, like the X-Touch's skip keys: a playing song is replaced by the new one
+            if (songs.songs.length > 0) {
+                actions.skipSong(key === 'next');
+            }
+        }
+    };
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.mediaKey, mediaKey);
 
     // Coils register one after the other; the state the main process sends together with the registration arrives
     // before this screen listens to the new coil, so ask for everything again whenever a coil is added

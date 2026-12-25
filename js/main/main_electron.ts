@@ -9,8 +9,14 @@ import {askUser} from "./ipc/AppQuestion";
 import {isShowMode} from "./ShowMode";
 import {trackPopOut} from "./PopOutWindows";
 import {watchWindow} from "./HangWatch";
+import {applyMediaKeys, releaseMediaKeys} from "./MediaKeys";
 
 export let mainWindow: BrowserWindow;
+
+// The media keys are Teslaterm's own (main/MediaKeys.ts, only if switched on). Without this, Chromium takes them for
+// the sound of the window (the PC preview) whenever Windows thinks Teslaterm is the current media player, and
+// registered keys only arrive in that case.
+app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling');
 
 function createWindow() {
     init();
@@ -32,6 +38,8 @@ function createWindow() {
     mainWindow.setMenuBarVisibility(false);
     // A frozen or stuttering window is written to the error log
     watchWindow(mainWindow);
+    // The keyboard's media keys, if switched on ("Keyboard Settings")
+    applyMediaKeys(true);
 
     // Pop-out windows (undocked sidebars, scope, console) are blank windows filled by the main window's renderer
     // (render/PopOutWindow.tsx); nothing else may open a window
@@ -143,6 +151,7 @@ app.on('will-quit', (event: {preventDefault: () => void}) => {
 });
 
 app.on('will-quit', saveUIConfigNow);
+app.on('will-quit', releaseMediaKeys);
 
 // Simulated coils (connection types "Simulated UD3"): their simulators end with Teslaterm
 app.on('quit', () => {

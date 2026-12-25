@@ -32,6 +32,7 @@ export class MixerIPC {
         processIPC.on(playback.step, (step) => getMixer()?.stepNextSong(step));
         processIPC.on(IPC_CONSTANTS_TO_MAIN.songSettingsCheckpoint, () => askAboutUnsavedSongSettings());
         processIPC.onAsync(playback.loadNext, async () => getMixer()?.loadNextSong());
+        processIPC.onAsync(playback.skip, async (forward) => getMixer()?.skipSong(forward));
         processIPC.on(playback.clear, () => !refusedInShowMode('Clearing the playlist') && getMixer()?.clearPlaylist());
         processIPC.onAsync(playback.remove, async (index) => {
             if (!refusedInShowMode('Removing songs')) {

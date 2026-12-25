@@ -90,6 +90,10 @@ export const IPC_CONSTANTS_TO_RENDERER = {
         progress: makeKey<VMSProgress>('vms-progress'),
     },
     redrawMedia: makeKey<MediaState>('scope-draw-media'),
+    // A media key of the keyboard was pressed (main/MediaKeys.ts); the main screen acts on it like on its own keys
+    mediaKey: makeKey<MediaKey>('media-key'),
+    // Whether the media keys are in use, and which of them Teslaterm could not get
+    mediaKeyState: makeKey<MediaKeyState>('media-key-state'),
     // Control surface (X-Touch) keys that act on screen state
     surfaceAction: makeKey<SurfaceAction>('surface-action'),
     // Level meters of coils and tracks (only sent when they changed)
@@ -218,6 +222,16 @@ export interface ScopeText {
     readonly size: number;
     readonly str: string;
     readonly center: boolean;
+}
+
+// The keyboard's media keys Teslaterm can use
+export type MediaKey = 'playPause' | 'stop' | 'next' | 'previous';
+
+export interface MediaKeyState {
+    // The setting ("Use the media keys")
+    on: boolean;
+    // Keys Teslaterm could not get although the setting is on (another program holds them), as shown to the user
+    failed: string[];
 }
 
 export interface MediaState {

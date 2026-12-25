@@ -2,7 +2,7 @@ import {useSyncExternalStore} from "react";
 
 /*
  * Keyboard shortcuts of the main screen (MainScreen.tsx, the note view's zoom in MusicPanel.tsx), assignable in the
- * shortcut editor (ShortcutEditor.tsx, top bar menu). Stored per computer. Esc always stays the E-stop.
+ * shortcut editor (ShortcutEditor.tsx, top bar menu "Keyboard Settings…"). Stored per computer. Esc always stays the E-stop.
  */
 
 export type ShortcutAction = 'estop' | 'playPause' | 'nextUp' | 'nextDown' | 'loadNext' | 'back5' | 'forward5' |

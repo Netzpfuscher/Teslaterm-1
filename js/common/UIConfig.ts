@@ -47,6 +47,9 @@ export interface SyncedUIConfig {
     mainView: MainView;
     centralTelemetry: string[];
     midiPrograms: string[];
+    // The keyboard's media keys (Play/Pause, Stop, Next, Previous) control the player (main/MediaKeys.ts). Off unless
+    // switched on: while it is on, other programs (music players, browsers) don't get these keys
+    mediaKeys?: boolean;
 
     advancedOptions: AdvancedOptions;
     showmodeOptions: ShowModeOptions;

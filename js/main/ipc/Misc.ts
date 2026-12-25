@@ -18,6 +18,7 @@ import {media_state} from "../media/media_player";
 import {playLiveMidi} from "../midi/MidiComms";
 import {midiPresetProblem, sendSongTimeline} from "../midi/midi_file";
 import {MediaFileType} from "../../common/MediaTypes";
+import {announceMediaKeyProblem, applyMediaKeys, sendMediaKeyState} from "../MediaKeys";
 import {getUIConfig, setUIConfig} from "../UIConfigHandler";
 import {sendSessionState} from "../vms/SessionVMS";
 import {ipcs, MainIPC} from "./IPCProvider";
@@ -98,7 +99,17 @@ export class CommonMiscIPC {
             playLiveMidi(msg).catch((e) => console.error('Playing MIDI from the input', e));
         });
         this.processIPC.onAsync(IPC_CONSTANTS_TO_MAIN.setLiveMode, (on) => media_state.setLive(on));
-        this.processIPC.on(IPC_CONSTANTS_TO_MAIN.setUIConfig, setUIConfig);
+        this.processIPC.on(IPC_CONSTANTS_TO_MAIN.setUIConfig, (newConfig) => {
+            setUIConfig(newConfig);
+            if ('mediaKeys' in newConfig) {
+                applyMediaKeys();
+            }
+        });
+        // Sent when the main screen appears (render/control/ShortcutEditor.tsx), and when "Keyboard Settings" opens
+        this.processIPC.on(IPC_CONSTANTS_TO_MAIN.requestMediaKeyState, () => {
+            sendMediaKeyState();
+            announceMediaKeyProblem();
+        });
         this.processIPC.on(
             IPC_CONSTANTS_TO_MAIN.centralTab.requestCentralTelemetrySync,
             () => forEachCoil((coil) => ipcs.meters(coil).sendCentralTelemetry()),

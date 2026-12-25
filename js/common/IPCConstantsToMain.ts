@@ -94,6 +94,9 @@ export const IPC_CONSTANTS_TO_MAIN = {
         step: makeKey<number>('playlist-step'),
         // Loads the song marked as next, only while stopped (Enter)
         loadNext: makeKey<undefined>('playlist-load-next'),
+        // Skips to the next song (true) or the one played before (false), like the X-Touch's left / right keys: a
+        // playing song is replaced by the new one, which then plays
+        skip: makeKey<boolean>('playlist-skip'),
         // Removes every song
         clear: makeKey<undefined>('playlist-clear'),
         move: makeKey<[from: number, to: number]>('playlist-move'),
@@ -171,6 +174,8 @@ export const IPC_CONSTANTS_TO_MAIN = {
         twinLevels: makeKey<Array<[CoilID, number]>>('preview-twin-levels'),
     },
     requestFullSync: makeKey<undefined>('request-full-sync'),
+    // Asks for the state of the media keys (answer: mediaKeyState)
+    requestMediaKeyState: makeKey<undefined>('request-media-key-state'),
     // Mute, solo and preview of the coils and tracks for the control surface (X-Touch)
     surfaceStatus: makeKey<SurfaceStatus>('surface-status'),
     // Song time (ms) per jog wheel tick while scrubbing, for the zoom of the song view (0: the default)
