@@ -394,10 +394,11 @@ export function Inspector(props: InspectorProps) {
             <div className={'tt-empty-note'}>
                 Click a block or a connection to see its settings.<br/><br/>
                 Drag a block to move it; drag on the empty grid to select several blocks (left to right: every
-                block the box touches, right to left: only blocks fully inside). Right-drag moves the view, the
-                wheel zooms. "Arrange" lays the blocks out automatically. Hover a block and drag from its right dot
-                to connect what happens next, or from its bottom dot to choose what happens when the key is
-                released; drag from the "Note on" dot to choose the first block.
+                block the box touches, right to left: only blocks fully inside). Right-click opens a menu (add a
+                block there, delete the selection); right-drag moves the view, the wheel zooms. "Arrange" lays the
+                blocks out automatically. Hover a block and drag from its right dot to connect what happens next, or
+                from its bottom dot to choose what happens when the key is released; drag from the "Note on" dot to
+                choose the first block.
             </div>
         </div>;
     }

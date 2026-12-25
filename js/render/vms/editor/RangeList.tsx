@@ -12,6 +12,8 @@ export interface RangeListProps {
     update: (index: number, patch: Partial<MapOptions>) => any;
     remove: (index: number) => any;
     readOnly: boolean;
+    // Right-click on the list: on a range (its index; it is selected first) or elsewhere in the list
+    openMenu?: (ev: React.MouseEvent, index: number | undefined) => any;
 }
 
 const FLAGS: Array<{key: keyof MapOptions, label: string, hint: string}> = [
@@ -94,7 +96,19 @@ export function RangeList(props: RangeListProps) {
     const colliding = new Set(collisions.flat());
     const partners = (i: number) => collisions.filter((c) => c.includes(i)).map(([a, b]) => (a === i ? b : a) + 1);
     const maps = props.program.maps;
-    return <div className={'tt-vrl'}>
+    const onContextMenu = (ev: React.MouseEvent) => {
+        // Text fields keep their own menu
+        if (!props.openMenu || (ev.target as HTMLElement).closest('input, select, textarea')) {
+            return;
+        }
+        const row = (ev.target as HTMLElement).closest<HTMLElement>('[data-range-index]');
+        const index = row ? Number(row.dataset.rangeIndex) : undefined;
+        if (index !== undefined && index !== props.selected) {
+            props.select(index);
+        }
+        props.openMenu(ev, index);
+    };
+    return <div className={'tt-vrl'} onContextMenu={onContextMenu}>
         <button type={'button'} className={'tt-vrl-head'} aria-expanded={open} onClick={() => setOpen(!open)}>
             <Icon name={open ? 'chevron-down' : 'chevron-right'}/>
             <span className={'tt-panel-title'}>Note ranges</span>
@@ -130,6 +144,7 @@ export function RangeList(props: RangeListProps) {
                 return <fieldset
                     key={i}
                     role={'row'}
+                    data-range-index={i}
                     disabled={props.readOnly}
                     className={'tt-vrl-row' + (i === props.selected ? ' tt-vrl-selected' : '') +
                         (bad ? ' tt-vrl-overlap' : '')}

@@ -73,6 +73,9 @@ export interface BlockGraphProps {
     toolbar?: React.ReactNode;
     // Shown in the bottom left corner (the preview's voice values)
     overlay?: React.ReactNode;
+    // Right-click (without dragging the view): `at` in graph coordinates, `selection` as it is after the click (a block
+    // that was not selected is selected first)
+    openMenu?: (ev: React.MouseEvent, at: Point, selection: GraphSelection) => any;
 }
 
 interface View {
@@ -81,7 +84,7 @@ interface View {
     k: number;
 }
 
-interface Point {
+export interface Point {
     x: number;
     y: number;
 }
@@ -163,6 +166,9 @@ export function BlockGraph(props: BlockGraphProps) {
     const [view, setView] = useState<View>({k: 1, x: 40, y: 40});
     const [gesture, setGesture] = useState<Gesture>();
     const [hover, setHover] = useState<BlockId | 'start'>();
+    // Where the right button went down and whether the view was dragged since: a right-click without dragging opens
+    // the menu
+    const rightDown = useRef<{x: number, y: number, moved: boolean}>(undefined);
     const selectedIds = new Set(selectedBlockIds(props.selection));
     const toWorld = (clientX: number, clientY: number): Point => {
         const rect = container.current.getBoundingClientRect();
@@ -237,6 +243,9 @@ export function BlockGraph(props: BlockGraphProps) {
             return;
         }
         if (gesture.type === 'pan') {
+            if (rightDown.current && Math.hypot(ev.clientX - rightDown.current.x, ev.clientY - rightDown.current.y) > 4) {
+                rightDown.current.moved = true;
+            }
             setView({...gesture.view, x: gesture.view.x + ev.clientX - gesture.start.x,
                 y: gesture.view.y + ev.clientY - gesture.start.y});
         } else if (gesture.type === 'move') {
@@ -382,7 +391,23 @@ export function BlockGraph(props: BlockGraphProps) {
                 ev.preventDefault();
             }
         }}
-        onContextMenu={(ev) => ev.preventDefault()}
+        onContextMenu={(ev) => {
+            ev.preventDefault();
+            const dragged = rightDown.current?.moved;
+            rightDown.current = undefined;
+            if (dragged || !props.openMenu) {
+                return;
+            }
+            const at = toWorld(ev.clientX, ev.clientY);
+            const block = blockAt(at);
+            let selection = props.selection;
+            if (block && !selectedIds.has(block.uid)) {
+                // Right-clicking a block that isn't selected selects it, so the menu acts on it
+                selection = {id: block.uid, kind: 'block'};
+                props.select(selection);
+            }
+            props.openMenu(ev, at, selection);
+        }}
         onPointerDown={(ev) => {
             ev.preventDefault();
             container.current.focus();
@@ -395,7 +420,8 @@ export function BlockGraph(props: BlockGraphProps) {
                 }
                 setGesture({additive: ev.shiftKey, before: [...selectedIds], cursor: p, start: p, type: 'box'});
             } else {
-                // Right or middle: move the view
+                // Right or middle: move the view (a right-click without moving opens the menu)
+                rightDown.current = ev.button === 2 ? {moved: false, x: ev.clientX, y: ev.clientY} : undefined;
                 setGesture({start: {x: ev.clientX, y: ev.clientY}, type: 'pan', view});
             }
         }}

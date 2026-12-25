@@ -9,12 +9,13 @@ import {findFreeId} from "../../../common/vms/VMSOperations";
 import {builtInDefaultMap, makeRange, TEMPLATES} from "../../../common/vms/VMSTemplates";
 import {noteName} from "../../../common/vms/VMSUnits";
 import {computeRoles, findIn, Issue, normalizeMap, validateProgram} from "../../../common/vms/VMSValidation";
+import {ContextMenu, ContextMenuEntry, ContextMenuState, openContextMenu} from "../../ContextMenu";
 import {processIPC} from "../../ipc/IPCProvider";
 import {useDropCallback} from "../../ScreenWithDrop";
 import {useIPCListener} from "../../TTComponent";
 import {TTDropdown} from "../../TTDropdown";
 import {Hint, Icon, useConfirm} from "../../TTWidgets";
-import {BlockGraph, BlockMove, ConnectionKind, GraphSelection, selectedBlockIds} from "./BlockGraph";
+import {BlockGraph, BlockMove, ConnectionKind, GraphSelection, Point, selectedBlockIds} from "./BlockGraph";
 import {VoiceOverlay} from "./VoiceOverlay";
 import {PreviewEngine} from "../preview/PreviewEngine";
 import {Inspector} from "./Inspector";
@@ -125,6 +126,8 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
     const [programIndex, setProgramIndex] = useState(0);
     const [mapIndex, setMapIndex] = useState(0);
     const [selection, setSelection] = useState<GraphSelection>();
+    // The open right-click menu (block graph, note ranges)
+    const [menu, setMenu] = useState<ContextMenuState>();
     const [status, setStatus] = useState<string>();
     const [playingNote, setPlayingNote] = useState<number>();
     const [runningBlocks, setRunningBlocks] = useState(new Set<number>());
@@ -329,11 +332,13 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
         setMapIndex(Math.max(0, index <= mapIndex ? mapIndex - 1 : mapIndex));
         setSelection(undefined);
     };
-    const addTemplate = (index: number) => {
+    /** Adds the blocks of a template: at `at` (graph coordinates, the right-click menu), else right of all blocks */
+    const addTemplate = (index: number, at?: Point) => {
         const firstId = findFreeId(programs);
         const right = map.blocks.length === 0 ? 0 : Math.max(...map.blocks.map((b) => b.visualX)) + 280;
         const top = map.blocks.length === 0 ? 0 : Math.min(...map.blocks.map((b) => b.visualY));
-        const blocks = TEMPLATES[index].make(firstId, right, top);
+        const blocks = at ? TEMPLATES[index].make(firstId, Math.round(at.x), Math.round(at.y)) :
+            TEMPLATES[index].make(firstId, right, top);
         updateMap((m) => {
             m.blocks.push(...blocks);
             if (!findIn(m, m.startBlock)) {
@@ -374,6 +379,82 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
         return [first, last];
     })();
     const programTitle = (i: number) => `${i + 1} · ${programs[i].name || 'Unnamed'}`;
+    /** A range for the unused notes */
+    const addFreeRange = () => {
+        if (!freeNotes) {
+            return;
+        }
+        const id = findFreeId(programs);
+        commit((d) => d[programIndex].maps.push(makeRange(id, freeNotes[0], freeNotes[1])));
+        setMapIndex(program.maps.length);
+    };
+    /** Deletes the selected blocks, or the selected connection (Delete key, right-click menu) */
+    const deleteSelection = (sel: GraphSelection) => {
+        if (sel?.kind === 'block' || sel?.kind === 'blocks') {
+            deleteBlocks(selectedBlockIds(sel));
+        } else if (sel?.kind === 'connection') {
+            removeConnection(sel.from, sel.type, sel.to);
+        }
+    };
+    const readOnlyHint = 'The built-in presets can\'t be changed';
+    /** Right-click on the block graph: add a block where it was clicked, delete what is selected */
+    const openGraphMenu = (ev: React.MouseEvent, at: Point, sel: GraphSelection) => {
+        const ids = selectedBlockIds(sel);
+        const what = sel?.kind === 'connection' ? 'connection' : ids.length > 1 ? `${ids.length} blocks` : 'block';
+        const entries: ContextMenuEntry[] = [
+            {kind: 'header', label: 'Add block here'},
+            ...TEMPLATES.map((t, i): ContextMenuEntry => ({
+                disabled: readOnly,
+                disabledHint: readOnlyHint,
+                hint: `${t.help}. It is placed where you right-clicked.`,
+                icon: 'plus-lg',
+                label: t.name,
+                onSelect: () => addTemplate(i, at),
+            })),
+            {kind: 'divider'},
+            {
+                danger: true,
+                disabled: readOnly || !sel,
+                disabledHint: readOnly ? readOnlyHint : 'Nothing is selected. Right-click a block (or click it, or ' +
+                    'drag a box around several) to choose what to delete.',
+                hint: sel?.kind === 'connection' ? 'Removes the selected connection; the blocks stay' :
+                    `Removes the selected ${what} and ${ids.length > 1 ? 'their' : 'its'} connections. Ctrl+Z ` +
+                    'brings it back.',
+                icon: 'trash',
+                label: `Delete ${what}`,
+                onSelect: () => deleteSelection(sel),
+                shortcut: 'Del',
+            },
+        ];
+        setMenu(openContextMenu(ev, entries));
+    };
+    /** Right-click on the note range list: add a range for the unused notes, delete the range */
+    const openRangeMenu = (ev: React.MouseEvent, index: number | undefined) => {
+        const target = index ?? (map ? mapIndex : undefined);
+        const entries: ContextMenuEntry[] = [
+            {
+                disabled: readOnly || !freeNotes,
+                disabledHint: readOnly ? readOnlyHint : 'Every note already has a range. To make room, split a ' +
+                    'range ("Split range") or make one smaller.',
+                hint: freeNotes ? `A new range for the notes no range plays yet (${noteName(freeNotes[0])}–` +
+                    `${noteName(freeNotes[1])}), with a plain on/off sound to start from` : undefined,
+                icon: 'plus-lg',
+                label: 'Add range',
+                onSelect: addFreeRange,
+            },
+            {
+                danger: true,
+                disabled: readOnly || target === undefined,
+                disabledHint: readOnly ? readOnlyHint : 'There is no range to delete',
+                hint: target !== undefined ? `Removes range ${target + 1} and its blocks. Ctrl+Z brings it back.` :
+                    undefined,
+                icon: 'trash',
+                label: target !== undefined ? `Delete range ${target + 1}` : 'Delete range',
+                onSelect: () => target !== undefined && deleteRange(target),
+            },
+        ];
+        setMenu(openContextMenu(ev, entries));
+    };
 
     return <div className={'tt-vms'} ref={mainRef}>
         <Modal show={liveNote} onHide={() => setLiveNote(false)} centered>
@@ -536,11 +617,9 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
                         </Hint>
                         {freeNotes && <Hint hint={`Add a range for the unused notes ${noteName(freeNotes[0])}–` +
                             noteName(freeNotes[1])}>
-                            <button type={'button'} className={'tt-chip-btn'} onClick={() => {
-                                const id = findFreeId(programs);
-                                commit((d) => d[programIndex].maps.push(makeRange(id, freeNotes[0], freeNotes[1])));
-                                setMapIndex(program.maps.length);
-                            }}><Icon name={'plus-lg'}/>Add range</button>
+                            <button type={'button'} className={'tt-chip-btn'} onClick={addFreeRange}>
+                                <Icon name={'plus-lg'}/>Add range
+                            </button>
                         </Hint>}
                         <Hint hint={'Delete the selected range and its blocks'}>
                             <button type={'button'} className={'tt-chip-btn'} disabled={!map}
@@ -558,6 +637,7 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
                     update={(i, o) => commit((d) => Object.assign(d[programIndex].maps[i].options, o))}
                     remove={deleteRange}
                     readOnly={readOnly}
+                    openMenu={openRangeMenu}
                 />
                 {map ? <>
                     <BlockGraph
@@ -589,13 +669,8 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
                         arrange={arrange}
                         connect={connect}
                         removeConnection={removeConnection}
-                        deleteSelected={() => {
-                            if (selection?.kind === 'block' || selection?.kind === 'blocks') {
-                                deleteBlocks(selectedBlockIds(selection));
-                            } else if (selection?.kind === 'connection') {
-                                removeConnection(selection.from, selection.type, selection.to);
-                            }
-                        }}
+                        deleteSelected={() => deleteSelection(selection)}
+                        openMenu={openGraphMenu}
                         toolbar={!readOnly && <>
                             <TTDropdown title={<><Icon name={'plus-lg'}/> Add</>} variant={'outline-secondary'}
                                 className={'tt-vadd'} menuMinWidth={260}>
@@ -632,6 +707,7 @@ export function VmsEditorScreen(props: VmsEditorScreenProps) {
             </div>
         </div>
         {confirmDialog}
+        {menu && <ContextMenu at={menu} entries={menu.entries} close={() => setMenu(undefined)}/>}
     </div>;
 }
 
