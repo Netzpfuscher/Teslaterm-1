@@ -163,17 +163,9 @@ export function useWheel(props: Pick<FaderProps, 'disabled' | 'max' | 'min' | 'o
     };
 }
 
-function useDrag(
-    props: FaderProps, fraction: (ev: React.PointerEvent, rect: DOMRect) => number,
-) {
-    const dragging = useRef(false);
+/** What faders and knobs share: wheel, double-click reset and the arrow keys */
+function useFaderBasics(props: FaderProps) {
     const wheelRef = useWheel(props);
-    const set = (ev: React.PointerEvent) => {
-        const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-        const raw = props.min + fraction(ev, rect) * (props.max - props.min);
-        const step = props.step || 1;
-        props.onChange(clamp(Math.round(raw / step) * step, props.min, props.max));
-    };
     return {
         ref: wheelRef,
         onDoubleClick: () => {
@@ -194,6 +186,21 @@ function useDrag(
                 ev.preventDefault();
             }
         },
+    };
+}
+
+function useDrag(
+    props: FaderProps, fraction: (ev: React.PointerEvent, rect: DOMRect) => number,
+) {
+    const dragging = useRef(false);
+    const set = (ev: React.PointerEvent) => {
+        const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+        const raw = props.min + fraction(ev, rect) * (props.max - props.min);
+        const step = props.step || 1;
+        props.onChange(clamp(Math.round(raw / step) * step, props.min, props.max));
+    };
+    return {
+        ...useFaderBasics(props),
         onPointerDown: (ev: React.PointerEvent) => {
             if (props.disabled || ev.button !== 0) {
                 return;
@@ -216,6 +223,65 @@ function useDrag(
         onPointerUp: () => dragging.current = false,
         onPointerCancel: () => dragging.current = false,
         onLostPointerCapture: () => dragging.current = false,
+    };
+}
+
+// Knob: dragging this many pixels (up or to the right) turns it through its whole range; with Shift ten times as far
+const KNOB_PIXELS_FULL_RANGE = 200;
+const KNOB_FINE_FACTOR = 10;
+// The mouse has to move this far before a knob starts to turn, so a click or a double-click never changes the value
+const KNOB_DEAD_ZONE = 3;
+
+/**
+ * Turning a knob: the value follows how far the mouse moved since it went down (up / right: more, down / left: less),
+ * never where it went down. A click alone changes nothing.
+ */
+function useTurn(props: FaderProps) {
+    // Where the current stretch of the drag started (a new stretch starts when Shift is pressed or released)
+    const drag = useRef<{x: number, y: number, value: number, fine: boolean, moved: boolean}>(undefined);
+    const stop = () => drag.current = undefined;
+    return {
+        ...useFaderBasics(props),
+        onPointerDown: (ev: React.PointerEvent) => {
+            if (props.disabled || ev.button !== 0) {
+                return;
+            }
+            ev.preventDefault();
+            (ev.currentTarget as HTMLElement).focus({preventScroll: true});
+            (ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId);
+            drag.current = {fine: ev.shiftKey, moved: false, value: props.value, x: ev.clientX, y: ev.clientY};
+        },
+        onPointerMove: (ev: React.PointerEvent) => {
+            const d = drag.current;
+            if (!d) {
+                return;
+            } else if (!(ev.buttons & 1) || props.disabled) {
+                stop();
+                return;
+            }
+            const pixels = (ev.clientX - d.x) + (d.y - ev.clientY);
+            if (!d.moved) {
+                if (Math.abs(pixels) < KNOB_DEAD_ZONE) {
+                    return;
+                }
+                // Start turning from here, so the value doesn't jump by the dead zone
+                drag.current = {...d, moved: true, x: ev.clientX, y: ev.clientY};
+                return;
+            }
+            if (d.fine !== ev.shiftKey) {
+                drag.current = {fine: ev.shiftKey, moved: true, value: props.value, x: ev.clientX, y: ev.clientY};
+                return;
+            }
+            const perPixel = (props.max - props.min) / KNOB_PIXELS_FULL_RANGE / (d.fine ? KNOB_FINE_FACTOR : 1);
+            const step = props.step || 1;
+            const target = clamp(Math.round((d.value + pixels * perPixel) / step) * step, props.min, props.max);
+            if (target !== props.value) {
+                props.onChange(target);
+            }
+        },
+        onPointerUp: stop,
+        onPointerCancel: stop,
+        onLostPointerCapture: stop,
     };
 }
 
@@ -256,6 +322,60 @@ export function VFader(props: FaderProps) {
         <div className={'tt-fader-value'} onDoubleClick={handlers.onDoubleClick}>{props.format(props.value)}</div>
         {props.real !== undefined &&
             <div className={'tt-fader-real' + (props.realLimited ? ' tt-limited' : '')}>{props.real}</div>}
+    </div>;
+}
+
+// The knob's arc: 270 degrees, open at the bottom
+const KNOB_ARC = 'M9.27 34.73A18 18 0 1 1 34.73 34.73';
+const KNOB_SWEEP_DEGREES = 270;
+
+/**
+ * A fader as a rotary knob, for where there is no room for faders (FaderBank). Same value, range, steps, wheel, keys and
+ * double-click reset as VFader; it is turned by dragging (see useTurn) and never jumps to where it was clicked. The
+ * small knobs of the track list (MusicPanel.tsx) are turned the same way.
+ */
+export function FaderKnob(props: FaderProps) {
+    const handlers = useTurn(props);
+    const p = percent(props);
+    const color = props.color || 'var(--tt-accent)';
+    const turnHint = 'Drag up or right to turn it up, down or left to turn it down (hold Shift for fine steps), or use ' +
+        'the mouse wheel. A click alone changes nothing.';
+    return <div className={'tt-fknob' + (props.disabled ? ' tt-disabled' : '')}>
+        <div className={'tt-fader-label'}>{props.label}</div>
+        <Hint hint={props.hint ? <>{props.hint} {turnHint}</> : turnHint} placement={'top'}>
+            <div className={'tt-fknob-body'}>
+                <div
+                    className={'tt-fknob-dial'}
+                    role={'slider'}
+                    tabIndex={props.disabled ? -1 : 0}
+                    aria-label={props.label}
+                    aria-valuemin={props.min}
+                    aria-valuemax={props.max}
+                    aria-valuenow={props.value}
+                    aria-valuetext={props.format(props.value)}
+                    {...handlers}
+                >
+                    <svg viewBox={'0 0 44 44'} aria-hidden={true}>
+                        <path d={KNOB_ARC} className={'tt-fknob-arc-bg'}/>
+                        <path d={KNOB_ARC} className={'tt-fknob-arc'} stroke={color} pathLength={100}
+                            strokeDasharray={`${p} 100`}/>
+                        <circle cx={22} cy={22} r={12.5} className={'tt-fknob-cap'}/>
+                        <line x1={22} y1={11.5} x2={22} y2={17.5} className={'tt-fknob-pointer'} stroke={color}
+                            transform={`rotate(${(p / 100 - 0.5) * KNOB_SWEEP_DEGREES} 22 22)`}/>
+                    </svg>
+                </div>
+                {props.meterElement}
+                {props.meter !== undefined && props.meterElement === undefined &&
+                    <div className={'tt-vfader-meter'} role={'img'} aria-label={'Live output'}>
+                        <div style={{background: color, height: `${clamp(props.meter, 0, 1) * 100}%`}}/>
+                    </div>}
+            </div>
+        </Hint>
+        <Hint hint={props.real === undefined ? undefined : props.realLimited ?
+            `Held back at the moment: ${props.real}` : props.real}>
+            <div className={'tt-fader-value' + (props.realLimited ? ' tt-limited' : '')}
+                onDoubleClick={handlers.onDoubleClick}>{props.format(props.value)}</div>
+        </Hint>
     </div>;
 }
 

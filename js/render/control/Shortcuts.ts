@@ -24,7 +24,7 @@ export const SHORTCUTS: {[action in ShortcutAction]: ShortcutInfo} = {
     loop: {defaults: ['L'], label: 'Loop on / off'},
     nextDown: {defaults: ['ArrowDown'], label: 'NEXT marker down'},
     nextUp: {defaults: ['ArrowUp'], label: 'NEXT marker up'},
-    playPause: {defaults: ['Space'], label: 'Play / pause (stops TR)'},
+    playPause: {defaults: ['Space'], label: 'Play / pause (TR mode: start / stop TR)'},
     stopPoint: {defaults: ['O'], label: 'Stop point at the position (at it: remove it)'},
     toStart: {defaults: ['Home'], label: 'Back to the start'},
     zoomIn: {defaults: ['+', '='], label: 'Zoom the note view in'},

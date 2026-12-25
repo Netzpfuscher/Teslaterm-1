@@ -1,4 +1,5 @@
 import {registerFirmwareIPC} from "../connection/firmware/FirmwareUpdater";
+import {registerUpdateIPC} from "../updates/UpdateCheck";
 import {ipcMain} from "electron";
 import {CoilID} from "../../common/constants";
 import {getToMainIPCPerCoil, IPCToMainKey, PerCoilMainIPCs} from "../../common/IPCConstantsToMain";
@@ -7,6 +8,7 @@ import {forEachCoil, isMulticoil} from "../connection/connection";
 import {initAlarms} from "../connection/telemetry/Alarms";
 import {mainWindow} from "../main_electron";
 import {previewRouter} from "../preview/PreviewRouter";
+import {registerTuneIPC} from "../connection/TuneSweep";
 import {CommandIPC, registerCommonCommandsIPC} from "./Commands";
 import {ConnectionUIIPC} from "./ConnectionUI";
 import {FileUploadIPC} from "./FileUpload";
@@ -156,6 +158,7 @@ export class IPCCollection {
         this.scopeByCoil.set(coil, new ScopeIPC(tempIPC, coil));
         this.miscByCoil.set(coil, new ByCoilMiscIPC(tempIPC, coil));
         this.qcwByCoil.set(coil, new QCWIPC(tempIPC, coil));
+        registerTuneIPC(tempIPC, coil);
         initAlarms(coil);
         if (announce) {
             this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.registerCoil, [coil, isMulticoil()]);
@@ -201,5 +204,6 @@ export function init() {
     registerShowModeIPC(processIPC);
     registerPopOutIPC(processIPC);
     registerFirmwareIPC(processIPC);
+    registerUpdateIPC(processIPC);
     initSessionVMS();
 }

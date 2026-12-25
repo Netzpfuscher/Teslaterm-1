@@ -150,7 +150,7 @@ type CursorHandle = 'x0' | 'x1' | 'y0' | 'y1';
  * Where the hover readout goes: next to the mouse, on the side of the window with more room. It is placed in the
  * window (position: fixed), so a small scope picture does not cut it off.
  */
-function hoverPopupStyle(clientX: number, clientY: number, view: Window): React.CSSProperties {
+export function hoverPopupStyle(clientX: number, clientY: number, view: Window): React.CSSProperties {
     const offset = 14;
     return {
         left: clientX,

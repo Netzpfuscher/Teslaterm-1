@@ -6,6 +6,7 @@ import {CoilInfo, coilColor, coilName, isConnected, statusIcon, temperature} fro
 import {MediaState} from "../../common/IPCConstantsToRenderer";
 import {MediaFileType} from "../../common/MediaTypes";
 import {isPaused, isPlaying, ScreenModel, TabKey} from "./ScreenModel";
+import {useUnsentSettings} from "./settings/SettingsStore";
 
 function CoilTab(props: {model: ScreenModel, coil: CoilInfo, active: boolean}) {
     const {coil, model} = props;
@@ -14,12 +15,18 @@ function CoilTab(props: {model: ScreenModel, coil: CoilInfo, active: boolean}) {
     const status = model.status(coil);
     const connected = isConnected(coil);
     const temp = temperature(coil);
+    const unsentSettings = useUnsentSettings(coil.id);
     return <div className={'tt-tab' + (props.active ? ' tt-tab-active' : '') +
         (model.preview.sync.simulated.includes(coil.id) ? ' tt-tab-simulated' :
             model.inPreview(coil.id) ? ' tt-tab-preview' : '')}>
         <button type={'button'} className={'tt-tab-main'} onClick={() => model.openTab(coil.id)}>
             <span className={'tt-color-bar'} style={{background: coilColor(coil.index)}}/>
             {coilName(coil)}
+            {unsentSettings > 0 && !model.showMode && <Hint hint={`${unsentSettings} setting` +
+                `${unsentSettings === 1 ? ' was' : 's were'} changed in this coil's Settings tab but not sent to the ` +
+                'UD3 yet'}>
+                <span className={'tt-dirty-dot tt-tab-unsent'}/>
+            </Hint>}
             <Hint hint={connected ? 'Connected' : 'Not connected'}>
                 <span className={'tt-badge'} style={{background: connected ? 'var(--tt-ok)' : 'var(--tt-live)'}}>
                     <Icon name={connected ? 'plug-fill' : 'x-lg'}/>

@@ -1,7 +1,7 @@
 import React, {useEffect} from "react";
-import {UD3ConfigOption} from "../../common/IPCConstantsToRenderer";
-import {UD3_MINIMUMS} from "../../common/UD3Minimums";
-import {Hint, Icon} from "../TTWidgets";
+import {UD3_MINIMUMS} from "../../../common/UD3Minimums";
+import {Hint} from "../../TTWidgets";
+import {editorNumber, EditorFrame, EditorProps, EditorSlider, EditorTools, hasOptions} from "./EditorParts";
 
 /*
  * The UD3's duty compressor (common/vms/DutyCompressor.c), for Music and SID playback. Every 10 ms:
@@ -12,53 +12,17 @@ import {Hint, Icon} from "../TTWidgets";
  *   when the hard limit equals max_tr_duty (comp_dutyOffset 64)
  */
 
-export const COMPRESSOR_OPTIONS = ['comp_attac', 'comp_sustain', 'comp_release', 'comp_dutyOffset'];
+const COMPRESSOR_OPTIONS = ['comp_attac', 'comp_sustain', 'comp_release', 'comp_dutyOffset'];
+// Newer firmware: 0 switches the compressor off and keeps the attack (comp_attac = 0 still means off too)
+const COMPRESSOR_SWITCH = 'comp_on';
 
 // The firmware's defaults (cli_common.c, eeprom defaults)
-export const OPTION_DEFAULTS: {[name: string]: string} = {
+const OPTION_DEFAULTS: {[name: string]: string} = {
     comp_attac: '20',
     comp_dutyOffset: '64',
     comp_release: '20',
     comp_sustain: '44',
 };
-
-/** One set of buttons per card of the quick settings: back to the defaults, load the stored values, save the card */
-export interface CardTools {
-    // Number of changed values in the card
-    changed: number;
-    atDefault: boolean;
-    reset: () => any;
-    load: () => any;
-    save: () => any;
-    // Hints: what the defaults are, where the values are loaded from and saved to
-    defaultsHint: string;
-    loadHint: string;
-    saveHint: string;
-}
-
-export function CardToolButtons(props: {tools: CardTools}) {
-    const {tools} = props;
-    const dirty = tools.changed > 0;
-    return <span className={'tt-option-tools'}>
-        <Hint hint={tools.defaultsHint}>
-            <button type={'button'} className={'tt-icon-btn'} aria-label={'Defaults'}
-                disabled={tools.atDefault} onClick={tools.reset}>
-                <Icon name={'arrow-counterclockwise'}/>
-            </button>
-        </Hint>
-        <Hint hint={tools.loadHint}>
-            <button type={'button'} className={'tt-icon-btn'} aria-label={'Load'} onClick={tools.load}>
-                <Icon name={'download'}/>
-            </button>
-        </Hint>
-        <Hint hint={dirty ? tools.saveHint + ` (${tools.changed} changed)` : 'Nothing changed'}>
-            <button type={'button'} className={'tt-icon-btn' + (dirty ? ' tt-icon-btn-accent' : '')}
-                aria-label={'Save'} disabled={!dirty} onClick={tools.save}>
-                <Icon name={'upload'}/>
-            </button>
-        </Hint>
-    </span>;
-}
 
 // Headroom below x1 is never sent (common/UD3Minimums.ts)
 const MIN_OFFSET = UD3_MINIMUMS.comp_dutyOffset.min;
@@ -68,7 +32,7 @@ const TICK_MS = 10;
 const DEFAULT_ATTACK = 20;
 
 /*
- * The UD3 has no separate on/off for the compressor: off is comp_attac = 0. So that switching it off and on again keeps
+ * A UD3 without the setting comp_on has no separate on/off for the compressor: off is comp_attac = 0. So that switching it off and on again keeps
  * the attack, the last attack above 0 is remembered on this computer, per UD3 (also across restarts).
  */
 const ATTACK_STORE_PREFIX = 'tt-comp-attack:';
@@ -178,94 +142,97 @@ function CompressorGraph(props: {values: CompressorValues}) {
 }
 
 /**
- * Quick settings card for the duty compressor: on/off, attack, hold, release and headroom in plain units, and a graph
- * of what they do. The values are edited like the other UD3 options (sent with Send).
+ * Visual editor of the duty compressor (Settings tab, section "Duty compressor"): on/off, attack, hold, release and
+ * headroom in plain units, and a graph of what they do. It edits the same pending values as the rows below it.
+ *
+ * On/off: a UD3 with the setting comp_on is switched with it and keeps its attack. Older firmware has no on/off: there
+ * off is comp_attac = 0, and Teslaterm remembers the last attack (see above).
  */
-export function DutyCompressorCard(props: {
-    options: UD3ConfigOption[],
-    value: (name: string) => string,
-    edit: (name: string, value: string) => any,
-    maxDutyPercent?: number,
-    tools: CardTools,
-    // The UD3's name: the attack is remembered per UD3 while the compressor is off
-    coilKey: string,
-}) {
-    const has = (name: string) => props.options.some((o) => o.name === name);
-    const num = (name: string) => Number(props.value(name)) || 0;
+export function DutyCompressorEditor(props: EditorProps) {
+    const {state, store} = props;
+    const num = (name: string) => editorNumber(store, name);
     const attack = num('comp_attac');
     useEffect(() => {
         if (attack > 0 && attack <= 255) {
             rememberAttack(props.coilKey, attack);
         }
     }, [attack, props.coilKey]);
-    if (!COMPRESSOR_OPTIONS.every(has)) {
+    if (!hasOptions(state, COMPRESSOR_OPTIONS)) {
         return null;
     }
+    const hasSwitch = hasOptions(state, [COMPRESSOR_SWITCH]);
+    const on = attack > 0 && (!hasSwitch || num(COMPRESSOR_SWITCH) !== 0);
     const values: CompressorValues = {
-        attack: num('comp_attac'),
+        attack: on ? attack : 0,
         offset: num('comp_dutyOffset'),
         release: num('comp_release'),
         sustain: num('comp_sustain'),
     };
-    const on = values.attack > 0;
-    const maxDuty = props.maxDutyPercent;
+    const maxDutyText = store.value('max_tr_duty');
+    const maxDuty = maxDutyText !== '' ? Number.parseFloat(maxDutyText) : undefined;
     const hardDuty = maxDuty !== undefined ? Math.min(99, maxDuty * values.offset / 64) : undefined;
-    const fullDrop = values.attack > 0 ? UNITY / values.attack * TICK_MS / 1000 : undefined;
-    const row = (name: string, label: string, hint: string, min: number, max: number, shown: string,
-        disabled = false) => <label className={'tt-quick-row'} key={name}>
-        <Hint hint={hint + ` (UD3 option "${name}")`}>
-            <span className={'tt-quick-name'}>{label}<span className={'tt-quick-id'}>{name}</span></span>
-        </Hint>
-        <input
-            type={'range'}
-            className={'form-range tt-quick-range'}
-            min={min}
-            max={max}
-            value={num(name)}
-            disabled={disabled}
-            aria-valuetext={shown}
-            onChange={(ev) => props.edit(name, ev.target.value)}
-        />
-        <span className={'tt-quick-value'}>{shown}</span>
-    </label>;
-    return <section className={'tt-quick-card'}>
-        <div className={'tt-section-label tt-comp-head'}>
-            Duty compressor (Music and SID)
-            <label className={'form-check form-switch tt-comp-switch'}>
-                <input
-                    type={'checkbox'}
-                    className={'form-check-input'}
-                    checked={on}
-                    onChange={() => props.edit('comp_attac', on ? '0' :
-                        String(rememberedAttack(props.coilKey) ?? DEFAULT_ATTACK))}
-                />
-                <Hint hint={on ? 'Switching it off keeps all values; switching it on again brings this attack back' :
-                    `Switching it on brings back the attack it had before (${rememberedAttack(props.coilKey) ??
-                        `default ${DEFAULT_ATTACK}`}); the other values were kept`}>
-                    <span className={'form-check-label'}>{on ? 'On' : 'Off'}</span>
-                </Hint>
-            </label>
-            <CardToolButtons tools={props.tools}/>
-        </div>
-        <div className={'tt-note'}>
+    const fullDrop = attack > 0 ? UNITY / attack * TICK_MS / 1000 : undefined;
+    const switchOnAttack = rememberedAttack(props.coilKey) ?? DEFAULT_ATTACK;
+    const toggle = () => {
+        if (hasSwitch) {
+            // The attack stays in the UD3; an attack of 0 also means off, so switching on needs one
+            store.editAll({
+                [COMPRESSOR_SWITCH]: on ? '0' : '1',
+                ...(!on && attack === 0 ? {comp_attac: String(switchOnAttack)} : {}),
+            });
+        } else {
+            store.edit('comp_attac', on ? '0' : String(switchOnAttack));
+        }
+    };
+    const switchHint = (() => {
+        if (hasSwitch) {
+            if (on) {
+                return 'Switching it off keeps all values in the UD3, the attack too (UD3 setting "comp_on")';
+            }
+            return attack > 0 ? 'Switches the compressor on again with the values below (UD3 setting "comp_on")' :
+                `The attack is 0, which also means off: switching on sets the attack to ${switchOnAttack}`;
+        }
+        return on ? 'This UD3 has no on/off setting for the compressor: off is an attack of 0. Teslaterm remembers ' +
+            'the attack on this computer, so switching it on again brings it back; the other values are kept' :
+            `Switching it on brings back the attack it had before (${rememberedAttack(props.coilKey) ??
+                `default ${DEFAULT_ATTACK}`}); the other values were kept`;
+    })();
+    // With an on/off setting the values can be prepared while it is off; without one the attack slider is the switch
+    const slidersOff = !on && !hasSwitch;
+    const names = hasSwitch ? [COMPRESSOR_SWITCH, ...COMPRESSOR_OPTIONS] : COMPRESSOR_OPTIONS;
+    return <EditorFrame
+        head={<label className={'form-check form-switch tt-comp-switch'}>
+            <input type={'checkbox'} className={'form-check-input'} checked={on} onChange={toggle}/>
+            <Hint hint={switchHint}>
+                <span className={'form-check-label'}>Compressor {on ? 'on' : 'off'}</span>
+            </Hint>
+        </label>}
+        tools={<EditorTools {...props} names={names} defaults={{...OPTION_DEFAULTS, [COMPRESSOR_SWITCH]: '1'}}
+            defaultsText={(hasSwitch ? 'on, ' : '') + 'attack 20, hold 440 ms, release 20, headroom ×1'}/>}
+        note={<>
             When a song asks for more duty than the coil's limit{maxDuty !== undefined ? ` (${maxDuty} %)` : ''},
             the compressor turns everything down slowly instead of cutting notes, and back up once it is quieter.
-            Above the hard limit the ontime is cut at once.
-        </div>
-        <CompressorGraph values={values}/>
-        {row('comp_attac', 'Attack', 'How fast it turns down while the duty is above the limit', 1, 255,
-            on ? `−${perSecond(values.attack).toFixed(1)} %/s` + (fullDrop ? ` · ${fullDrop.toFixed(1)} s to 0` : '') :
-                'off', !on)}
-        {row('comp_sustain', 'Hold', 'How long the duty must stay below the limit before it turns up again', 0, 255,
-            `${values.sustain * TICK_MS} ms`, !on)}
-        {row('comp_release', 'Release', 'How fast it turns back up once the duty stayed below the limit', 0, 255,
-            `+${perSecond(values.release).toFixed(1)} %/s`, !on)}
-        {row('comp_dutyOffset', 'Headroom', 'Hard limit as a multiple of max_tr_duty (64 = the limit itself). ' +
-            'Never below ×1. Music and SID only; TR always uses max_tr_duty as a hard limit.', MIN_OFFSET, 255,
-            `×${(values.offset / 64).toFixed(2)}` + (hardDuty !== undefined ? ` · hard at ${hardDuty.toFixed(1)} %` : ''))}
+            Above the hard limit the ontime is cut at once. Music and SID only.
+        </>}
+        picture={<CompressorGraph values={values}/>}
+    >
+        <EditorSlider store={store} name={'comp_attac'} label={'Attack'} min={1} max={255} disabled={slidersOff}
+            hint={'How fast it turns down while the duty is above the limit'}
+            shown={attack > 0 ? `−${perSecond(attack).toFixed(1)} %/s` + (fullDrop ? ` · ${fullDrop.toFixed(1)} s to 0` : '') +
+                (on ? '' : ' (off)') : 'off'}/>
+        <EditorSlider store={store} name={'comp_sustain'} label={'Hold'} min={0} max={255} disabled={slidersOff}
+            hint={'How long the duty must stay below the limit before it turns up again'}
+            shown={`${values.sustain * TICK_MS} ms`}/>
+        <EditorSlider store={store} name={'comp_release'} label={'Release'} min={0} max={255} disabled={slidersOff}
+            hint={'How fast it turns back up once the duty stayed below the limit'}
+            shown={`+${perSecond(values.release).toFixed(1)} %/s`}/>
+        <EditorSlider store={store} name={'comp_dutyOffset'} label={'Headroom'} min={MIN_OFFSET} max={255}
+            hint={'Hard limit as a multiple of max_tr_duty (64 = the limit itself). Never below ×1. Music and SID ' +
+                'only; TR always uses max_tr_duty as a hard limit.'}
+            shown={`×${(values.offset / 64).toFixed(2)}` + (hardDuty !== undefined ? ` · hard at ${hardDuty.toFixed(1)} %` : '')}/>
         {values.offset < MIN_OFFSET && <div className={'tt-note tt-setting-error'}>
-            The UD3 has a headroom below ×1 ({props.value('comp_dutyOffset')}): the hard limit is below max_tr_duty.
-            Move the slider and save to fix it.
+            The UD3 has a headroom below ×1 ({store.value('comp_dutyOffset')}): the hard limit is below max_tr_duty.
+            Move the slider and send it to fix it.
         </div>}
-    </section>;
+    </EditorFrame>;
 }

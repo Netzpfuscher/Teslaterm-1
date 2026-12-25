@@ -14,7 +14,7 @@ import {
 import {MediaFileType, PlayerActivity} from "../../common/MediaTypes";
 import {DEFAULT_VOLUME, MixerSnapshot} from "../../common/MixerTypes";
 import {TTConfig} from "../../common/TTConfig";
-import {ColorPalette, MainView, SyncedUIConfig} from "../../common/UIConfig";
+import {ColorPalette, MainView, mediaKeyMode, SyncedUIConfig} from "../../common/UIConfig";
 import {FileUploadIPC} from "../ipc/FileUpload";
 import {processIPC} from "../ipc/IPCProvider";
 import {useDropCallback} from "../ScreenWithDrop";
@@ -39,7 +39,7 @@ import {VMSSyncDialog} from "./VMSSyncDialog";
 import {VMSUploadBanner} from "./VMSUploadBanner";
 import {FaderBank} from "./FaderBank";
 import {MusicPanel, TrackUIState} from "./playback/MusicPanel";
-import {startTR, stopTR, TRPanel} from "./playback/TRPanel";
+import {standardTRCoils, startStandardTR, startTR, stopTR, TRPanel} from "./playback/TRPanel";
 import {
     AlarmEntry, AlarmLevel, isPaused, isPlaying, PlayMode, positionNow, ScreenModel, TabKey, useOptimistic,
 } from "./ScreenModel";
@@ -48,8 +48,10 @@ import {AlarmBell, AlarmSidebar, GaugeSidebar} from "./Sidebars";
 import {StandardView} from "./StandardView";
 import {addToast, getToasts, makeToastRemover, ToastManager} from "./ToastManager";
 import {Toasts} from "./Toasts";
+import {AppUpdateNotice, FirmwareUpdateNotice} from "../updates/UpdateNotices";
 import {killReasons, useKillReasonWatch} from "./KillReasons";
 import {SetupAssistant} from "./SetupAssistant";
+import {getTuneStore} from "./tune/TuneStore";
 import {TopBar} from "./TopBar";
 import {getScopeStore} from "./scope/ScopeStore";
 import {isShortcut, ShortcutAction, shortcutText} from "./Shortcuts";
@@ -59,7 +61,8 @@ export interface MainScreenProps {
     config: SyncedUIConfig;
     coils: CoilID[];
     multicoil: boolean;
-    returnToConnect: () => any;
+    // openFirmware: the connect screen opens the firmware update window right away
+    returnToConnect: (openFirmware?: boolean) => any;
     openVMSEditor: () => any;
     setDarkMode: (dark: boolean) => any;
     setColorPalette: (palette: ColorPalette) => any;
@@ -408,11 +411,12 @@ export function MainScreen(props: MainScreenProps) {
     };
 
     // Keyboard shortcuts, close to what DAWs use (docs/teslaterm-ui-docs/05-xtouch-mapping.md):
-    // Esc = E-stop, Space = play / pause (stops TR if it runs), Arrow up / down = choose the next song, Enter = load it
-    // (only while stopped), Arrow left / right (also , and .) = 5 s back / forward, Home = back to the start, I / O =
-    // cue point / stop point at the current position (at it: remove it), L = loop. Space is the only key that starts
-    // output (only the song; armed coils only).
-    const playPause = () => {
+    // Esc = E-stop, Space = play / pause (TR mode: start / stop TR), Arrow up / down = choose the next song, Enter =
+    // load it (only while stopped), Arrow left / right (also , and .) = 5 s back / forward, Home = back to the start,
+    // I / O = cue point / stop point at the current position (at it: remove it), L = loop. Space is the only key that
+    // starts output (the song, or TR in TR mode; armed coils only).
+    // mayStart false (media keys set to "pause and stop only"): only pauses and stops
+    const playPause = (mayStart = true) => {
         if (coils.some((c) => c.ud.transientActive || preview.sync.trCoils.includes(c.id))) {
             stopOutput();
         } else if (isPlaying(media)) {
@@ -420,6 +424,19 @@ export function MainScreen(props: MainScreenProps) {
                 actions.pauseMedia();
             } else {
                 actions.stopMedia();
+            }
+        } else if (!mayStart) {
+            return;
+        } else if (mode === 'tr') {
+            // What the Start TR button of the view does, if it isn't greyed out (never the song: TR mode has no Play)
+            const standardView = props.config.mainView === 'standard';
+            const targets = standardView ? standardTRCoils(model) : coils.filter((c) => trTargets.has(c.id));
+            if (targets.length === 0) {
+                flash(standardView ? 'TR can\'t start: every coil is kept off' : 'TR can\'t start: no coil is selected');
+            } else if (standardView) {
+                startStandardTR(model);
+            } else {
+                startTR(model, trTargets);
             }
         } else if (media.type !== MediaFileType.none) {
             actions.startMedia();
@@ -482,7 +499,8 @@ export function MainScreen(props: MainScreenProps) {
         } else if (isShortcut('playPause', ev)) {
             // Also stops Space from clicking a focused button
             ev.preventDefault();
-            if (!document.querySelector('.modal.show')) {
+            // A held key doesn't start and stop over and over
+            if (!ev.repeat && !document.querySelector('.modal.show')) {
                 playPause();
             }
         } else if (isShortcut('nextUp', ev) || isShortcut('nextDown', ev)) {
@@ -517,25 +535,36 @@ export function MainScreen(props: MainScreenProps) {
     }, []);
 
     // The keyboard's media keys (if switched on in "Keyboard Settings", main/MediaKeys.ts). They arrive whatever
-    // window has the focus, so they are stricter than the keys above: Play/Pause is the Space key's action, and
-    // nothing starts in TR or Live mode or while a dialog is open. Stopping and pausing always work.
+    // window has the focus, so they are stricter than the keys above: Play/Pause is the Space key's action, but
+    // nothing starts in Live mode or while a dialog is open, and Next / Previous only act in Music mode. Stopping and
+    // pausing always work. Set to "pause and stop only", they start nothing at all.
     const mediaKey = (key: MediaKey) => {
+        const keyMode = mediaKeyMode(props.config);
         const trOn = trRunning || coils.some((c) => c.ud.transientActive);
         const outputOn = trOn || isPlaying(media);
         const dialogOpen = !!document.querySelector('.modal.show');
-        const mayStart = () => {
-            if (mode !== 'music') {
+        const mayStart = (songOnly: boolean) => {
+            if (keyMode !== 'all') {
+                // Off (a key press that was still on its way) says nothing
+                if (keyMode === 'stopOnly') {
+                    flash('The media keys only pause and stop (see "Keyboard Settings" in the top bar menu)');
+                }
+            } else if (mode === 'live' || (songOnly && mode !== 'music')) {
                 flash(`The media keys only start songs in Music mode (${mode === 'tr' ? 'TR' : 'Live'} mode is on)`);
             } else if (dialogOpen) {
-                flash('Close the dialog first, then the media keys can start a song');
+                flash(`Close the dialog first, then the media keys can start ${mode === 'tr' ? 'TR' : 'a song'}`);
             } else {
                 return true;
             }
             return false;
         };
-        if (key === 'playPause') {
-            // Pauses the song or stops TR; otherwise starts the song
-            if (outputOn || mayStart()) {
+        if (keyMode === 'off') {
+            return;
+        } else if (key === 'playPause') {
+            // Pauses the song or stops TR; otherwise starts the song (TR mode: TR)
+            if (outputOn) {
+                playPause(false);
+            } else if (mayStart(false)) {
                 playPause();
             }
         } else if (key === 'stop') {
@@ -546,7 +575,7 @@ export function MainScreen(props: MainScreenProps) {
                 // Like the Stop button: stops; while stopped, back to the cue point or the start
                 actions.stopMedia();
             }
-        } else if ((key === 'next' || key === 'previous') && mayStart()) {
+        } else if ((key === 'next' || key === 'previous') && mayStart(true)) {
             // Next / previous song, like the X-Touch's skip keys: a playing song is replaced by the new one
             if (songs.songs.length > 0) {
                 actions.skipSong(key === 'next');
@@ -594,11 +623,36 @@ export function MainScreen(props: MainScreenProps) {
                 title: 'Settings not saved',
             });
             if (!ok) {
-                return;
+                return false;
             }
         }
         toDisconnect.forEach(actions.disconnect);
+        return true;
     };
+    // Update notice, "Close session and update firmware": asks, stops the output, disconnects every coil the usual
+    // way, and once all are disconnected goes to the connect screen with the firmware update window open
+    const [firmwareAfterClose, setFirmwareAfterClose] = useState(false);
+    const closeSessionForFirmware = async () => {
+        const ok = await ask({
+            body: <>Playback and TR stop and all coils are disconnected. Then the firmware update window opens.
+                Nothing is written to a UD3 until you start the update there.</>,
+            confirmLabel: 'Close session',
+            title: 'Close the session and update firmware?',
+        });
+        if (!ok) {
+            return;
+        }
+        stopOutput();
+        if (await disconnect(coils.filter((c) => c.connection !== ConnectionStatus.IDLE).map((c) => c.id))) {
+            setFirmwareAfterClose(true);
+        }
+    };
+    useEffect(() => {
+        if (firmwareAfterClose && allIdle) {
+            setFirmwareAfterClose(false);
+            props.returnToConnect(true);
+        }
+    }, [firmwareAfterClose, allIdle]);
     const view = props.config.mainView;
     const standard = view === 'standard';
     // Standard view: a MIDI file's VMS presets are kept when they fit the loaded presets; otherwise (and for anything
@@ -618,6 +672,12 @@ export function MainScreen(props: MainScreenProps) {
             coil={assistantCoil}
             coilName={coils.find((c) => c.id === assistantCoil) ? coilName(coils.find((c) => c.id === assistantCoil)) : ''}
             onHide={() => setAssistantCoil(undefined)}
+            onMeasure={standard ? undefined : (coil) => {
+                // The assistant hides (it keeps its edits) and the coil's Tune tab opens
+                setAssistantCoil(undefined);
+                openTab(coil);
+                getTuneStore(coil).requestShow(true);
+            }}
         />
         <Modal show={eepromOffer !== undefined && assistantCoil === undefined} onHide={() => setEepromOffer(undefined)}
             centered>
@@ -661,7 +721,7 @@ export function MainScreen(props: MainScreenProps) {
             disconnectAll={() => disconnect(
                 coils.filter((c) => c.connection !== ConnectionStatus.IDLE).map((c) => c.id),
             )}
-            backToConnect={allIdle ? props.returnToConnect : undefined}
+            backToConnect={allIdle ? () => props.returnToConnect() : undefined}
             view={view}
             setView={props.setView}
             alarmBell={standard && <AlarmBell model={model} alarms={alarms} clearInfo={clearInfo} clearAll={clearAll}/>}
@@ -679,7 +739,7 @@ export function MainScreen(props: MainScreenProps) {
             {allIdle && <div className={'tt-log-prompt tt-log-prompt-neutral'}>
                 All coils are disconnected.
                 <span className={'tt-spacer'}/>
-                <button type={'button'} className={'btn btn-primary btn-sm'} onClick={props.returnToConnect}>
+                <button type={'button'} className={'btn btn-primary btn-sm'} onClick={() => props.returnToConnect()}>
                     Back to the connection screen
                 </button>
             </div>}
@@ -699,7 +759,6 @@ export function MainScreen(props: MainScreenProps) {
                     model={model}
                     coil={coil}
                     visible={tab === coil.id}
-                    ttConfig={props.ttConfig}
                     eepromDirty={eepromDirty.has(coil.id)}
                     requestDisconnect={() => disconnect([coil.id])}
                     setEepromDirty={(dirty) => setEepromDirty((old) => {
@@ -729,7 +788,15 @@ export function MainScreen(props: MainScreenProps) {
                 const coil = coils.find((x) => x.id === c);
                 return coil ? coilName(coil) : undefined;
             }).slice(-3)}
-        />
+        >
+            {/* Stay until answered; not during a show */}
+            <AppUpdateNotice hidden={showMode}/>
+            <FirmwareUpdateNotice
+                hidden={showMode}
+                log={(text) => log('info', text)}
+                closeSessionAndUpdate={closeSessionForFirmware}
+            />
+        </Toasts>
         <ShowSettingsDialog
             visible={showOptions}
             darkMode={props.config.darkMode}

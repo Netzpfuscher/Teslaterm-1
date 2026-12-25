@@ -5,6 +5,7 @@ import {actions} from "../Actions";
 import {CoilInfo, coilColor, coilName, isConnected, isHot} from "../CoilModel";
 import {HFader, isKeyboardClick} from "../Controls";
 import {ScreenModel, useOptimistic} from "../ScreenModel";
+import {shortcutText} from "../Shortcuts";
 
 export interface TRPanelProps {
     model: ScreenModel;
@@ -61,6 +62,21 @@ export function startTR(model: ScreenModel, targets: Set<CoilID>) {
     model.setMasterOntime(0);
     model.coils.forEach((c) => actions.setTR(c.id, targets.has(c.id)));
     model.log('info', `TR started on ${coils.length === 1 ? coilName(coils[0]) : coils.length + ' coils'}`);
+}
+
+/** The coils the standard view's Start TR button starts: all that aren't kept off */
+export function standardTRCoils(model: ScreenModel) {
+    return model.coils.filter((c) => !model.ui(c.id).keptOff);
+}
+
+/** Start TR of the standard view (its button, and Space / the media Play/Pause key there) */
+export function startStandardTR(model: ScreenModel) {
+    model.setMasterOntime(0);
+    if (model.single) {
+        model.coils.forEach((c) => actions.setCoilOntime(c.id, 0));
+    }
+    model.coils.forEach((c) => actions.setTR(c.id, !model.ui(c.id).keptOff));
+    model.log('info', 'TR started');
 }
 
 export function stopTR(model: ScreenModel) {
@@ -190,13 +206,13 @@ export function TRPanel(props: TRPanelProps) {
             </div>
             <div className={'tt-tr-start'}>
                 {props.trRunning ?
-                    <Hint hint={'Stop TR on all coils (Space)'} className={'tt-grow'}>
+                    <Hint hint={`Stop TR on all coils (${shortcutText('playPause')})`} className={'tt-grow'}>
                         <button type={'button'} className={'btn btn-secondary tt-big-btn w-100'} onClick={stop}>
                             <Icon name={'stop-fill'}/> Stop TR <span className={'tt-kbd'}>Space</span>
                         </button>
                     </Hint> :
                     <Hint hint={'Start TR on the selected coils. The master ontime is set to 0 µs first; then bring ' +
-                        'it up.'} className={'tt-grow'}>
+                        `it up. (${shortcutText('playPause')})`} className={'tt-grow'}>
                         <button
                             type={'button'}
                             className={'btn btn-outline-primary tt-big-btn w-100'}

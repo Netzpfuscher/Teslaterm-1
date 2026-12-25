@@ -20,7 +20,18 @@ import {
 } from "../../common/FirmwareUpdateTypes";
 import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER} from "../../common/IPCConstantsToRenderer";
+import {
+    describeFirmware,
+    describeHardware,
+    FIRMWARE_TARGETS,
+    firmwareAssetName,
+    FirmwareTarget,
+    firmwareTargetOf,
+    LastSeenUD3,
+    UpdateState,
+} from "../../common/UpdateTypes";
 import {HoldButton} from "../control/Controls";
+import {formatDate, updateActions, useUpdateState} from "../updates/UpdateStore";
 import {processIPC} from "../ipc/IPCProvider";
 import {useIPCListener} from "../TTComponent";
 import {Hint, Icon} from "../TTWidgets";
@@ -97,6 +108,8 @@ interface FileSlotProps {
     locked: boolean;
     // Not used by any selected coil (Fibernet image without a network coil)
     unused?: string;
+    // Another way to get the file, shown below the buttons (UD3: the newest release from GitHub)
+    extraAction?: React.ReactNode;
 }
 
 function FileSlot(props: FileSlotProps) {
@@ -143,6 +156,10 @@ function FileSlot(props: FileSlotProps) {
             {props.file ? <>
                 <div className={'tt-fw-file-name'} title={props.file.path}>{props.file.name}</div>
                 <div className={'tt-fw-file-detail'}>{props.file.detail} · {formatSize(props.file.sizeBytes)}</div>
+                {props.file.release && <div className={'tt-fw-file-detail'}>
+                    <Icon name={'github'}/> Release {props.file.release.version} for {props.file.release.target} boards,
+                    downloaded from GitHub
+                </div>}
                 {props.unused && <div className={'tt-fw-file-detail tt-fw-warn-text'}>
                     <Icon name={'info-circle'}/> {props.unused}
                 </div>}
@@ -164,6 +181,7 @@ function FileSlot(props: FileSlotProps) {
                 <Icon name={'folder2-open'}/> {props.file ? 'Change…' : 'Choose…'}
             </Button>
         </div>
+        {props.extraAction && <div className={'tt-fw-file-extra'}>{props.extraAction}</div>}
     </div>;
 }
 
@@ -278,7 +296,159 @@ function RunningCoil(props: {coil: FirmwareCoilState, index: number, dischargedV
     </li>;
 }
 
+// ---- Newest release from GitHub ----
+
+const BOARD_HELP: {[target in FirmwareTarget]: string} = {
+    QFN: 'QFN board: the processor is a small square chip without legs (its contacts are underneath), marked ' +
+        'CY8C5888LTI',
+    TQFP: 'TQFP board: the processor is a larger square chip with fine legs on all four sides, marked CY8C5868AXI',
+};
+
+interface ReleasePanelProps {
+    state: UpdateState;
+    // The selected coils and what they reported at their last connect (if they were connected with this Teslaterm)
+    coils: Array<{name: string, seen?: LastSeenUD3}>;
+    locked: boolean;
+    // Opened from the update notice: the download starts by itself if the board is known
+    autoStart: boolean;
+    close: () => any;
+}
+
+function ReleasePanel(props: ReleasePanelProps) {
+    const {state} = props;
+    const release = state.firmwareLatest;
+    const knownTargets = props.coils.map((c) => firmwareTargetOf(c.seen?.version)).filter((t) => !!t);
+    const distinct = [...new Set(knownTargets)];
+    const suggested = distinct.length === 1 ? distinct[0] : undefined;
+    const [picked, setPicked] = useState<FirmwareTarget>();
+    const target = picked ?? suggested;
+    const busy = state.download.phase === 'busy';
+    const custom = props.coils.filter((c) => c.seen?.version.fwVersion && c.seen.version.fwBuild !== 'release');
+    // Looked up when the panel opens without a release (the user asked for it by opening the panel)
+    useEffect(() => {
+        if (state.enabled && !release && !state.checking) {
+            updateActions.checkNow();
+        }
+    }, [state.enabled]);
+    const started = useRef(false);
+    useEffect(() => {
+        if (props.autoStart && !started.current && state.enabled && release && suggested && !props.locked && !busy) {
+            started.current = true;
+            updateActions.downloadFirmware(suggested);
+        }
+    }, [props.autoStart, state.enabled, release?.version, suggested, props.locked, busy]);
+    const asset = release && target ? release.assets.find((a) => a.name === firmwareAssetName(target)) : undefined;
+    return <div className={'tt-fw-release'}>
+        <div className={'tt-fw-release-head'}>
+            <Icon name={'github'}/>
+            <span className={'tt-fw-release-title'}>
+                {release ? `UD3 firmware ${release.version}` : 'Newest UD3 firmware release'}
+            </span>
+            {release && <span className={'tt-fw-section-note'}>
+                {formatDate(release.publishedAt) && `released ${formatDate(release.publishedAt)} · `}
+                github.com/{state.firmwareRepo}
+            </span>}
+            <Hint hint={'Close this without downloading'}>
+                <Button variant={'outline-secondary'} size={'sm'} className={'tt-square-btn'} onClick={props.close}
+                    aria-label={'Close'}>
+                    <Icon name={'x-lg'}/>
+                </Button>
+            </Hint>
+        </div>
+        {!state.enabled ? <div className={'tt-fw-release-row'}>
+            <span>
+                The online check is switched off, so Teslaterm doesn't contact github.com. Switch it on to look up
+                and download the newest release (it also checks for new releases once a day; see "Updates…" on the
+                connect screen).
+            </span>
+            <Button size={'sm'} onClick={() => updateActions.setEnabled(true)}>Switch the online check on</Button>
+        </div> : !release ? <div className={'tt-fw-release-row'}>
+            {state.checking ?
+                <span><span className={'spinner-border spinner-border-sm'} role={'status'}/> Asking github.com…</span> :
+                <span>{state.lastError || 'No release is known yet.'}</span>}
+            <Button variant={'outline-secondary'} size={'sm'} disabled={state.checking} onClick={updateActions.checkNow}>
+                <Icon name={'arrow-repeat'}/> Try again
+            </Button>
+        </div> : <>
+            {/* Plain text: release notes are never shown as HTML */}
+            <pre className={'tt-fw-release-notes'}>{release.notes.trim() || 'This release has no notes.'}</pre>
+            <div className={'tt-fw-release-board'}>
+                <span className={'tt-fw-release-label'}>
+                    Board
+                    <Hint hint={'A release has one file per UD3 board type. ' + BOARD_HELP.TQFP + '. ' + BOARD_HELP.QFN +
+                        '. Newer firmware reports its board, so Teslaterm knows it for UD3s that were connected ' +
+                        'before.'}>
+                        <Icon name={'question-circle'} className={'tt-field-help'}/>
+                    </Hint>
+                </span>
+                {FIRMWARE_TARGETS.map((option) => <Hint key={option} hint={BOARD_HELP[option]}>
+                    <Form.Check
+                        type={'radio'}
+                        inline
+                        name={'fw-release-board'}
+                        id={`fw-release-board-${option}`}
+                        label={option}
+                        checked={target === option}
+                        disabled={props.locked || busy}
+                        onChange={() => setPicked(option)}
+                    />
+                </Hint>)}
+                <span className={'tt-spacer'}/>
+                <Hint hint={!target ? 'Choose the board first' : !asset ?
+                    `Release ${release.version} has no file for ${target} boards` :
+                    `Downloads ${asset.name} from github.com, checks that it is a complete firmware file and puts ` +
+                    'it in as the UD3 firmware above. Nothing is written to a UD3 yet.'}>
+                    <Button size={'sm'} disabled={!target || !asset || props.locked || busy}
+                        onClick={() => updateActions.downloadFirmware(target)}>
+                        {busy ? <span className={'spinner-border spinner-border-sm'} role={'status'}/> :
+                            <Icon name={'cloud-download'}/>} Download and use{target ? ` (${target})` : ''}
+                    </Button>
+                </Hint>
+            </div>
+            <div className={'tt-fw-release-info'}>
+                {props.coils.filter((c) => firmwareTargetOf(c.seen?.version)).map((c) => <div key={c.name}>
+                    <Icon name={'check2'}/> {c.name} reported a {firmwareTargetOf(c.seen.version)} board when it was
+                    last connected ({formatDate(c.seen.seenAt)})
+                </div>)}
+                {distinct.length > 1 && <div className={'tt-fw-warn-text'}>
+                    <Icon name={'exclamation-triangle'}/> The selected coils have different boards. One update installs
+                    one file: update the {distinct.join(' and the ')} coils in separate runs.
+                </div>}
+                {(props.coils.length === 0 || knownTargets.length < props.coils.length) && <div>
+                    <Icon name={'info-circle'}/> {props.coils.length === 0 ? 'No coil is selected yet. ' :
+                        knownTargets.length === 0 ? 'The board of the selected coils is not known (older firmware ' +
+                            'doesn\'t report it): look at the UD3 and choose. ' :
+                            'The board of some selected coils is not known (older firmware doesn\'t report it). '}
+                    {BOARD_HELP.TQFP}. {BOARD_HELP.QFN}.
+                </div>}
+                <div>
+                    <Icon name={'shield-check'}/> Safety net: before anything is written, the UD3's bootloader reports
+                    its chip, and a file made for the other board's chip is refused. A UD3 that reports its board
+                    (newer firmware) is checked against the file even before that. Neither check can tell whether a
+                    firmware version suits your coil.
+                </div>
+                {custom.map((c) => <div key={c.name} className={'tt-fw-warn-text'}>
+                    <Icon name={'exclamation-triangle'}/> {c.name} runs a custom firmware
+                    build, {describeFirmware(c.seen.version).replace(/^Custom firmware, /, '')}. Installing the
+                    release replaces it.
+                </div>)}
+            </div>
+        </>}
+        {state.download.phase !== 'idle' && state.download.text && <div
+            className={state.download.phase === 'error' ? 'tt-fw-file-error' : 'tt-fw-release-status'}
+            role={'status'}
+        >
+            <Icon name={state.download.phase === 'error' ? 'exclamation-triangle-fill' :
+                state.download.phase === 'done' ? 'check-circle-fill' : 'cloud-download'}/> {state.download.text}
+        </div>}
+    </div>;
+}
+
 interface SetupCoilProps {
+    // What the UD3 at this address reported when it was last connected
+    seen?: LastSeenUD3;
+    // The chosen file is a release file for another board than this UD3 reported
+    boardWarning?: string;
     candidate: Candidate;
     selected: boolean;
     toggle: () => any;
@@ -330,6 +500,16 @@ function SetupCoil(props: SetupCoilProps) {
                     props.hasFiles ?
                         <span className={'tt-coil-problem'}><Icon name={'info-circle'}/> Nothing to install on this coil</span> :
                         <span className={'tt-muted-text'}>Choose a firmware file above</span>}
+            {props.seen && <Hint hint={`What ${props.seen.name} reported when it was last connected with this ` +
+                `Teslaterm (${formatDate(props.seen.seenAt)}). ${describeHardware(props.seen.version)}`}>
+                <span className={'tt-fw-seen'}>
+                    <Icon name={'cpu'}/> {describeFirmware(props.seen.version)}
+                    {firmwareTargetOf(props.seen.version) && ` · ${firmwareTargetOf(props.seen.version)} board`}
+                </span>
+            </Hint>}
+            {props.boardWarning && <span className={'tt-coil-problem'}>
+                <Icon name={'exclamation-triangle'}/> {props.boardWarning}
+            </span>}
             <Hint hint={network ?
                 'Use this if an earlier update failed and the UD3 is stuck in its bootloader (Fibernet answers, but ' +
                 'the UD3 doesn\'t connect). Teslaterm then only talks to Fibernet, which writes the firmware to the ' +
@@ -383,6 +563,8 @@ export interface FirmwareUpdateProps {
     favourites: Favourite[];
     // Closes the update window (back to the connect screen)
     onClose?: () => any;
+    // Opened from the update notice: the newest release from GitHub is offered right away
+    offerRelease?: boolean;
 }
 
 export function FirmwareUpdate(props: FirmwareUpdateProps) {
@@ -398,6 +580,10 @@ export function FirmwareUpdate(props: FirmwareUpdateProps) {
     const [installUD3, setInstallUD3] = useState(true);
     const [installFibernet, setInstallFibernet] = useState(true);
     const [confirming, setConfirming] = useState(false);
+    // Versions, the newest release and the download (main/updates/UpdateCheck.ts)
+    const updates = useUpdateState();
+    const [releaseOpen, setReleaseOpen] = useState(!!props.offerRelease);
+    const seenFor = (c: Candidate) => updates?.lastSeen[describeTarget(c.target)];
 
     const setup = state.phase === 'setup';
     const hasUD3 = !!state.files.ud3 && installUD3;
@@ -419,6 +605,17 @@ export function FirmwareUpdate(props: FirmwareUpdateProps) {
         }
         return undefined;
     };
+    const boardWarningFor = (c: Candidate) => {
+        const release = hasUD3 ? state.files.ud3?.release : undefined;
+        const board = firmwareTargetOf(seenFor(c)?.version);
+        return release && board && board !== release.target ?
+            `The chosen file is for ${release.target} boards, but this UD3 reported a ${board} board when it was ` +
+            'last connected. If that is still the UD3 at this address, the update will refuse it.' : undefined;
+    };
+    const customChosen = hasUD3 ? chosen.filter((c) => {
+        const version = seenFor(c)?.version;
+        return version?.fwVersion && version.fwBuild !== 'release';
+    }) : [];
     const fibernetUnused = state.files.fibernet && !chosen.some((c) => isNetwork(c.target)) ?
         'Only used for coils connected over the network' : undefined;
 
@@ -513,6 +710,14 @@ export function FirmwareUpdate(props: FirmwareUpdateProps) {
                         file={state.files.ud3}
                         error={state.fileErrors.ud3}
                         locked={!setup}
+                        extraAction={<Hint hint={'Looks up the newest release of the UD3 firmware on github.com ' +
+                            '(Netzpfuscher/UD3), shows what is new and downloads the file for your board. It is ' +
+                            'checked and then used like a file you chose yourself.'}>
+                            <Button variant={'outline-secondary'} size={'sm'} disabled={!setup}
+                                aria-expanded={releaseOpen} onClick={() => setReleaseOpen(!releaseOpen)}>
+                                <Icon name={'cloud-download'}/> Get latest release from GitHub
+                            </Button>
+                        </Hint>}
                     />
                     <FileSlot
                         kind={'fibernet'}
@@ -526,6 +731,16 @@ export function FirmwareUpdate(props: FirmwareUpdateProps) {
                         unused={fibernetUnused}
                     />
                 </div>
+                {setup && releaseOpen && updates && <ReleasePanel
+                    state={updates}
+                    coils={chosen.map((c) => {
+                        const seen = seenFor(c);
+                        return {name: seen && seen.name !== c.name ? `${seen.name} (${c.name})` : c.name, seen};
+                    })}
+                    locked={!setup}
+                    autoStart={!!props.offerRelease}
+                    close={() => setReleaseOpen(false)}
+                />}
                 {setup && state.files.ud3 && state.files.fibernet && <div className={'tt-fw-which'}>
                     <Form.Check type={'checkbox'} id={'fw-install-ud3'} inline label={'Install the UD3 firmware'}
                         checked={installUD3} onChange={(ev) => setInstallUD3(ev.target.checked)}/>
@@ -557,6 +772,8 @@ export function FirmwareUpdate(props: FirmwareUpdateProps) {
                             installs={installsFor(c)}
                             hasFiles={!!state.files.ud3 || !!state.files.fibernet}
                             problem={problemFor(c)}
+                            seen={seenFor(c)}
+                            boardWarning={boardWarningFor(c)}
                         />)}
                     </ul> :
                     <ul className={'tt-fw-coils'}>
@@ -589,6 +806,10 @@ export function FirmwareUpdate(props: FirmwareUpdateProps) {
                         Teslaterm connects to {chosen.length === 1 ? 'the coil' : 'every coil'}, saves its settings,
                         sets the kill bit, switches the bus off and waits for it to discharge. Don't power off or unplug
                         a coil while it is flashed.
+                        {customChosen.length > 0 && <strong className={'tt-fw-warn-text'}>
+                            {' '}{customChosen.map((c) => c.name).join(', ')} {customChosen.length === 1 ? 'runs' : 'run'} a
+                            custom firmware build: this update replaces it.
+                        </strong>}
                     </span>
                 </div>
                 <Button variant={'outline-secondary'} onClick={() => setConfirming(false)}>Back</Button>

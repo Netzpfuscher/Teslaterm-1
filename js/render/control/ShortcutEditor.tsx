@@ -1,7 +1,8 @@
 import React, {useContext, useEffect, useState} from "react";
-import {Form, Modal} from "react-bootstrap";
+import {Modal} from "react-bootstrap";
 import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER, MediaKeyState} from "../../common/IPCConstantsToRenderer";
+import {MediaKeyMode, mediaKeyMode} from "../../common/UIConfig";
 import {UIConfigContext} from "../Contexts";
 import {processIPC} from "../ipc/IPCProvider";
 import {useIPCListener} from "../TTComponent";
@@ -19,41 +20,69 @@ import {
     useShortcuts,
 } from "./Shortcuts";
 
-const MEDIA_KEYS_HINT = 'The Play/Pause, Stop, Next track and Previous track keys of your keyboard control the player, ' +
-    'also while another window is in front: Play/Pause like the Space key, Stop like the Stop button, Next and ' +
-    'Previous change the song. They only start a song in Music mode. While this is on, other programs (music ' +
-    'players, browsers) don\'t get these keys.';
+const MEDIA_KEYS_HINT = 'What the Play/Pause, Stop, Next track and Previous track keys of your keyboard do in ' +
+    'Teslaterm. While Teslaterm uses them they also work when another window is in front, and other programs ' +
+    '(music players, browsers) don\'t get them. "Pause and stop only" can never start anything.';
 
-/** The switch for the keyboard's media keys (main/MediaKeys.ts), with a note if another program holds them */
-function MediaKeysSwitch() {
+const MEDIA_KEY_MODES: Array<{mode: MediaKeyMode, label: string, note: string}> = [
+    {
+        label: 'Off (left to other programs)',
+        mode: 'off',
+        note: 'Off: the Play/Pause, Stop, Next and Previous keys are left to other programs (music players, ' +
+            'browsers).',
+    },
+    {
+        label: 'Pause and stop only',
+        mode: 'stopOnly',
+        note: 'Pause and stop only: Play/Pause pauses the song or stops TR, Stop stops. The keys never start ' +
+            'anything (no play, no continue, no next song, no TR start). Other programs don\'t get Play/Pause and ' +
+            'Stop until this is set to Off or Teslaterm is closed; Next and Previous are left to them.',
+    },
+    {
+        label: 'All keys (play, pause, stop, next, previous)',
+        mode: 'all',
+        note: 'All keys: Play/Pause works like the Space key (Music mode: play / pause, TR mode: start / stop TR), ' +
+            'Stop like the Stop button, Next and Previous change the song. Other programs don\'t get these keys ' +
+            'until this is set to Off or Teslaterm is closed.',
+    },
+];
+
+/** The setting for the keyboard's media keys (main/MediaKeys.ts), with a note if another program holds them */
+function MediaKeysSetting() {
     const config = useContext(UIConfigContext);
     const [state, setState] = useState<MediaKeyState>();
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.mediaKeyState, setState);
     // Asked for whenever the dialog opens
     useEffect(() => processIPC.send(IPC_CONSTANTS_TO_MAIN.requestMediaKeyState, undefined), []);
-    const on = state?.on ?? config?.mediaKeys === true;
-    const failed = on ? state?.failed ?? [] : [];
+    const mode = state?.mode ?? mediaKeyMode(config);
+    const failed = mode !== 'off' ? state?.failed ?? [] : [];
+    // Setting the same mode again tries to get the keys again
+    const setMode = (mediaKeys: MediaKeyMode) => processIPC.send(IPC_CONSTANTS_TO_MAIN.setUIConfig, {mediaKeys});
     return <div className={'tt-media-keys'}>
-        <Hint hint={MEDIA_KEYS_HINT}>
-            <Form.Check
-                type={'switch'}
-                id={'tt-media-keys'}
-                label={'Use the keyboard\'s media keys'}
-                checked={on}
-                onChange={(ev) => processIPC.send(IPC_CONSTANTS_TO_MAIN.setUIConfig, {mediaKeys: ev.target.checked})}
-            />
-        </Hint>
-        <div className={'tt-note'}>
-            {on ? 'On: the Play/Pause, Stop, Next and Previous keys control Teslaterm, also from other windows. ' +
-                'Other programs don\'t get them until this is switched off or Teslaterm is closed.' :
-                'Off: the Play/Pause, Stop, Next and Previous keys are left to other programs (music players, ' +
-                'browsers).'}
+        <div className={'tt-media-keys-row'}>
+            <label htmlFor={'tt-media-keys'}>Media keys of the keyboard</label>
+            <Hint hint={MEDIA_KEYS_HINT}>
+                <select
+                    id={'tt-media-keys'}
+                    className={'form-select form-select-sm'}
+                    value={mode}
+                    onChange={(ev) => setMode(ev.target.value as MediaKeyMode)}
+                >
+                    {MEDIA_KEY_MODES.map((m) => <option key={m.mode} value={m.mode}>{m.label}</option>)}
+                </select>
+            </Hint>
         </div>
+        <div className={'tt-note'}>{MEDIA_KEY_MODES.find((m) => m.mode === mode).note}</div>
+        {mode === 'all' && <div className={'tt-note tt-media-keys-problem'}>
+            <Icon name={'exclamation-triangle'}/> Careful: some devices press Play by themselves, for example
+            Bluetooth headsets when they connect, or remote controls. With a song loaded and the coils armed, that
+            starts the coils. "Pause and stop only" can't do that.
+        </div>}
         {failed.length > 0 && <div className={'tt-note tt-media-keys-problem'} role={'alert'}>
             <Icon name={'exclamation-triangle'}/> Another program is using {failed.length === 1 ? 'this key' :
                 'these keys'}, so {failed.length === 1 ? 'it doesn\'t' : 'they don\'t'} control
-            Teslaterm: {failed.join(', ')}. Close that program (often a music player), then switch this off and on
-            again.
+            Teslaterm: {failed.join(', ')}. Close that program (often a music player), then{' '}
+            <button type={'button'} className={'tt-chip-btn'} onClick={() => setMode(mode)}>Try again</button>
         </div>}
     </div>;
 }
@@ -99,7 +128,7 @@ export function ShortcutEditor(props: {show: boolean, onHide: () => any}) {
             <Modal.Title>Keyboard Settings</Modal.Title>
         </Modal.Header>
         <Modal.Body>
-            <MediaKeysSwitch/>
+            <MediaKeysSetting/>
             <div className={'tt-section-label'}>Shortcuts</div>
             <div className={'tt-note'}>
                 Click "+" and press a key (with Ctrl / Alt if you like) to add it to an action; a key used elsewhere

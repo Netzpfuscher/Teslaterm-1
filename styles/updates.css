@@ -1,0 +1,281 @@
+/* Update notices, "Updates and versions", and the release panel of the firmware update window (render/updates/) */
+
+/* ---- Notices that stay until answered (render/control/Toasts.tsx, StickyToast) ---- */
+.tt-sticky-toast {
+    width: 100%;
+    border-color: var(--tt-accent);
+    font-size: 13px;
+}
+
+.tt-sticky-toast .toast-header {
+    gap: 7px;
+    font-weight: 600;
+}
+
+.tt-sticky-toast-icon {
+    color: var(--tt-accent-text);
+}
+
+/* For information only */
+.tt-sticky-toast-quiet {
+    border-color: var(--tt-border-strong);
+}
+
+.tt-sticky-toast-quiet .tt-sticky-toast-icon {
+    color: var(--tt-muted);
+}
+
+.tt-sticky-toast-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.tt-sticky-toast-actions .btn {
+    padding: 3px 9px;
+    font-size: 12.5px;
+    white-space: nowrap;
+}
+
+/* Dialogs come first: a notice waits behind them instead of covering them */
+.toast-container:has(.tt-sticky-toast) {
+    z-index: 1040;
+}
+
+/* Wide enough for a line per UD3 */
+.tt-control .toast-container:has(.tt-sticky-toast) {
+    width: 400px;
+    max-width: calc(100vw - 80px);
+}
+
+/* The connect screen has no passing messages; the Teslaterm notice sits in the same corner */
+.tt-connect-screen .toast-container {
+    top: 58px;
+    right: 16px;
+    bottom: auto !important;
+    width: 400px;
+    max-width: calc(100vw - 32px);
+}
+
+.tt-update-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.tt-update-line {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    color: var(--tt-text);
+}
+
+.tt-update-line-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.tt-update-line-icon {
+    flex: 0 0 auto;
+    margin-top: 1px;
+    color: var(--tt-accent-text);
+}
+
+/* Custom builds and firmware without version info: lower key */
+.tt-update-line-newerBase,
+.tt-update-line-noVersion {
+    color: var(--tt-muted);
+}
+
+.tt-update-line-newerBase .tt-update-line-icon,
+.tt-update-line-noVersion .tt-update-line-icon {
+    color: var(--tt-muted);
+}
+
+.tt-update-note {
+    margin-top: 8px;
+    color: var(--tt-muted);
+    font-size: 12px;
+}
+
+/* ---- "Updates and versions" ---- */
+.tt-update-settings section + section {
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid var(--tt-border);
+}
+
+.tt-update-heading {
+    margin: 0 0 8px;
+    color: var(--tt-text-strong);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.tt-update-explain {
+    margin: 4px 0 10px;
+    color: var(--tt-muted);
+    font-size: 12.5px;
+}
+
+.tt-update-status {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--tt-border);
+    border-radius: var(--tt-radius-sm);
+    background: var(--tt-surface-2);
+    font-size: 13px;
+}
+
+.tt-update-status .btn,
+.tt-update-remembered .btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+.tt-update-error {
+    margin-top: 4px;
+    color: var(--tt-warn-text);
+}
+
+.tt-update-coils,
+.tt-update-remembered-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 13px;
+}
+
+.tt-update-coils li {
+    padding: 8px 12px;
+    border: 1px solid var(--tt-border);
+    border-radius: var(--tt-radius-sm);
+    background: var(--tt-surface-2);
+}
+
+.tt-update-coil-name {
+    color: var(--tt-text-strong);
+    font-weight: 600;
+}
+
+.tt-update-remembered {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+/* ---- Firmware update window: newest release from GitHub ---- */
+/* Its own row below the file's name and buttons */
+.tt-fw-file:has(.tt-fw-file-extra) {
+    flex-wrap: wrap;
+}
+
+.tt-fw-file-text {
+    flex-basis: 0;
+}
+
+.tt-fw-file-extra {
+    display: flex;
+    flex: 1 0 100%;
+    justify-content: flex-end;
+}
+
+.tt-fw-file-extra .btn {
+    white-space: nowrap;
+}
+
+.tt-fw-release {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 10px;
+    padding: 12px;
+    border: 1px solid var(--tt-border-strong);
+    border-radius: 12px;
+    background: var(--tt-surface-2);
+    font-size: 13px;
+}
+
+.tt-fw-release-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.tt-fw-release-title {
+    color: var(--tt-text-strong);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.tt-fw-release-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.tt-fw-release-notes {
+    max-height: 130px;
+    margin: 0;
+    padding: 8px 10px;
+    overflow: auto;
+    border: 1px solid var(--tt-border);
+    border-radius: var(--tt-radius-sm);
+    color: var(--tt-text);
+    background: var(--tt-sunken);
+    font-family: var(--tt-font);
+    font-size: 12.5px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.tt-fw-release-board {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.tt-fw-release-board .form-check {
+    margin: 0;
+}
+
+.tt-fw-release-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 600;
+}
+
+.tt-fw-release-info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: var(--tt-muted);
+    font-size: 12px;
+}
+
+.tt-fw-release-status {
+    color: var(--tt-ok-text);
+    font-weight: 600;
+}
+
+.tt-fw-seen {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--tt-muted);
+    font-size: 12px;
+}

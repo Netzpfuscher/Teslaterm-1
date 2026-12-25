@@ -644,3 +644,285 @@ button.tt-scope-box:hover { border-color: var(--tt-scope-muted); }
 }
 
 .tt-scope-tile-unit { color: var(--tt-scope-muted); font-family: var(--tt-font-mono); font-size: 11px; }
+
+/* ── Tune view (control/tune/): the sweep as a spectrum analyser picture, one instrument with the scope ─────── */
+.tt-scope.tt-tune { grid-template-rows: auto auto minmax(170px, 1fr) auto; }
+.tt-scope.tt-tune.tt-tune-unavailable { grid-template-rows: auto minmax(0, 1fr); }
+
+.tt-scope-live-label.tt-scope-state-wait { color: var(--tt-scope-wait); }
+.tt-scope-live-label.tt-scope-state-done { color: var(--tt-scope-live); }
+.tt-scope-live-label.tt-scope-state-stopped { color: var(--tt-scope-wait); }
+.tt-scope-live-label.tt-scope-state-old { color: var(--tt-scope-wait); }
+
+/* The one button that starts or stops the sweep; while sweeping it fills up as a progress bar */
+.tt-tune-go {
+    position: relative;
+    flex: 0 0 auto;
+    min-width: 118px;
+    height: 26px;
+    padding: 0 12px;
+    overflow: hidden;
+    border: 0;
+    border-radius: 3px;
+    color: var(--tt-scope-bg);
+    background: var(--tt-accent);
+    font-family: var(--tt-font-mono);
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.3px;
+    cursor: pointer;
+}
+
+.tt-tune-go:hover:not(:disabled) { filter: brightness(1.12); }
+.tt-tune-go:disabled { cursor: not-allowed; opacity: 0.45; }
+.tt-tune-go:focus-visible { outline: 2px solid var(--tt-scope-text); outline-offset: 1px; }
+.tt-tune-go-stop { color: var(--tt-scope-text); background: var(--tt-scope-border-strong); box-shadow: inset 0 0 0 1px var(--tt-scope-stop); }
+.tt-tune-go-progress { position: absolute; top: 0; bottom: 0; left: 0; background: var(--tt-scope-stop); opacity: 0.55; transition: width 0.1s linear; }
+.tt-tune-go-label { position: relative; display: inline-flex; align-items: center; gap: 4px; }
+
+/* A number of the UD3 that can be typed over */
+.tt-tune-field { display: inline-flex; align-items: center; gap: 4px; }
+
+.tt-tune-field-input {
+    width: 54px;
+    height: 20px;
+    padding: 0 4px;
+    border: 1px solid transparent;
+    border-bottom: 1px dashed var(--tt-scope-muted);
+    border-radius: 2px;
+    color: var(--tt-scope-text);
+    background: var(--tt-scope-bg);
+    font-family: var(--tt-font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    text-align: right;
+}
+
+.tt-tune-field-input:hover:not(:disabled) { border-color: var(--tt-scope-muted); }
+.tt-tune-field-input:focus { border: 1px solid var(--tt-accent); outline: none; }
+.tt-tune-field-input:disabled { border-bottom-color: transparent; background: transparent; }
+.tt-tune-field-bad .tt-tune-field-input { border: 1px solid var(--tt-scope-stop); color: var(--tt-scope-stop); }
+.tt-tune-field-unit { color: var(--tt-scope-muted); font-family: var(--tt-font-mono); font-size: 11px; }
+.tt-tune-high { color: var(--tt-scope-wait); }
+
+/* On the frequency axis: a number that shows it can be clicked (underline, pencil; a frame on hover) */
+.tt-tune-field-axis { height: 22px; padding: 0 5px 0 2px; border: 1px solid var(--tt-scope-border-strong); border-radius: 3px; background: var(--tt-scope-panel); cursor: text; }
+.tt-tune-field-axis:hover:not(.tt-tune-field-off), .tt-tune-field-axis:focus-within { border-color: var(--tt-accent); }
+.tt-tune-field-axis .tt-tune-field-input { width: 48px; height: 18px; border-bottom-color: var(--tt-scope-muted); background: transparent; }
+.tt-tune-field-pencil { color: var(--tt-scope-muted); font-size: 10px; }
+.tt-tune-field-axis:hover:not(.tt-tune-field-off) .tt-tune-field-pencil { color: var(--tt-accent); }
+.tt-tune-field-off .tt-tune-field-pencil { visibility: hidden; }
+.tt-tune-field-off { cursor: default; }
+
+/* Result of the sweep and of the last setting, in plain words */
+.tt-tune-messages { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+
+.tt-tune-message {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 3px 9px;
+    border: 1px solid var(--tt-scope-border-strong);
+    border-left-width: 3px;
+    border-radius: 3px;
+    background: var(--tt-scope-panel);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.tt-tune-message > .bi { flex: 0 0 auto; margin-top: 1px; color: var(--tt-scope-muted); }
+.tt-tune-message-body { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.tt-tune-message-ok { border-left-color: var(--tt-scope-live); }
+.tt-tune-message-ok > .bi { color: var(--tt-scope-live); }
+.tt-tune-message-warn { border-left-color: var(--tt-scope-wait); }
+.tt-tune-message-warn > .bi { color: var(--tt-scope-wait); }
+.tt-tune-message-error { border-left-color: var(--tt-scope-stop); }
+.tt-tune-message-error > .bi { color: var(--tt-scope-stop); }
+.tt-tune-causes { flex: 1 0 100%; margin: 0; padding-left: 18px; color: var(--tt-scope-muted); columns: 2 320px; column-gap: 28px; }
+.tt-tune-causes li { break-inside: avoid; }
+.tt-tune-inline-note { color: var(--tt-scope-muted); }
+
+.tt-tune-action {
+    flex: 0 0 auto;
+    height: 22px;
+    padding: 0 9px;
+    border: 1px solid var(--tt-accent);
+    border-radius: 3px;
+    color: var(--tt-scope-bg);
+    background: var(--tt-accent);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.tt-tune-action:hover:not(:disabled) { filter: brightness(1.12); }
+.tt-tune-action:disabled { cursor: not-allowed; opacity: 0.45; }
+.tt-tune-save { gap: 0; font-family: inherit; font-weight: 600; }
+
+/* The picture with the start frequency track and the frequency axis below it */
+.tt-tune-plot { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.tt-tune-canvas-panel { flex: 1 1 auto; min-height: 110px; }
+
+.tt-tune-empty {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    color: var(--tt-scope-muted);
+    font-family: var(--tt-font-mono);
+    font-size: 12px;
+    padding: 2px 8px;
+    background: var(--tt-scope-plot);
+    pointer-events: none;
+}
+
+.tt-tune-outdated {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    max-width: 60%;
+    color: var(--tt-scope-muted);
+    font-size: 11px;
+    text-align: right;
+    pointer-events: none;
+}
+
+/* Peak labels, as the marker readouts of a spectrum analyser (size: TunePlot.tsx PEAK_LABEL_*) */
+.tt-tune-peak {
+    position: absolute;
+    box-sizing: border-box;
+    width: 138px;
+    height: 40px;
+    padding: 2px 5px;
+    border: 1px solid var(--tt-scope-border-strong);
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--tt-scope-panel) 88%, transparent);
+    font-family: var(--tt-font-mono);
+    font-size: 11px;
+    line-height: 17px;
+    cursor: default;
+}
+
+.tt-tune-peak-recommended { border-color: var(--tt-scope-live); }
+.tt-tune-peak-values, .tt-tune-peak-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; white-space: nowrap; }
+.tt-tune-peak-values span { color: var(--tt-scope-muted); }
+.tt-tune-peak-note { color: var(--tt-scope-muted); }
+.tt-tune-peak-rec { color: var(--tt-scope-live); font-weight: 700; }
+.tt-tune-peak-edge { color: var(--tt-scope-wait); }
+
+.tt-tune-peak-use {
+    height: 16px;
+    padding: 0 8px;
+    border: 1px solid var(--tt-accent);
+    border-radius: 2px;
+    color: var(--tt-accent);
+    background: transparent;
+    font-family: var(--tt-font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 14px;
+    cursor: pointer;
+}
+
+.tt-tune-peak-use:hover:not(:disabled) { color: var(--tt-scope-bg); background: var(--tt-accent); }
+.tt-tune-peak-use:disabled { cursor: not-allowed; opacity: 0.45; }
+
+/* The frequency under the marker while it is dragged */
+.tt-tune-drag-readout {
+    position: absolute;
+    bottom: 6px;
+    display: flex;
+    flex-direction: column;
+    padding: 3px 7px;
+    border: 1px solid var(--tt-accent);
+    border-radius: 3px;
+    color: var(--tt-accent);
+    background: var(--tt-scope-panel);
+    font-family: var(--tt-font-mono);
+    font-size: 12px;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+.tt-tune-drag-readout span { color: var(--tt-scope-muted); font-size: 10px; }
+
+/* Start frequency: its tag hangs below the picture, under its line */
+.tt-tune-marker-track { position: relative; flex: 0 0 auto; height: 23px; }
+.tt-tune-marker-anchor { position: absolute; top: 5px; }
+
+.tt-tune-marker-tip {
+    position: absolute;
+    top: 0;
+    width: 0;
+    height: 0;
+    margin-left: -5px;
+    border: 5px solid transparent;
+    border-top: 0;
+    border-bottom: 6px solid var(--tt-accent);
+}
+
+.tt-tune-marker-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 17px;
+    padding: 0 7px;
+    border-radius: 2px;
+    color: var(--tt-scope-bg);
+    background: var(--tt-accent);
+    font-family: var(--tt-font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: ew-resize;
+    touch-action: none;
+    user-select: none;
+}
+
+.tt-tune-marker-tag:focus-visible, .tt-tune-marker-tag-moving { outline: 2px solid var(--tt-scope-text); outline-offset: 1px; }
+.tt-tune-marker-tag-fixed { cursor: default; opacity: 0.75; }
+
+/* Frequency axis: the sweep range as fields at its two ends, the division lines' frequencies between them */
+.tt-tune-axis { position: relative; flex: 0 0 auto; height: 24px; }
+.tt-tune-axis-end { position: absolute; top: 1px; }
+.tt-tune-axis-start { left: 0; }
+.tt-tune-axis-stop { right: 0; }
+
+.tt-tune-axis-tick {
+    position: absolute;
+    top: 4px;
+    transform: translateX(-50%);
+    color: var(--tt-scope-muted);
+    font-family: var(--tt-font-mono);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+/* Sweep settings below the picture */
+.tt-tune-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.tt-tune-settings .tt-scope-settings-title { padding: 0 4px 0 2px; cursor: help; }
+.tt-tune-settings .tt-tune-field-input { width: 44px; }
+.tt-tune-duration { display: inline-flex; align-items: center; gap: 6px; padding-left: 6px; color: var(--tt-scope-text); font-size: 12px; white-space: nowrap; }
+.tt-tune-duration-sum { color: var(--tt-scope-muted); font-family: var(--tt-font-mono); font-size: 11px; }
+
+/* In place of the picture: not connected, or firmware without the sweep as data */
+.tt-tune-need {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 2px;
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 16px;
+    color: var(--tt-scope-text);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.tt-tune-need p { margin: 0 0 8px; }
+.tt-tune-need code { color: var(--tt-accent); }
+
+@container (max-width: 720px) {
+    .tt-tune-duration-sum { display: none; }
+}

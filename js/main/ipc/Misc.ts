@@ -55,7 +55,8 @@ export class ByCoilMiscIPC {
         this.processIPC.send(this.renderIPCs.updateConnectionState, newState);
     }
 
-    public openUDConfig(configToSync: UD3ConfigOption[]) {
+    /** The UD3's settings for the setup assistant (the Settings tab has its own channel, see Menu.ts) */
+    public sendUDConfig(configToSync: UD3ConfigOption[]) {
         this.processIPC.send(this.renderIPCs.udConfig, configToSync);
     }
 

@@ -14,6 +14,8 @@ export interface HintProps {
     placement?: Placement;
     className?: string;
     style?: CSSProperties;
+    // Keeps the explanation away for now (while the children are being dragged)
+    suppress?: boolean;
 }
 
 /**
@@ -34,6 +36,7 @@ export function Hint(props: HintProps) {
     return <OverlayTrigger
         container={container}
         placement={props.placement || 'top'}
+        show={props.suppress ? false : undefined}
         delay={{hide: 0, show: 350}}
         overlay={(overlayProps) => <Tooltip {...overlayProps} className={'tt-hint'}>{props.hint}</Tooltip>}
     >
@@ -147,11 +150,19 @@ export interface ConfirmRequest {
  */
 export function useConfirm(): [React.JSX.Element, (request: ConfirmRequest) => Promise<boolean>] {
     const [state, setState] = useState<{request: ConfirmRequest, resolve: (ok: boolean) => void}>();
+    // In a pop-out window the dialog must open in that window
+    const container = useContext(OverlayContainerContext);
     const close = (ok: boolean) => {
         state?.resolve(ok);
         setState(undefined);
     };
-    const dialog = <Modal show={state !== undefined} onHide={() => close(false)} centered className={'tt-confirm'}>
+    const dialog = <Modal
+        show={state !== undefined}
+        onHide={() => close(false)}
+        centered
+        className={'tt-confirm'}
+        container={container}
+    >
         <Modal.Header closeButton>
             <Modal.Title>{state?.request.title}</Modal.Title>
         </Modal.Header>

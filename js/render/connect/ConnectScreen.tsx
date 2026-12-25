@@ -28,6 +28,9 @@ import {SetupPicker} from "./SetupPicker";
 import {DeviceSuggestions} from "./TargetForm";
 import {FirmwareUpdate, isFirmwareUpdateRunning, useFirmwareState} from "./FirmwareUpdate";
 import {PopOutWindow} from "../PopOutWindow";
+import {Toasts} from "../control/Toasts";
+import {AppUpdateNotice} from "../updates/UpdateNotices";
+import {UpdateSettingsDialog} from "../updates/UpdateSettings";
 
 // Opening the coils takes longer than this: the dialog offers to go back
 const OPENING_SLOW_MS = 15_000;
@@ -37,6 +40,9 @@ export interface ConnectScreenProps {
     connecting: boolean;
     setDarkMode: (newVal: boolean) => void;
     openExtraScreen: (screen: ExtraScreen) => void;
+    // The session was closed to update firmware (update notice): open the firmware update window now
+    openFirmwareNow?: boolean;
+    firmwareOpened?: () => any;
 }
 
 function makeEntry(target: ConnectionTarget, pristine: boolean): CoilEntry {
@@ -87,6 +93,7 @@ interface TopBarProps extends ConnectScreenProps {
     firmwareOpen: boolean;
     firmwareRunning: boolean;
     openFirmware: () => any;
+    openUpdates: () => any;
 }
 
 function TopBar(props: TopBarProps) {
@@ -126,6 +133,15 @@ function TopBar(props: TopBarProps) {
                 <Icon name={'activity'}/> Open black box recording…
             </Button>
         </Hint>
+        <Hint
+            hint={'The online check for new releases of the UD3 firmware and of Teslaterm (on / off), what it found, ' +
+                'and the versions and UD3s you chose to ignore'}
+            placement={'bottom'}
+        >
+            <Button variant={'outline-secondary'} size={'sm'} onClick={props.openUpdates}>
+                <Icon name={'arrow-up-circle'}/> Updates…
+            </Button>
+        </Hint>
         <Hint hint={dark ? 'Switch to light mode' : 'Switch to dark mode'} placement={'bottom-end'}>
             <Button
                 variant={'outline-secondary'}
@@ -152,6 +168,20 @@ export function ConnectScreen(props: ConnectScreenProps) {
     const [renamingFavId, setRenamingFavId] = useState<string>();
     const [confirmDialog, confirm] = useConfirm();
     const [firmwareOpen, setFirmwareOpen] = useState(false);
+    // Opened by "Close session and update firmware" of the update notice: the newest release is offered right away
+    const [firmwareWithRelease, setFirmwareWithRelease] = useState(false);
+    useEffect(() => {
+        if (props.openFirmwareNow) {
+            setFirmwareWithRelease(true);
+            setFirmwareOpen(true);
+            props.firmwareOpened?.();
+        }
+    }, [props.openFirmwareNow]);
+    const closeFirmware = () => {
+        setFirmwareOpen(false);
+        setFirmwareWithRelease(false);
+    };
+    const [updatesOpen, setUpdatesOpen] = useState(false);
     const firmwareRunning = isFirmwareUpdateRunning(useFirmwareState());
 
     // The firmware updater uses the coils itself
@@ -369,17 +399,23 @@ export function ConnectScreen(props: ConnectScreenProps) {
             firmwareOpen={firmwareOpen}
             firmwareRunning={firmwareRunning}
             openFirmware={() => setFirmwareOpen(true)}
+            openUpdates={() => setUpdatesOpen(true)}
         />
+        <UpdateSettingsDialog show={updatesOpen} onHide={() => setUpdatesOpen(false)}/>
+        <Toasts toasts={[]} closeToast={() => {}}>
+            <AppUpdateNotice/>
+        </Toasts>
         {firmwareOpen && <PopOutWindow
             title={'Teslaterm – Firmware update'}
             width={860}
             height={780}
-            onClose={() => setFirmwareOpen(false)}
+            onClose={closeFirmware}
         >
             <FirmwareUpdate
                 listTargets={entries.map((entry) => entry.target)}
                 favourites={config.favourites}
-                onClose={() => setFirmwareOpen(false)}
+                onClose={closeFirmware}
+                offerRelease={firmwareWithRelease}
             />
         </PopOutWindow>}
         <main className={'tt-connect-layout'}>

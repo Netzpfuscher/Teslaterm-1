@@ -6,6 +6,7 @@ import {describeTarget, getConnectionTypeInfo, toUD3Options} from "../../../comm
 import {
     FirmwareCoilState,
     FirmwareFileInfo,
+    FirmwareFileRelease,
     FirmwareKind,
     FirmwareLogLine,
     FirmwareSessionPhase,
@@ -23,6 +24,7 @@ import {
     UD3State,
 } from "../../../common/IPCConstantsToRenderer";
 import {UD3ConnectionOptions} from "../../../common/SingleConnectionOptions";
+import {describeFirmware, describeHardware, firmwareTargetOf, versionFromFeatures} from "../../../common/UpdateTypes";
 import {ipcs, MainIPC, processIPC} from "../../ipc/IPCProvider";
 import {mainWindow} from "../../main_electron";
 import {BootloadableConnection} from "../bootloader/bootloadable_connection";
@@ -234,7 +236,7 @@ class FirmwareUpdater {
         }
     }
 
-    public loadFile(kind: FirmwareKind, file: DroppedFile) {
+    public loadFile(kind: FirmwareKind, file: DroppedFile, release?: FirmwareFileRelease) {
         if (this.isBusy()) {
             return;
         }
@@ -253,6 +255,9 @@ class FirmwareUpdater {
             const info: FirmwareFileInfo = {
                 detail, kind, name: file.name, path: file.path || file.name, sizeBytes: file.bytes.length,
             };
+            if (release && kind === 'ud3') {
+                info.release = release;
+            }
             this.files[kind] = {bytes: file.bytes, ftpData, info};
             delete this.fileErrors[kind];
         } catch (e) {
@@ -376,6 +381,10 @@ class FirmwareUpdater {
         }
     }
 
+    public isActive() {
+        return this.isBusy();
+    }
+
     private isBusy() {
         return this.phase === 'securing' || this.phase === 'updating';
     }
@@ -422,6 +431,7 @@ class FirmwareUpdater {
             } else {
                 await this.open(job, CONNECT_TIMEOUT_MS);
                 this.addLog('info', 'Kill bit set, bus off', job);
+                this.checkReportedVersion(job);
                 await this.backupSettings(job);
                 if (network) {
                     job.ftpHost = this.ftpAddress(job);
@@ -441,6 +451,29 @@ class FirmwareUpdater {
                 this.addLog('error', errorText(e), job);
             }
             throw e;
+        }
+    }
+
+    /**
+     * What the running firmware reports about itself (newer firmware only): a file downloaded from a release for
+     * another board is refused here, before anything is written, and replacing a custom build is noted in the log.
+     * Firmware that reports nothing is only protected by the bootloader's chip-ID check.
+     */
+    private checkReportedVersion(job: CoilJob) {
+        const file = job.installUD3 ? this.files.ud3?.info : undefined;
+        const version = versionFromFeatures((feature) => job.connection?.getFeatureValue(feature));
+        if (!file || (!version.fwVersion && !version.hwTarget)) {
+            return;
+        }
+        this.addLog('info', `Runs: ${describeFirmware(version)}. ${describeHardware(version)}`, job);
+        const board = firmwareTargetOf(version);
+        if (file.release && board && board !== file.release.target) {
+            throw new Error(`This UD3 reports a ${board} board, but the downloaded file is for ${file.release.target} ` +
+                'boards. Nothing was written. Get the release file for the right board.');
+        }
+        if (version.fwVersion && version.fwBuild !== 'release') {
+            this.addLog('warn', 'This UD3 runs a custom firmware build. The update replaces it; changes made in ' +
+                'that build are gone afterwards unless you still have its file.', job);
         }
     }
 
@@ -977,6 +1010,16 @@ class FirmwareUpdater {
 }
 
 const updater = new FirmwareUpdater();
+
+/** A UD3 firmware file downloaded from a release (main/updates/UpdateCheck.ts) becomes the chosen file */
+export function useDownloadedFirmware(file: DroppedFile, release: FirmwareFileRelease) {
+    updater.loadFile('ud3', file, release);
+}
+
+/** True while the updater has coils open (securing, flashing): they aren't a session of the main window */
+export function isFirmwareUpdateBusy() {
+    return updater.isActive();
+}
 
 export function registerFirmwareIPC(ipc: MainIPC) {
     const channels = IPC_CONSTANTS_TO_MAIN.firmware;

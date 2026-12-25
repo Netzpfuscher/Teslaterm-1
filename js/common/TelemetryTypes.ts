@@ -1,5 +1,6 @@
 import {TelemetryEvent} from "./constants";
 import {ScopeTraceConfig} from "./IPCConstantsToRenderer";
+import {TunePeak, TunePoint, TuneSweepInfo} from "./TuneTypes";
 
 export interface MeasuredValue {
     type: TelemetryEvent.GAUGE | TelemetryEvent.GAUGE32 | TelemetryEvent.CHART | TelemetryEvent.CHART32;
@@ -46,7 +47,30 @@ export interface StateSync {
     maxPrf?: number;
 }
 
+export interface TuneStartFrame {
+    type: TelemetryEvent.TUNE_START;
+    // Version of the frame layout (1)
+    version: number;
+    info: TuneSweepInfo;
+}
+
+export interface TunePointFrame {
+    type: TelemetryEvent.TUNE_POINT;
+    point: TunePoint;
+}
+
+export interface TuneEndFrame {
+    type: TelemetryEvent.TUNE_END;
+    // TuneEndStatus, TuneReason
+    status: number;
+    reason: number;
+    peaks: TunePeak[];
+}
+
 export type TelemetryFrame = MeasuredValue |
+    TuneStartFrame |
+    TunePointFrame |
+    TuneEndFrame |
     GaugeConf |
     TraceConf |
     {type: TelemetryEvent.CHART_DRAW} |

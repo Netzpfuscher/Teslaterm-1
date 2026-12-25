@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from "react";
+import React, {useEffect, useRef, useState} from "react";
 import {Modal} from "react-bootstrap";
 import {CoilID} from "../../common/constants";
 import {getToMainIPCPerCoil} from "../../common/IPCConstantsToMain";
@@ -11,11 +11,10 @@ import {actions} from "./Actions";
 /*
  * Setup assistant: goes through the settings a coil needs, step by step, with plain explanations; only the options the
  * connected UD3 actually has are shown. Nothing is sent before the last step, which shows what changes and sends it
- * (and saves it to the EEPROM). Opened from the settings window and offered when the UD3 reports an EEPROM fault.
+ * (and saves it to the EEPROM). Opened from the Settings tab of a coil ("More") and offered when the UD3 reports an
+ * EEPROM fault. It reads the settings on its own channel (udConfig); the Settings tab gets them read back after the
+ * assistant has sent its changes.
  */
-
-// Coils whose assistant is open: their settings messages are for the assistant, not for the settings window
-export const assistantOpenFor = new Set<CoilID>();
 
 interface Field {
     name: string;
@@ -131,8 +130,15 @@ function changesOf(options: UD3ConfigOption[], edits: {[name: string]: string}) 
     });
 }
 
-export function SetupAssistant(props: {coil: CoilID | undefined, coilName: string, onHide: () => any}) {
+export function SetupAssistant(props: {
+    coil: CoilID | undefined, coilName: string, onHide: () => any,
+    // "Measure…" next to the resonant frequency: hides the assistant and shows the coil's Tune tab (without it the
+    // button is not shown). The assistant keeps what was entered until it is opened again for the same coil.
+    onMeasure?: (coil: CoilID) => any,
+}) {
     const {coil} = props;
+    // The coil the assistant was left for with "Measure…": opening it again for that coil goes on where it was
+    const measuring = useRef<CoilID>(undefined);
     const [options, setOptions] = useState<UD3ConfigOption[]>();
     const [edits, setEdits] = useState<{[name: string]: string}>({});
     const [step, setStep] = useState(0);
@@ -141,18 +147,22 @@ export function SetupAssistant(props: {coil: CoilID | undefined, coilName: strin
         if (coil === undefined) {
             return;
         }
+        const resumed = measuring.current === coil;
+        measuring.current = undefined;
         setOptions(undefined);
-        setEdits({});
-        setStep(0);
-        setDone(undefined);
-        assistantOpenFor.add(coil);
+        if (resumed) {
+            // Back from the Tune tab: everything entered stays, except the resonant frequency, which is read from
+            // the coil again (it was probably set there)
+            setEdits((old) => Object.fromEntries(Object.entries(old).filter(([name]) => name !== 'start_freq')));
+        } else {
+            setEdits({});
+            setStep(0);
+            setDone(undefined);
+        }
         actions.requestSettings(coil);
-        return () => {
-            assistantOpenFor.delete(coil);
-        };
     }, [coil]);
     useIPCListener(getToRenderIPCPerCoil(coil ?? 0).udConfig, (received: UD3ConfigOption[]) => {
-        if (coil !== undefined && assistantOpenFor.has(coil)) {
+        if (coil !== undefined) {
             setOptions(received);
         }
     });
@@ -188,7 +198,9 @@ export function SetupAssistant(props: {coil: CoilID | undefined, coilName: strin
                     const option = options.find((o) => o.name === field.name);
                     const value = edits[field.name] ?? option.current;
                     const changed = !sameValue(value, option.current);
-                    return <div className={'tt-assistant-field'} key={field.name}>
+                    const measure = field.name === 'start_freq' && props.onMeasure;
+                    return <div className={'tt-assistant-field' + (measure ? ' tt-assistant-field-action' : '')}
+                        key={field.name}>
                         <label className={'tt-assistant-label'} htmlFor={'tt-as-' + field.name}>
                             {field.label}
                             <span className={'tt-quick-id'}>{field.name}</span>
@@ -199,6 +211,15 @@ export function SetupAssistant(props: {coil: CoilID | undefined, coilName: strin
                             value={value}
                             onChange={(ev) => setEdits({...edits, [field.name]: ev.target.value})}
                         />
+                        {measure && <Hint hint={'Measure the resonant frequency with a frequency sweep: opens the ' +
+                            'Tune tab of this coil. The assistant keeps everything you entered; come back with ' +
+                            '"Setup assistant" in the Tune tab. The resonant frequency is then read from the coil ' +
+                            'again, so a value typed here is replaced.'}>
+                            <button type={'button'} className={'btn btn-outline-secondary btn-sm'} onClick={() => {
+                                measuring.current = coil;
+                                props.onMeasure(coil);
+                            }}><Icon name={'soundwave'}/> Measure…</button>
+                        </Hint>}
                         <div className={'tt-note'}>
                             {field.explain}
                             {option.min !== undefined && option.max !== undefined &&

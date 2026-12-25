@@ -6,7 +6,7 @@ import {getCoils, getMixer} from "./connection";
 
 /*
  * The max glide time of each coil: the UD3 setting porta_max (ms at MIDI CC 5 = 127). Read from every config the UD3
- * sends (connect, settings dialog, quick settings ...) and when Teslaterm sets it. Kept after a disconnect (the PC
+ * sends (connect, Settings tab ...) and when Teslaterm sets it. Kept after a disconnect (the PC
  * preview of an offline coil glides the same). Not known, or a UD3 without the setting: the default (300 ms).
  */
 
@@ -30,7 +30,7 @@ export function glideMaxFromConfig(coil: CoilID, config: UD3ConfigOption[]) {
     }
 }
 
-/** Teslaterm set porta_max on the coil (settings dialog) */
+/** Teslaterm set porta_max on the coil (Settings tab) */
 export function glideMaxSet(coil: CoilID, value: string) {
     const ms = Number.parseFloat(value);
     if (Number.isFinite(ms) && glideMaxByCoil.get(coil) !== ms) {

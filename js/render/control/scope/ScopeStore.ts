@@ -289,8 +289,14 @@ export function useScopeStore(coil: CoilID) {
     return store;
 }
 
+/** A store that keeps screen state outside the components (the scope's, the Tune view's) */
+export interface UIStateStore {
+    readonly ui: Map<string, any>;
+    changed(): void;
+}
+
 /** Like useState, but kept in the coil's scope store (survives popping the scope out or back in) */
-export function useStoredState<T>(store: ScopeStore, key: string, initial: T): [T, (next: T | ((old: T) => T)) => void] {
+export function useStoredState<T>(store: UIStateStore, key: string, initial: T): [T, (next: T | ((old: T) => T)) => void] {
     if (!store.ui.has(key)) {
         store.ui.set(key, initial);
     }

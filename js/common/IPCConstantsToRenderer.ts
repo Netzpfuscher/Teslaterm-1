@@ -7,13 +7,15 @@ import {AllFaders, EndOfSongMode, MixerLayer, MixerSnapshot} from "./MixerTypes"
 import {PreviewSyncState, TwinMessage} from "./PreviewTypes";
 import {SongTimeline} from "./SongTimeline";
 import {TTConfig} from "./TTConfig";
-import {SyncedUIConfig} from "./UIConfig";
+import {MediaKeyMode, SyncedUIConfig} from "./UIConfig";
 import {FullVMSData} from "./vms/VMS";
 import {SignalStatePayload} from "./SignalTypes";
+import {TuneState} from "./TuneTypes";
 import {TelemetryState} from "./TelemetryTypes";
 import {StereoSettings} from "./Stereo";
 import {LevelMeterState, SurfaceAction} from "./SurfaceTypes";
 import {FirmwareUpdateState} from "./FirmwareUpdateTypes";
+import {UpdateState} from "./UpdateTypes";
 
 // The type parameter is purely a compile-time safeguard to make sure both sides agree on what data should be sent over
 // this channel
@@ -75,6 +77,8 @@ export const IPC_CONSTANTS_TO_RENDERER = {
     },
     // Firmware update window: files, coils, progress and log
     firmwareState: makeKey<FirmwareUpdateState>('firmware-state'),
+    // Versions of the UD3s and of Teslaterm, available releases, the update notices (common/UpdateTypes.ts)
+    updateState: makeKey<UpdateState>('update-state'),
     signals: {
         // Live signal metadata and values for an open signal-state view
         state: makeKey<SignalStatePayload>('signals-state'),
@@ -132,8 +136,10 @@ export function getToRenderIPCPerCoil(coil: CoilID) {
             syncSettings: makeCoilKey<ISliderState>('slider-sync'),
         },
         terminal: makeCoilKey<string>('terminal'),
+        // The coil's tuning sweep: its state, the points measured so far and the peaks the UD3 found
+        tune: makeCoilKey<TuneState>('tune-state'),
         udConfig: makeCoilKey<UD3ConfigOption[]>('ud-config'),
-        quickSettings: makeCoilKey<QuickSettings>('quick-settings'),
+        coilSettings: makeCoilKey<CoilSettings>('coil-settings'),
         udName: makeCoilKey<string>('ud-name'),
         // The coil's stereo placement as its UD3 plays it; null: the UD3 has no stereo settings (every pan at full volume)
         stereo: makeCoilKey<StereoSettings | null>('coil-stereo'),
@@ -228,9 +234,10 @@ export interface ScopeText {
 export type MediaKey = 'playPause' | 'stop' | 'next' | 'previous';
 
 export interface MediaKeyState {
-    // The setting ("Use the media keys")
-    on: boolean;
-    // Keys Teslaterm could not get although the setting is on (another program holds them), as shown to the user
+    // The setting ("Media keys" in Keyboard Settings)
+    mode: MediaKeyMode;
+    // Keys Teslaterm could not get although the setting asks for them (another program holds them), as shown to the
+    // user
     failed: string[];
 }
 
@@ -368,9 +375,9 @@ export interface VMSSyncQuestion {
     empty?: boolean;
 }
 
-/** The quick settings tab of a coil */
-export interface QuickSettings {
-    // The UD3 options shown there (a subset of its configuration)
+/** The Settings tab of a coil */
+export interface CoilSettings {
+    // All settings the UD3 reports
     options: UD3ConfigOption[];
     // Teslaterm's per-coil stereo placement (position, width, slope; see common/Stereo.ts)
     stereo: StereoSettings;

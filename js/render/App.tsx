@@ -31,6 +31,8 @@ export function App() {
     const [uiConfig, setUiConfig] = useState<SyncedUIConfig>(undefined);
     const [coils, setCoils] = useState<CoilID[]>([]);
     const [multicoil, setMulticoil] = useState(false);
+    // "Close session and update firmware" of the update notice: the connect screen opens the firmware update window
+    const [firmwareRequested, setFirmwareRequested] = useState(false);
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.ttConfig, setTtConfig);
     useIPCListener(
         IPC_CONSTANTS_TO_RENDERER.uiConfig, (cfg) => {
@@ -65,13 +67,16 @@ export function App() {
                     connecting={false/*TODO*/}
                     setDarkMode={setDarkMode}
                     openExtraScreen={setScreen}
+                    openFirmwareNow={firmwareRequested}
+                    firmwareOpened={() => setFirmwareRequested(false)}
                 />;
             case TopScreen.control:
                 return <MainScreen
                     ttConfig={ttConfig}
-                    returnToConnect={() => {
+                    returnToConnect={(openFirmware?: boolean) => {
                         processIPC.send(IPC_CONSTANTS_TO_MAIN.songSettingsCheckpoint, undefined);
                         processIPC.send(IPC_CONSTANTS_TO_MAIN.clearCoils, undefined);
+                        setFirmwareRequested(openFirmware === true);
                         setScreen(TopScreen.connect);
                         setCoils([]);
                     }}

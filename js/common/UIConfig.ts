@@ -3,6 +3,7 @@ import {SimpleQCWPulseKey} from "./IPCConstantsToMain";
 import {VolumeSetting} from "./MixerTypes";
 import {AdvancedOptions} from "./Options";
 import {StereoSettings} from "./Stereo";
+import {UpdateMemory} from "./UpdateTypes";
 
 export interface PrecountSettings {
     enabled: boolean;
@@ -34,6 +35,15 @@ export type MainView = 'standard' | 'advanced';
 // Colour-blind friendly palettes (styles/schemes/palettes.css); standard: the colour scheme's own colours
 export type ColorPalette = 'standard' | 'red-green' | 'blue-yellow';
 
+// off: the keys are left to other programs. all: Play/Pause, Stop, Next and Previous. stopOnly: Play/Pause and Stop,
+// and they only pause and stop (devices like headsets can send Play by themselves)
+export type MediaKeyMode = 'off' | 'all' | 'stopOnly';
+
+export function mediaKeyMode(config: {mediaKeys?: boolean | MediaKeyMode} | undefined): MediaKeyMode {
+    const value = config?.mediaKeys;
+    return value === true || value === 'all' ? 'all' : value === 'stopOnly' ? 'stopOnly' : 'off';
+}
+
 export interface SyncedUIConfig {
     // Single coils saved by the user ("heart" button on the connect screen)
     favourites: Favourite[];
@@ -48,8 +58,9 @@ export interface SyncedUIConfig {
     centralTelemetry: string[];
     midiPrograms: string[];
     // The keyboard's media keys (Play/Pause, Stop, Next, Previous) control the player (main/MediaKeys.ts). Off unless
-    // switched on: while it is on, other programs (music players, browsers) don't get these keys
-    mediaKeys?: boolean;
+    // switched on: while they are in use, other programs (music players, browsers) don't get them. true (from the
+    // first version, a switch) means 'all'; read it with mediaKeyMode()
+    mediaKeys?: boolean | MediaKeyMode;
 
     advancedOptions: AdvancedOptions;
     showmodeOptions: ShowModeOptions;
@@ -92,6 +103,8 @@ export interface FullUIConfig {
     coilSettings?: {[coilName: string]: CoilSettings};
     // The UD3 simulator program chosen last: new simulated coils start with it
     lastSimProgram?: string;
+    // Update checks: on / off, the last result, skipped versions and UD3s (common/UpdateTypes.ts)
+    updates?: UpdateMemory;
 }
 
 export interface CoilSettings {

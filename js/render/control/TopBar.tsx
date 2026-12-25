@@ -7,10 +7,12 @@ import {Hint, Icon} from "../TTWidgets";
 import {actions} from "./Actions";
 import {busVoltage, CoilInfo, coilName, isArmed, isConnected} from "./CoilModel";
 
-// Above this bus voltage a coil is not safe to touch, armed or not (SELV limit)
-const SELV_LIMIT_V = 50;
+// Above this bus voltage a coil is not safe to touch, armed or not (SELV limit). The Tune view asks before it sweeps
+// above it.
+export const SELV_LIMIT_V = 50;
 import {HoldButton} from "./Controls";
 import {ShortcutEditor} from "./ShortcutEditor";
+import {UpdateSettingsDialog} from "../updates/UpdateSettings";
 import {killReasons} from "./KillReasons";
 import {PreviewBadge} from "./FaderBank";
 import {isPaused, isPlaying, PlayMode, ScreenModel} from "./ScreenModel";
@@ -108,6 +110,7 @@ export function TopBar(props: TopBarProps) {
     const liveInputs = !!config?.advancedOptions.enableMIDIInput || !!config?.advancedOptions.midiOptions.runMidiServer;
     const [modeMessage, setModeMessage] = useState(false);
     const [shortcutsOpen, setShortcutsOpen] = useState(false);
+    const [updatesOpen, setUpdatesOpen] = useState(false);
     const [viewMessage, setViewMessage] = useState(false);
     const killed = model.coils.filter((c) => isConnected(c) && c.ud.killBitSet);
     const anyArmedNow = model.coils.some(isArmed);
@@ -152,6 +155,7 @@ export function TopBar(props: TopBarProps) {
     </Hint>;
     return <div className={'tt-topbar'}>
         <ShortcutEditor show={shortcutsOpen} onHide={() => setShortcutsOpen(false)}/>
+        <UpdateSettingsDialog show={updatesOpen} onHide={() => setUpdatesOpen(false)}/>
         <Hint placement={'bottom'} hint={'Emergency stop: sets the kill bit on every coil, disarms them and stops playback and TR. ' +
             'Shortcut: Esc'}>
             <button type={'button'} className={'tt-estop'} onClick={props.onEmergencyStop}>
@@ -280,6 +284,14 @@ export function TopBar(props: TopBarProps) {
             </Dropdown.Item>
             <Dropdown.Item as={'button'} onClick={props.openShowOptions}>
                 <Icon name={'sliders'}/> Playback options…
+            </Dropdown.Item>
+            <Dropdown.Item
+                as={'button'}
+                onClick={() => setUpdatesOpen(true)}
+                title={'Firmware and hardware versions of the connected UD3s, the online check for new releases ' +
+                    '(on / off), and the versions and UD3s you chose to ignore'}
+            >
+                <Icon name={'arrow-up-circle'}/> Updates and versions…
             </Dropdown.Item>
             <Dropdown.Item
                 as={'button'}

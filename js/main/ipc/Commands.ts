@@ -13,12 +13,32 @@ import {isCoilSimulated} from "../preview/PreviewState";
 import {getUD3State} from "../connection/telemetry/UD3State";
 import {ToastSeverity} from "../../common/IPCConstantsToRenderer";
 import {ipcs, MainIPC} from "./IPCProvider";
+import {tuneSweep} from "../connection/TuneSweep";
 
 export class CommandIPC {
     constructor(processIPC: TemporaryIPC, coil: CoilID) {
         const commands = getCoilCommands(coil);
         const channels = getToMainIPCPerCoil(coil);
-        processIPC.onAsync(channels.commands.saveEEPROM, () => commands.eepromSave());
+        // While a tuning sweep runs the UD3 holds temporary values in some settings and puts the old ones back at
+        // its end: saving then would store the temporary ones, and a value set then would be overwritten
+        const sweepBusy = (what: string) => {
+            if (!tuneSweep(coil).isRunning()) {
+                return false;
+            }
+            ipcs.coilMisc(coil).openToast(
+                'Tuning sweep running',
+                `${what} while the tuning sweep runs. Wait until it has ended (or stop it in the Tune tab), then ` +
+                'try again.',
+                ToastSeverity.warning,
+                'tune-busy',
+            );
+            return true;
+        };
+        processIPC.onAsync(channels.commands.saveEEPROM, async () => {
+            if (!sweepBusy('The settings can\'t be saved')) {
+                await commands.eepromSave();
+            }
+        });
         processIPC.onAsync(
             channels.commands.setBusState,
             async (enable) => {
@@ -59,7 +79,7 @@ export class CommandIPC {
                 await commands.setTransientEnabled(enable);
             },
         );
-        processIPC.onAsync(channels.commands.setParms, async (parms) => {
+        const setParms = async (parms: Map<string, string>) => {
             for (const [key, value] of parms) {
                 await commands.setParam(key, value);
                 if (key === 'max_tr_duty') {
@@ -68,6 +88,30 @@ export class CommandIPC {
                     glideMaxSet(coil, value);
                 }
             }
+        };
+        // Setup assistant
+        processIPC.onAsync(channels.commands.setParms, async (parms) => {
+            if (sweepBusy('Settings can\'t be changed')) {
+                return;
+            }
+            await setParms(parms);
+            // The Settings tab shows what the UD3 now holds
+            ipcs.coilMenu(coil).readBackSettings();
+        });
+        // Settings tab
+        processIPC.onAsync(channels.commands.sendSettings, async (toSend) => {
+            if (sweepBusy('Settings can\'t be changed')) {
+                return;
+            }
+            if (toSend.stereo) {
+                await ipcs.coilMenu(coil).saveStereo(toSend.stereo);
+            }
+            await setParms(toSend.parms);
+            if (toSend.save) {
+                // After the values, so they are the ones saved
+                await commands.eepromSave();
+            }
+            ipcs.coilMenu(coil).readBackSettings();
         });
     }
 }

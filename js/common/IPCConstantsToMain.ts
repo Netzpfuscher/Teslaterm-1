@@ -9,6 +9,7 @@ import {ChannelID, FaderID} from "./IPCConstantsToRenderer";
 import {SyncedUIConfig} from "./UIConfig";
 import {SurfaceStatus} from "./SurfaceTypes";
 import {FirmwareKind, FirmwareUpdateRequest} from "./FirmwareUpdateTypes";
+import {FirmwareTarget, ForgetRequest} from "./UpdateTypes";
 import {ScopeSnapshot} from "./FlightRecorderTypes";
 
 export interface WindowHeartbeat {
@@ -156,6 +157,28 @@ export const IPC_CONSTANTS_TO_MAIN = {
         // Opens the folder with the settings saved before each update
         openBackupFolder: makeKey<undefined>('firmware-open-backup-folder'),
     },
+    // Versions and update checks (common/UpdateTypes.ts, main/updates/UpdateCheck.ts)
+    updates: {
+        // The current state is sent back
+        requestState: makeKey<undefined>('updates-request-state'),
+        // Online checks (github.com) on or off
+        setEnabled: makeKey<boolean>('updates-set-enabled'),
+        checkNow: makeKey<undefined>('updates-check-now'),
+        // The firmware notice is on the screen (UD3s without version info are only told about once)
+        firmwareNoticeShown: makeKey<undefined>('updates-fw-notice-shown'),
+        // Buttons of the firmware notice
+        skipFirmware: makeKey<undefined>('updates-skip-firmware'),
+        dismissUD3: makeKey<string>('updates-dismiss-ud3'),
+        firmwareLater: makeKey<undefined>('updates-fw-later'),
+        // Buttons of the Teslaterm notice; the release page opens in the system's browser
+        skipApp: makeKey<undefined>('updates-skip-app'),
+        appLater: makeKey<undefined>('updates-app-later'),
+        openAppRelease: makeKey<undefined>('updates-open-app-release'),
+        // Takes a remembered choice back (a skipped version, a UD3 set to "Not for this UD3")
+        forget: makeKey<ForgetRequest>('updates-forget'),
+        // Firmware update window: download the newest release's file for this board and use it as the chosen file
+        downloadFirmware: makeKey<FirmwareTarget>('updates-download-firmware'),
+    },
     signals: {
         // A signal-state view opened/closed for this coil
         start: makeKey<CoilID>('signals-start'),
@@ -199,6 +222,16 @@ export const IPC_CONSTANTS_TO_MAIN = {
     },
 };
 
+export interface SettingsToSend {
+    // UD3 settings by name (not the stereo ones)
+    parms: Map<string, string>;
+    // Stereo placement of the coil (any of position, width, slope); saved per coil (UD3 name) and sent to a UD3
+    // that has the stereo settings
+    stereo?: Partial<StereoSettings>;
+    // Also save the UD3's settings to its EEPROM
+    save: boolean;
+}
+
 export function getToMainIPCPerCoil(coil: CoilID) {
     const suffix = coilSuffix(coil);
     const makeCoilKey = <Type>(channel: string) => makeKey<Type>(channel + suffix);
@@ -207,6 +240,9 @@ export function getToMainIPCPerCoil(coil: CoilID) {
             saveEEPROM: makeCoilKey<undefined>('save-eeprom'),
             setBusState: makeCoilKey<boolean>('set-bus-state'),
             setKillState: makeCoilKey<boolean>('set-kill-state'),
+            // Settings tab: sets these UD3 settings one after the other, saves the stereo placement (Teslaterm's own,
+            // per UD3 name), optionally saves the UD3's settings to its EEPROM, then reads the settings back
+            sendSettings: makeCoilKey<SettingsToSend>('send-settings'),
             setParms: makeCoilKey<Map<string, string>>('set-parms'),
             setTRState: makeCoilKey<boolean>('set-tr-state'),
         },
@@ -219,10 +255,17 @@ export function getToMainIPCPerCoil(coil: CoilID) {
             reconnect: makeCoilKey<undefined>('reconnect-if-idle'),
             requestAlarmList: makeCoilKey<undefined>('request-alarms'),
             requestUDConfig: makeCoilKey<undefined>('request-ud-config'),
-            // Quick settings tab: a few UD3 limits plus Teslaterm's own per-coil settings
-            requestQuickSettings: makeCoilKey<undefined>('request-quick-settings'),
-            // Stereo placement of the coil (any of position, width, slope); saved per coil (UD3 name)
-            setStereo: makeCoilKey<Partial<StereoSettings>>('set-stereo'),
+            // Settings tab: all settings of the UD3 plus Teslaterm's own per-coil settings
+            requestCoilSettings: makeCoilKey<undefined>('request-coil-settings'),
+        },
+        // Tuning sweep (main/connection/TuneSweep.ts): start and stop it, ask for its state
+        tune: {
+            requestState: makeCoilKey<undefined>('tune-request-state'),
+            start: makeCoilKey<undefined>('tune-start'),
+            stop: makeCoilKey<undefined>('tune-stop'),
+            // Development only (TT_TUNE_FAKE=1): plays a made-up sweep through the frame parser; the name of the
+            // scenario (main/connection/TuneFake.ts)
+            fake: makeCoilKey<string>('tune-fake'),
         },
         qcw: {
             configurePulseFull: makeCoilKey<QCWPulse>('qcw-configure-pulse-full'),

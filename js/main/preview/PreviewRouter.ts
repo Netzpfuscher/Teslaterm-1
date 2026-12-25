@@ -166,7 +166,7 @@ class PreviewRouter implements PreviewHooks {
         return false;
     }
 
-    /** The coil's stereo position changed (quick settings): its twin moves in the PC's stereo output */
+    /** The coil's stereo position changed (Settings tab): its twin moves in the PC's stereo output */
     public stereoChanged(coil: CoilID) {
         this.sendStereo(coil);
     }

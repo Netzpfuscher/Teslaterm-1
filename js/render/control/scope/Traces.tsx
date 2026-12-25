@@ -26,7 +26,8 @@ export interface TraceProps {
     selected?: string;
 }
 
-function monoFont(size: number) {
+/** The scope's font for numbers and tags on its canvases (also used by the Tune view) */
+export function monoFont(size: number) {
     return `${size}px ${cssColor('--tt-font-mono', 'monospace') || 'monospace'}`;
 }
 
@@ -37,7 +38,7 @@ const TAG_TIP = 5;
 const CHANNEL_TAG_X = 20;
 
 /** A small tag with a pointer, as bench scopes mark levels and positions at the edge of the screen */
-function drawTag(
+export function drawTag(
     ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string,
     pointing: 'left' | 'right' | 'down',
 ) {
@@ -80,7 +81,7 @@ function drawTag(
     ctx.restore();
 }
 
-function drawGraticule(ctx: CanvasRenderingContext2D, width: number, height: number) {
+export function drawGraticule(ctx: CanvasRenderingContext2D, width: number, height: number) {
     const columns = divisionsFor(width);
     const rows = divisionsFor(height);
     const divX = width / columns;

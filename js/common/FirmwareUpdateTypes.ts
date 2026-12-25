@@ -17,6 +17,15 @@ export interface FirmwareFileInfo {
     sizeBytes: number;
     // e.g. "Chip-ID 2E161069 · 1024 rows"
     detail: string;
+    // Downloaded from a UD3 release on GitHub (main/updates/UpdateCheck.ts): which release, and for which board. A
+    // UD3 that reports another board is refused before anything is written
+    release?: FirmwareFileRelease;
+}
+
+export interface FirmwareFileRelease {
+    version: string;
+    // TQFP or QFN
+    target: string;
 }
 
 export interface FirmwareTargetRequest {

@@ -6,6 +6,7 @@ import {ipcs} from "../../ipc/IPCProvider";
 import {getCoilCommands} from "../connection";
 import {addAlarm} from "./Alarms";
 import {glideMaxFromConfig} from "../GlideMax";
+import {tuneSweep} from "../TuneSweep";
 import {updateStateFromTelemetry} from "./UD3State";
 
 export type UD3ConfigConsumer = (cfg: UD3ConfigOption[]) => any;
@@ -26,6 +27,19 @@ export function requestConfig(coil: CoilID, out: UD3ConfigConsumer) {
     configRequests.set(coil, {consumers: [...(pending?.consumers || []), out], sentAt: now});
     partialConfigs.delete(coil);
     getCoilCommands(coil).sendCommand("config_get\r").catch((err) => console.error("While getting config:", err));
+}
+
+// Requests that must not be answered by a config_get already under way (it may have been sent before a "set")
+const freshRequests = new Map<CoilID, UD3ConfigConsumer[]>();
+
+/** Like requestConfig, but the answer is from a config_get sent after this call (to read back what was just set) */
+export function requestFreshConfig(coil: CoilID, out: UD3ConfigConsumer) {
+    const pending = configRequests.get(coil);
+    if (pending && Date.now() - pending.sentAt < CONFIG_REQUEST_RETRY_MS) {
+        freshRequests.set(coil, [...(freshRequests.get(coil) || []), out]);
+    } else {
+        requestConfig(coil, out);
+    }
 }
 
 export class TelemetryFrameParser {
@@ -147,6 +161,39 @@ export class TelemetryFrameParser {
                 }
             case TelemetryEvent.CONFIG_GET:
                 return {data: convertBufferToString(this.data.slice(1)), type};
+            case TelemetryEvent.TUNE_START:
+                return {
+                    info: {
+                        busVoltage: u16(this.data, 13),
+                        delayMs: u16(this.data, 10),
+                        endKHz: u16(this.data, 6) / 10,
+                        points: u16(this.data, 2),
+                        pulseWidthUs: u16(this.data, 8),
+                        samples: this.data[12] ?? 1,
+                        startKHz: u16(this.data, 4) / 10,
+                    },
+                    type,
+                    version: this.data[1],
+                };
+            case TelemetryEvent.TUNE_POINT:
+                return {
+                    point: {amps: u16(this.data, 5) / 10, index: u16(this.data, 1), kHz: u16(this.data, 3) / 10},
+                    type,
+                };
+            case TelemetryEvent.TUNE_END: {
+                // A shorter frame than its peak count says: only the peaks that are complete
+                const count = Math.min(this.data[3] ?? 0, Math.floor(Math.max(0, this.data.length - 4) / 6));
+                return {
+                    peaks: new Array(count).fill(0).map((_, i) => ({
+                        amps: u16(this.data, 6 + 6 * i) / 10,
+                        index: u16(this.data, 8 + 6 * i),
+                        kHz: u16(this.data, 4 + 6 * i) / 10,
+                    })),
+                    reason: this.data[2] ?? 0,
+                    status: this.data[1],
+                    type,
+                };
+            }
             case TelemetryEvent.EVENT:
                 // UTF-8: newer firmware sends units such as °C (plain ASCII from older firmware reads the same)
                 return {data: utf8UntilNull(this.data.slice(1)), type};
@@ -155,6 +202,11 @@ export class TelemetryFrameParser {
                 return {type: TelemetryEvent.UNKNOWN, data: this.data};
         }
     }
+}
+
+/** Unsigned 16 bit value, low byte first (as the other frames of the UD3) */
+function u16(data: number[], at: number) {
+    return ((data[at] ?? 0) & 0xff) | (((data[at + 1] ?? 0) & 0xff) << 8);
 }
 
 function utf8UntilNull(bytes: number[]): string {
@@ -240,6 +292,9 @@ export function sendTelemetryFrame(frame: TelemetryFrame, coil: CoilID, initiali
                 for (const request of consumers) {
                     request(config);
                 }
+                const fresh = freshRequests.get(coil);
+                freshRequests.delete(coil);
+                fresh?.forEach((request) => requestConfig(coil, request));
             } else {
                 const substrings = str.split(";");
                 const type = getOptionType(substrings[2]);
@@ -249,7 +304,8 @@ export function sendTelemetryFrame(frame: TelemetryFrame, coil: CoilID, initiali
                     }
                     partialConfigs.get(coil).push({
                         current: substrings[1],
-                        help: substrings[6],
+                        // The help text is the last field and may itself contain a ";"
+                        help: substrings.slice(6).join(';'),
                         max: parseOptionMinMax(substrings[5]),
                         min: parseOptionMinMax(substrings[4]),
                         name: substrings[0],
@@ -259,6 +315,12 @@ export function sendTelemetryFrame(frame: TelemetryFrame, coil: CoilID, initiali
                     console.error("Unknown type in option ", str);
                 }
             }
+            break;
+        }
+        case TelemetryEvent.TUNE_START:
+        case TelemetryEvent.TUNE_POINT:
+        case TelemetryEvent.TUNE_END: {
+            tuneSweep(coil).onFrame(frame);
             break;
         }
         case TelemetryEvent.EVENT: {

@@ -22,6 +22,7 @@ export const actions = {
     moveSong: (from: number, to: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.move, [from, to]),
     reconnect: (coil: CoilID) => processIPC.send(getToMainIPCPerCoil(coil).menu.reconnect, undefined),
     removeSong: (index: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.playback.remove, index),
+    // For the setup assistant; the Settings tab asks through its store (settings/SettingsStore.ts)
     requestSettings: (coil: CoilID) => processIPC.send(getToMainIPCPerCoil(coil).menu.requestUDConfig, undefined),
     saveEEPROM: (coil: CoilID) => processIPC.send(getToMainIPCPerCoil(coil).commands.saveEEPROM, undefined),
     setBPS: (bps: number) => processIPC.send(IPC_CONSTANTS_TO_MAIN.sliders.setBPS, bps),

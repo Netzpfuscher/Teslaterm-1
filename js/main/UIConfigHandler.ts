@@ -18,6 +18,7 @@ import {
     UDPConnectionOptions,
 } from "../common/SingleConnectionOptions";
 import {CachedCoil, CoilMixerState, CoilSettings, FullUIConfig, SavedMixerState, SyncedUIConfig} from "../common/UIConfig";
+import {UpdateMemory} from "../common/UpdateTypes";
 import {getOptionalUD3Connection} from "./connection/connection";
 import {getDefaultSerialPortForConfig} from "./connection/types/SerialCommon";
 import {ipcs} from "./ipc/IPCProvider";
@@ -220,6 +221,17 @@ export function setLastSimProgram(program: string) {
         config.lastSimProgram = program;
         configDirty = true;
     }
+}
+
+/** What the update checks remember (main/updates/UpdateCheck.ts) */
+export function getUpdateMemory(): UpdateMemory {
+    return getUIConfig().updates || {};
+}
+
+export function setUpdateMemory(patch: Partial<UpdateMemory>) {
+    const config = getUIConfig();
+    config.updates = {...(config.updates || {}), ...patch};
+    configDirty = true;
 }
 
 export function getVMSSentHash(coilName: string): string | undefined {

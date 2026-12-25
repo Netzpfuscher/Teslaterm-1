@@ -25,7 +25,7 @@ import {LiveInputBar} from "./playback/LivePanel";
 import {useMidiEditState} from "./playback/TrackTools";
 import {shortcutText} from "./Shortcuts";
 import {PreviewToggle} from "./FaderBank";
-import {BurstControls} from "./playback/TRPanel";
+import {BurstControls, standardTRCoils, startStandardTR} from "./playback/TRPanel";
 
 /**
  * Simplified view of the same state for beginners and single-coil users (docs 03). Safety controls are the same as in
@@ -317,15 +317,8 @@ function TRControls(props: {model: ScreenModel, trRunning: boolean}) {
     const {model} = props;
     const sliders = model.coils.find((c) => c.sliders)?.sliders;
     const [bps, setBps] = useOptimistic(sliders?.bps ?? 20);
-    const usable = model.coils.filter((c) => !model.ui(c.id).keptOff);
-    const start = () => {
-        model.setMasterOntime(0);
-        if (model.single) {
-            model.coils.forEach((c) => actions.setCoilOntime(c.id, 0));
-        }
-        model.coils.forEach((c) => actions.setTR(c.id, !model.ui(c.id).keptOff));
-        model.log('info', 'TR started');
-    };
+    const usable = standardTRCoils(model);
+    const start = () => startStandardTR(model);
     return <div className={'tt-std-panel tt-std-tr'}>
         <div className={'tt-std-tr-faders'}>
         <HFader
@@ -369,7 +362,8 @@ function TRControls(props: {model: ScreenModel, trRunning: boolean}) {
                         onClick={() => model.coils.forEach((c) => actions.setTR(c.id, false))}
                     ><Icon name={'stop-fill'}/> Stop TR <span className={'tt-kbd'}>Space</span></button>
                 </Hint> :
-                <Hint hint={'Start TR. The ontime is set to 0 µs first; then bring it up.'} className={'tt-grow'}>
+                <Hint hint={`Start TR. The ontime is set to 0 µs first; then bring it up. (${shortcutText('playPause')})`}
+                    className={'tt-grow'}>
                     <button
                         type={'button'}
                         className={'btn btn-outline-primary tt-big-btn w-100'}

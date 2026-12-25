@@ -1,11 +1,11 @@
-import React, {useRef} from "react";
+import React, {useEffect, useRef, useState} from "react";
 import {DEFAULT_VOLUME} from "../../common/MixerTypes";
 import {Hint, Icon, useStoredState} from "../TTWidgets";
 import {actions} from "./Actions";
 import {
     busVoltage, CoilInfo, coilColor, coilName, findMeter, isArmed, isConnected, isHot, temperature,
 } from "./CoilModel";
-import {HoldButton, StatusPill, VFader} from "./Controls";
+import {FaderKnob, HoldButton, StatusPill, VFader} from "./Controls";
 import {CoilLevelMeter, LedMeter} from "./LevelMeter";
 import {coilDuty, formatDuty, ScreenModel, useOptimistic} from "./ScreenModel";
 import {useTwinDuty} from "../preview/TwinHost";
@@ -172,8 +172,10 @@ export function PreviewBadge(props: {
     </Hint>;
 }
 
-function CoilStrip(props: {model: ScreenModel, coil: CoilInfo}) {
-    const {coil, model} = props;
+function CoilStrip(props: {model: ScreenModel, coil: CoilInfo, knobs: boolean}) {
+    const {coil, model, knobs} = props;
+    // Knobs instead of faders while the bank has no room for faders; the values and their logic are the same
+    const Control = knobs ? FaderKnob : VFader;
     const ui = model.ui(coil.id);
     const status = model.status(coil);
     const firing = model.firing(coil);
@@ -200,6 +202,35 @@ function CoilStrip(props: {model: ScreenModel, coil: CoilInfo}) {
     // A simulated coil can be adjusted while offline (it plays on the PC)
     const disabled = !isConnected(coil) && !simulated;
     const previewOn = model.inPreview(coil.id) && !simulated;
+    const muteButtons = <>
+        <SquareToggle
+            label={'Mute coil'}
+            hint={'Mute: this coil stays silent'}
+            active={ui.muted}
+            variant={'warn'}
+            onClick={() => model.setUI(coil.id, {muted: !ui.muted})}
+        >M</SquareToggle>
+        <SquareToggle
+            label={'Solo coil'}
+            hint={'Solo: only soloed coils play'}
+            active={ui.solo}
+            variant={'accent'}
+            onClick={() => model.setUI(coil.id, {solo: !ui.solo})}
+        >S</SquareToggle>
+        <PreviewToggle model={model} coil={coil}/>
+    </>;
+    const armButtons = <>
+        <ArmButton model={model} coil={coil}/>
+        <SquareToggle
+            label={'Keep off'}
+            hint={ui.keptOff ?
+                'Kept off: excluded from arming, also from "Hold to arm all". Click to allow arming again.' :
+                'Keep off: exclude this coil from arming, also from "Hold to arm all"'}
+            active={ui.keptOff}
+            variant={'neutral'}
+            onClick={() => model.setUI(coil.id, {keptOff: !ui.keptOff})}
+        ><Icon name={ui.keptOff ? 'lock-fill' : 'unlock'}/></SquareToggle>
+    </>;
     // The frame goes around the whole strip (incl. its coloured top) to mark preview and simulated coils
     return <div className={'tt-strip-frame' + (previewOn ? ' tt-strip-frame-preview' : '') +
         (simulated ? ' tt-strip-frame-sim' : '')}>
@@ -228,8 +259,9 @@ function CoilStrip(props: {model: ScreenModel, coil: CoilInfo}) {
                     Simulated · cached {cacheDate(model.preview.sync.cached[coil.id])}
                 </span>
             </Hint>)}
-        {!previewOn && !simulated &&
-            // Same space as the banner, so the strip doesn't change size when preview is switched on
+        {!previewOn && !simulated && !knobs &&
+            // Same space as the banner, so the strip doesn't change size when preview is switched on (with knobs the
+            // strip is as small as it can be instead, and grows by the banner)
             <span className={'tt-strip-banner tt-invisible'} aria-hidden={true}>
                 <Icon name={'headphones'}/> Preview · not firing
             </span>}
@@ -240,25 +272,9 @@ function CoilStrip(props: {model: ScreenModel, coil: CoilInfo}) {
         </Hint>
         <StatusPill status={status}/>
         {telemetryLine(coil)}
-        <div className={'tt-strip-buttons'}>
-            <SquareToggle
-                label={'Mute coil'}
-                hint={'Mute: this coil stays silent'}
-                active={ui.muted}
-                variant={'warn'}
-                onClick={() => model.setUI(coil.id, {muted: !ui.muted})}
-            >M</SquareToggle>
-            <SquareToggle
-                label={'Solo coil'}
-                hint={'Solo: only soloed coils play'}
-                active={ui.solo}
-                variant={'accent'}
-                onClick={() => model.setUI(coil.id, {solo: !ui.solo})}
-            >S</SquareToggle>
-            <PreviewToggle model={model} coil={coil}/>
-        </div>
+        {!knobs && <div className={'tt-strip-buttons'}>{muteButtons}</div>}
         <div className={'tt-strip-faders'}>
-            <VFader
+            <Control
                 allowReset={model.allowReset}
                 label={'Volume'}
                 value={volume}
@@ -277,7 +293,7 @@ function CoilStrip(props: {model: ScreenModel, coil: CoilInfo}) {
                     actions.setVolume({coil: coil.id}, {volumePercent: v});
                 }}
             />
-            {model.mode !== 'tr' ? <VFader
+            {model.mode !== 'tr' ? <Control
                 allowReset={model.allowReset}
                 label={'Duty'}
                 value={duty}
@@ -302,7 +318,7 @@ function CoilStrip(props: {model: ScreenModel, coil: CoilInfo}) {
                     setDuty(v);
                     actions.setCoilDuty(coil.id, dutyInfo.max > 0 ? v / dutyInfo.max : 0);
                 }}
-            /> : <VFader
+            /> : <Control
                 allowReset={model.allowReset}
                 label={'Ontime'}
                 value={ontime}
@@ -323,24 +339,14 @@ function CoilStrip(props: {model: ScreenModel, coil: CoilInfo}) {
                 }}
             />}
         </div>
-        <div className={'tt-strip-buttons'}>
-            <ArmButton model={model} coil={coil}/>
-            <SquareToggle
-                label={'Keep off'}
-                hint={ui.keptOff ?
-                    'Kept off: excluded from arming, also from "Hold to arm all". Click to allow arming again.' :
-                    'Keep off: exclude this coil from arming, also from "Hold to arm all"'}
-                active={ui.keptOff}
-                variant={'neutral'}
-                onClick={() => model.setUI(coil.id, {keptOff: !ui.keptOff})}
-            ><Icon name={ui.keptOff ? 'lock-fill' : 'unlock'}/></SquareToggle>
-        </div>
+        <div className={'tt-strip-buttons'}>{knobs && muteButtons}{armButtons}</div>
     </div>
     </div>;
 }
 
-function MasterStrip(props: {model: ScreenModel}) {
-    const {model} = props;
+function MasterStrip(props: {model: ScreenModel, knobs: boolean}) {
+    const {model, knobs} = props;
+    const Control = knobs ? FaderKnob : VFader;
     const usable = model.coils.filter((c) => !model.ui(c.id).keptOff);
     const ready = usable.filter((c) => model.status(c).ready).length;
     const armed = model.coils.filter(isArmed).length;
@@ -359,7 +365,7 @@ function MasterStrip(props: {model: ScreenModel}) {
             </span>
         </Hint>
         <div className={'tt-strip-telemetry'}>{armed} armed · {live} live</div>
-        <PreviewBadge model={model} className={'tt-preview-badge-small'} reserveSpace/>
+        <PreviewBadge model={model} className={'tt-preview-badge-small'} reserveSpace={!knobs}/>
         <div className={'tt-strip-buttons'}>
             <Hint hint={'Mute all coils at once (the master volume stays where it is)'}>
                 <button
@@ -379,7 +385,7 @@ function MasterStrip(props: {model: ScreenModel}) {
             </Hint>
         </div>
         <div className={'tt-strip-faders'}>
-            <VFader
+            <Control
                 allowReset={model.allowReset}
                 label={'Volume'}
                 value={volume}
@@ -395,7 +401,7 @@ function MasterStrip(props: {model: ScreenModel}) {
                     actions.setVolume({}, {volumePercent: v});
                 }}
             />
-            {model.mode !== 'tr' ? <VFader
+            {model.mode !== 'tr' ? <Control
                 allowReset={model.allowReset}
                 label={'Duty'}
                 value={model.masterDuty * 100}
@@ -407,7 +413,7 @@ function MasterStrip(props: {model: ScreenModel}) {
                 hint={'Master duty: scales the duty cycle of every coil (100 % = each coil\'s own fader). ' +
                     'Double-click resets to 0.'}
                 onChange={(v) => model.setMasterDuty(v / 100)}
-            /> : <VFader
+            /> : <Control
                 allowReset={model.allowReset}
                 label={'Ontime limit'}
                 value={model.masterOntime}
@@ -425,37 +431,89 @@ function MasterStrip(props: {model: ScreenModel}) {
     </div>;
 }
 
-/** One strip per coil plus the master strip; always visible at the bottom of the main screen */
-// Fader height set with the handle above the bank (0: automatic, from the window height)
+/*
+ * One strip per coil plus the master strip; always visible at the bottom of the main screen (Advanced view).
+ *
+ * The faders become knobs when they would leave the tabs above them too little room (small window), or when the handle
+ * above the bank is dragged all the way down. With knobs the bank is about 140 px high, with the smallest automatic
+ * faders about 260 px.
+ */
+// Stored layout choice: 0 = automatic (fader height from the window height), above 0 = this fader height in pixels,
+// KNOBS = always knobs
+const KNOBS = -1;
 const FADER_HEIGHT_MIN = 50;
 const FADER_HEIGHT_MAX = 400;
+// Dragging the handle further down than this (as a fader height) switches to knobs. Between this and FADER_HEIGHT_MIN
+// nothing changes, so the layout doesn't flip while the mouse rests near the border.
+const KNOBS_BELOW_HEIGHT = 30;
+// Knobs when the faders would leave less than this height to the tabs above the bank: with the automatic fader height,
+// and with a height the user chose (then only when the tabs would hardly be usable)
+const ROOM_FOR_TABS_AUTO = 300;
+const ROOM_FOR_TABS_CHOSEN = 170;
+// Back to faders only when there is this much more room than that, so it doesn't flip back and forth at the limit
+const ROOM_HYSTERESIS = 40;
+// Below this window height the bank is laid out tighter (styles/control.css, "Short windows")
+const SHORT_WINDOW = 800;
+// Height of a fader strip without its faders, in a short window and in a taller one
+const STRIP_REST_SHORT = 207;
+const STRIP_REST = 293;
 
-/** Drag up / down to make the faders taller / shorter; double-click: automatic again */
-function FaderHeightHandle(props: {height: number, setHeight: (h: number) => any}) {
+/** Fader height the style sheet picks while none is chosen (control.css, .tt-vfader-track) */
+function automaticFaderHeight(windowHeight: number) {
+    return windowHeight <= SHORT_WINDOW ? 56 : Math.min(124, Math.max(70, windowHeight * 0.14));
+}
+
+/** Height the bank has with faders of this height (0: automatic) */
+function bankHeightWithFaders(faderHeight: number, windowHeight: number) {
+    return (windowHeight <= SHORT_WINDOW ? STRIP_REST_SHORT : STRIP_REST) +
+        (faderHeight > 0 ? faderHeight : automaticFaderHeight(windowHeight));
+}
+
+/**
+ * Drag up / down to make the faders taller / shorter, all the way down for knobs; double-click: automatic again
+ */
+function FaderHeightHandle(props: {height: number, knobs: boolean, setHeight: (h: number) => any}) {
     const drag = useRef<{y: number, height: number}>(undefined);
     const clamp = (h: number) => Math.round(Math.min(FADER_HEIGHT_MAX, Math.max(FADER_HEIGHT_MIN, h)));
+    const title = props.height === KNOBS ?
+        'Drag up to get the faders back. Double-click: automatic (faders when there is room for them).' :
+        props.knobs ?
+            'Knobs are shown because the window is too small for faders. Drag up to choose a fader height. ' +
+            'Double-click: automatic.' :
+            'Drag to change the height of the faders; all the way down turns them into knobs, which need less room. ' +
+            'Double-click: automatic.';
     return <div
         className={'tt-fader-height-handle'}
         role={'separator'}
         aria-orientation={'horizontal'}
         aria-label={'Fader height'}
-        title={'Drag to change the height of the faders. Double-click: automatic.'}
+        title={title}
         onPointerDown={(ev) => {
             if (ev.button !== 0) {
                 return;
             }
             ev.preventDefault();
             ev.currentTarget.setPointerCapture(ev.pointerId);
-            // Automatic height: start from the current one
+            // Automatic height: start from the current one. Knobs: from just below the smallest faders.
             const track = document.querySelector('.tt-fader-bank .tt-vfader-track');
-            const current = props.height || track?.getBoundingClientRect().height || 100;
+            const current = props.knobs ? KNOBS_BELOW_HEIGHT :
+                props.height || track?.getBoundingClientRect().height || 100;
             drag.current = {height: current, y: ev.clientY};
         }}
         onPointerMove={(ev) => {
             if (drag.current && !(ev.buttons & 1)) {
                 drag.current = undefined;
             } else if (drag.current) {
-                props.setHeight(clamp(drag.current.height + drag.current.y - ev.clientY));
+                const target = drag.current.height + drag.current.y - ev.clientY;
+                if (target < KNOBS_BELOW_HEIGHT) {
+                    if (ev.clientY !== drag.current.y) {
+                        props.setHeight(KNOBS);
+                    }
+                } else if (target >= FADER_HEIGHT_MIN) {
+                    props.setHeight(clamp(target));
+                } else if (props.height !== KNOBS && !props.knobs) {
+                    props.setHeight(FADER_HEIGHT_MIN);
+                }
             }
         }}
         onPointerUp={() => drag.current = undefined}
@@ -465,16 +523,52 @@ function FaderHeightHandle(props: {height: number, setHeight: (h: number) => any
     />;
 }
 
+/**
+ * Height of the element the bank shares with the tabs above it (the centre column) and of the window, as they change.
+ * Both from the same moment: the layout is decided from the two together.
+ */
+function useAvailableHeight() {
+    const ref = useRef<HTMLDivElement>(null);
+    const [height, setHeight] = useState<{centre: number, window: number}>();
+    useEffect(() => {
+        const parent = ref.current?.parentElement;
+        if (!parent) {
+            return undefined;
+        }
+        const observer = new ResizeObserver(() => setHeight((old) => {
+            const next = {centre: Math.round(parent.clientHeight), window: window.innerHeight};
+            return old && old.centre === next.centre && old.window === next.window ? old : next;
+        }));
+        observer.observe(parent);
+        return () => observer.disconnect();
+    }, []);
+    return {height, ref};
+}
+
 export function FaderBank(props: {model: ScreenModel}) {
     const [height, setHeight] = useStoredState('tt.faders.height', 0);
-    const style = height > 0 ? {'--tt-fader-h': `${height}px`} as React.CSSProperties : undefined;
-    return <div className={'tt-fader-bank-wrap'} style={style}>
-        <FaderHeightHandle height={height} setHeight={setHeight}/>
+    const available = useAvailableHeight();
+    const wasKnobs = useRef(false);
+    const knobs = (() => {
+        if (height === KNOBS) {
+            return true;
+        } else if (available.height === undefined) {
+            return false;
+        }
+        const roomForTabs = available.height.centre - bankHeightWithFaders(height, available.height.window);
+        const needed = (height > 0 ? ROOM_FOR_TABS_CHOSEN : ROOM_FOR_TABS_AUTO) +
+            (wasKnobs.current ? ROOM_HYSTERESIS : 0);
+        return roomForTabs < needed;
+    })();
+    wasKnobs.current = knobs;
+    const style = height > 0 && !knobs ? {'--tt-fader-h': `${height}px`} as React.CSSProperties : undefined;
+    return <div className={'tt-fader-bank-wrap' + (knobs ? ' tt-bank-knobs' : '')} style={style} ref={available.ref}>
+        <FaderHeightHandle height={height} knobs={knobs} setHeight={setHeight}/>
         <div className={'tt-fader-bank'}>
         <div className={'tt-fader-bank-coils'}>
-            {props.model.coils.map((coil) => <CoilStrip key={coil.id} model={props.model} coil={coil}/>)}
+            {props.model.coils.map((coil) => <CoilStrip key={coil.id} model={props.model} coil={coil} knobs={knobs}/>)}
         </div>
-        <MasterStrip model={props.model}/>
+        <MasterStrip model={props.model} knobs={knobs}/>
         </div>
     </div>;
 }

@@ -15,6 +15,10 @@ export enum TelemetryEvent {
     GAUGE32_CONF = 14,
     CHART32 = 16,
     CHART32_CONF = 17,
+    // Tuning sweep as data (UD3 feature "tune_data", common/TuneTypes.ts)
+    TUNE_START = 18,
+    TUNE_POINT = 19,
+    TUNE_END = 20,
     // "Synthetic" type for any unknown events
     UNKNOWN,
 }
@@ -37,6 +41,9 @@ export const FEATURE_VMS_PORTAMENTO = "vms_portamento";
 // UD3 firmware whose Jump block sets its value at once and that has the Delay block. Missing = older firmware (a Jump
 // first waits one period, no Delay)
 export const FEATURE_VMS_DELAY_BLOCK = "vms_delay_block";
+// UD3 firmware that sends the tuning sweep as data ("tune sweep" / "tune stop", TT_TUNE_* frames). Missing = older
+// firmware (only "tune", which draws a picture)
+export const FEATURE_TUNE_DATA = "tune_data";
 export const LAST_SUPPORTED_PROTOCOL = 3.0;
 export const MIN_MULTICOIL_PROTOCOL = 3.0;
 

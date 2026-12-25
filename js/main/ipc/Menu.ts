@@ -10,21 +10,16 @@ import {
 } from "../../common/IPCConstantsToRenderer";
 import {disconnectFrom, getConnectionState, getOptionalUD3Connection} from "../connection/connection";
 import {getCoilSettings, setCoilSettings} from "../UIConfigHandler";
-import {STEREO_POSITION_MAX, STEREO_POSITION_MIN, STEREO_VOLUME_MAX, withStereoDefaults} from "../../common/Stereo";
+import {
+    STEREO_POSITION_MAX, STEREO_POSITION_MIN, STEREO_VOLUME_MAX, StereoSettings, withStereoDefaults,
+} from "../../common/Stereo";
 import {sendStereoToUD3} from "../connection/StereoSync";
 import {previewRouter} from "../preview/PreviewRouter";
 import {Idle} from "../connection/state/Idle";
-import {requestConfig} from "../connection/telemetry/TelemetryFrame";
+import {requestConfig, requestFreshConfig} from "../connection/telemetry/TelemetryFrame";
 import {media_state} from "../media/media_player";
 import {ipcs, MainIPC} from "./IPCProvider";
 import {TemporaryIPC} from "./TemporaryIPC";
-
-// UD3 options on the quick settings tab of a coil, in this order (only those the coil has)
-const QUICK_SETTINGS = [
-    'max_tr_pw', 'max_tr_prf', 'max_tr_duty', 'max_tr_current', 'min_tr_current', 'max_fb_errors', 'temp1_max',
-    // The duty compressor has a card of its own (render/control/DutyCompressorCard.tsx)
-    'comp_attac', 'comp_sustain', 'comp_release', 'comp_dutyOffset',
-];
 
 export class PerCoilMenuIPC {
     private lastUD3State: UD3State = DEFAULT_UD3_STATE;
@@ -38,31 +33,9 @@ export class PerCoilMenuIPC {
         this.ipcsToRender = getToRenderIPCPerCoil(this.coil);
         const mainIPCs = getToMainIPCPerCoil(coil);
         processIPC.on(mainIPCs.menu.requestUDConfig, async () => {
-            requestConfig(this.coil, (cfg) => ipcs.coilMisc(coil).openUDConfig(cfg));
+            requestConfig(this.coil, (cfg) => ipcs.coilMisc(coil).sendUDConfig(cfg));
         });
-        const coilName = () => getOptionalUD3Connection(coil)?.getUDName();
-        const sendQuick = (options: UD3ConfigOption[]) => this.processIPC.send(this.ipcsToRender.quickSettings, {
-            options: options.filter((o) => QUICK_SETTINGS.includes(o.name))
-                .sort((a, b) => QUICK_SETTINGS.indexOf(a.name) - QUICK_SETTINGS.indexOf(b.name)),
-            stereo: withStereoDefaults(getCoilSettings(coilName() || '').stereo),
-        });
-        processIPC.on(mainIPCs.menu.requestQuickSettings, () => requestConfig(this.coil, sendQuick));
-        processIPC.on(mainIPCs.menu.setStereo, (patch) => {
-            const name = coilName();
-            if (!name) {
-                return;
-            }
-            const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(v)));
-            const stereo = {...withStereoDefaults(getCoilSettings(name).stereo), ...patch};
-            setCoilSettings(name, {stereo: {
-                position: clamp(stereo.position, STEREO_POSITION_MIN, STEREO_POSITION_MAX),
-                slope: clamp(stereo.slope, 1, STEREO_VOLUME_MAX),
-                width: clamp(stereo.width, 0, 127),
-            }});
-            previewRouter.stereoChanged(coil);
-            // A UD3 with the stereo settings plays them (StereoSync.ts)
-            requestConfig(this.coil, (config) => sendStereoToUD3(this.coil, config));
-        });
+        processIPC.on(mainIPCs.menu.requestCoilSettings, () => requestConfig(this.coil, this.sendSettings));
         processIPC.on(mainIPCs.menu.disconnect, () => disconnectFrom(coil));
         processIPC.on(mainIPCs.menu.reconnect, () => {
             const coilState = getConnectionState(coil);
@@ -70,6 +43,44 @@ export class PerCoilMenuIPC {
                 coilState.connect(coil).catch((err) => console.error("While reconnecting", err));
             }
         });
+    }
+
+    private coilName() {
+        return getOptionalUD3Connection(this.coil)?.getUDName();
+    }
+
+    private readonly sendSettings = (options: UD3ConfigOption[]) => this.processIPC.send(
+        this.ipcsToRender.coilSettings,
+        {options, stereo: withStereoDefaults(getCoilSettings(this.coilName() || '').stereo)},
+    );
+
+    /** Reads the UD3's settings again (after they were set) and sends them to the Settings tab */
+    public readBackSettings() {
+        requestFreshConfig(this.coil, this.sendSettings);
+    }
+
+    /**
+     * Saves the stereo placement of the coil (per UD3 name) and sends it to a UD3 that has the stereo settings
+     * @return resolves once the UD3 got them
+     */
+    public saveStereo(patch: Partial<StereoSettings>) {
+        const name = this.coilName();
+        if (!name) {
+            return Promise.resolve();
+        }
+        const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(v)));
+        const stereo = {...withStereoDefaults(getCoilSettings(name).stereo), ...patch};
+        setCoilSettings(name, {stereo: {
+            position: clamp(stereo.position, STEREO_POSITION_MIN, STEREO_POSITION_MAX),
+            slope: clamp(stereo.slope, 1, STEREO_VOLUME_MAX),
+            width: clamp(stereo.width, 0, 127),
+        }});
+        previewRouter.stereoChanged(this.coil);
+        // A UD3 with the stereo settings plays them (StereoSync.ts)
+        return new Promise<void>((resolve) => requestConfig(
+            this.coil,
+            (config) => sendStereoToUD3(this.coil, config).then(resolve, resolve),
+        ));
     }
 
     public setUD3State(newState: UD3State) {
