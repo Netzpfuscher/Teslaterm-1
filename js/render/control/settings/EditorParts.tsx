@@ -54,11 +54,12 @@ export function EditorTools(props: EditorProps & {
                 <Icon name={'x-lg'}/>
             </button>
         </Hint>
-        <Hint hint={changed > 0 ?
+        <Hint hint={props.state.sweepRunning ? 'A tuning sweep is running: values can be sent when it has ended' :
+            changed > 0 ?
             `Send only these ${changed} changed value${changed === 1 ? '' : 's'} ${props.target ?? 'to the UD3. ' +
                 'Save them to its EEPROM to keep them after a restart'}` : 'Nothing changed here'}>
             <button type={'button'} className={'tt-icon-btn' + (changed > 0 ? ' tt-icon-btn-accent' : '')}
-                aria-label={'Send'} disabled={changed === 0} onClick={() => {
+                aria-label={'Send'} disabled={changed === 0 || props.state.sweepRunning} onClick={() => {
                     if (store.send(false, names)) {
                         props.onSent();
                     }

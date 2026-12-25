@@ -13,7 +13,7 @@ import {DutyCompressorEditor} from "./DutyCompressorEditor";
 import {EditorProps} from "./EditorParts";
 import {LimitsEditor} from "./LimitsEditor";
 import {
-    CoilSettingsState, sameValue, SettingOption, SettingsStore, useCoilSettings, valueProblem,
+    CoilSettingsState, sameValue, SettingOption, settingStep, SettingsStore, useCoilSettings, valueProblem,
 } from "./SettingsStore";
 import {StereoEditor} from "./StereoEditor";
 
@@ -103,7 +103,7 @@ function SettingRow(props: {option: SettingOption, store: SettingsStore, value: 
                 className={'form-control form-control-sm tt-set-input' + (text ? ' tt-set-input-text' : '') +
                     (changed ? ' tt-set-dirty' : '') + (problem ? ' is-invalid' : '')}
                 type={text ? 'text' : 'number'}
-                step={option.type === UD3ConfigType.TYPE_FLOAT ? 'any' : 1}
+                step={settingStep(option)}
                 min={option.min}
                 max={option.max}
                 value={value}
@@ -291,9 +291,15 @@ export function SettingsTab(props: SettingsTabProps) {
             console.log('Failed to load data: ', e);
         }
     };
-    const statusText = state.sending ? 'Sending…' : changed.length === 0 ? 'No changes to send' :
-        `${changed.length} change${changed.length === 1 ? '' : 's'} not sent to the UD3 yet`;
-    const sendDisabled = changed.length === 0 || invalid.length > 0 || state.sending;
+    const unsentText = `${changed.length} change${changed.length === 1 ? '' : 's'} not sent to the UD3 yet`;
+    // During a tuning sweep the UD3 holds temporary values in some settings: it takes none and can't save
+    const statusText = state.sweepRunning ?
+        (changed.length === 0 ? 'A tuning sweep is running: settings can be sent when it has ended' :
+            `${unsentText}: they can be sent when the tuning sweep has ended`) :
+        state.sending ? 'Sending…' : changed.length === 0 ? 'No changes to send' : unsentText;
+    const sendDisabled = changed.length === 0 || invalid.length > 0 || state.sending || state.sweepRunning;
+    const sweepHint = 'A tuning sweep is running (Tune tab). The UD3 takes no settings until it has ended; your ' +
+        'changes stay here.';
     return <div className={'tt-set'} ref={root}>
         <div className={'tt-set-toolbar'} ref={toolbar}>
             <div className={'tt-set-search'}>
@@ -380,16 +386,16 @@ export function SettingsTab(props: SettingsTabProps) {
                     Discard
                 </button>
             </Hint>
-            <Hint hint={'Send the changes to the UD3. It uses them at once, but forgets them when it is switched ' +
-                'off, until they are saved to its EEPROM ("Save to EEPROM" above). Some settings halt the coil ' +
-                'for a moment when they are sent.'}>
+            <Hint hint={state.sweepRunning ? sweepHint : 'Send the changes to the UD3. It uses them at once, but ' +
+                'forgets them when it is switched off, until they are saved to its EEPROM ("Save to EEPROM" above). ' +
+                'Some settings halt the coil for a moment when they are sent.'}>
                 <button type={'button'} className={'btn btn-outline-secondary btn-sm'} disabled={sendDisabled}
                     onClick={() => sent(store.send(false), false)}>
                     <Icon name={'upload'}/> Send to the UD3
                 </button>
             </Hint>
-            <Hint hint={'Send the changes and store all settings permanently in the UD3 (EEPROM), so they are still ' +
-                'there after it was switched off'}>
+            <Hint hint={state.sweepRunning ? sweepHint : 'Send the changes and store all settings permanently in ' +
+                'the UD3 (EEPROM), so they are still there after it was switched off'}>
                 <button type={'button'} className={'btn btn-primary btn-sm'} disabled={sendDisabled}
                     onClick={() => sent(store.send(true), true)}>
                     <Icon name={'save'}/> Send and save to EEPROM

@@ -10,7 +10,7 @@ import {StatusPill} from "./Controls";
 import {QCWControls} from "./qcw/QCWControls";
 import {SignalPanel} from "./SignalPanel";
 import {SettingsTab} from "./settings/SettingsTab";
-import {settingsStore, useUnsentSettings} from "./settings/SettingsStore";
+import {settingsStore, useSweepRunning, useUnsentSettings} from "./settings/SettingsStore";
 import {ScreenModel} from "./ScreenModel";
 import {Oscilloscope} from "./scope/Oscilloscope";
 import {Terminal} from "./Terminal";
@@ -43,6 +43,8 @@ export function CoilPanel(props: CoilPanelProps) {
     // while another tab is shown; the UD3's settings arrive here whenever they were read
     useIPCListener(getToRenderIPCPerCoil(coil.id).coilSettings, (settings) => settingsStore(coil.id).receive(settings));
     const unsentSettings = useUnsentSettings(coil.id);
+    // The UD3 can't save while a tuning sweep holds temporary values in its settings
+    const sweepRunning = useSweepRunning(coil.id);
     // Scope and console can be shown in their own windows
     const [scopeOut, setScopeOut] = useState(false);
     const [consoleOut, setConsoleOut] = useState(false);
@@ -127,13 +129,14 @@ export function CoilPanel(props: CoilPanelProps) {
                     onClick={() => model.setUI(coil.id, {keptOff: !ui.keptOff})}
                 ><Icon name={ui.keptOff ? 'lock-fill' : 'unlock'}/> Keep off: {ui.keptOff ? 'on' : 'off'}</button>
             </Hint>
-            <Hint hint={props.eepromDirty ?
+            <Hint hint={sweepRunning ?
+                'A tuning sweep is running: the settings can be saved when it has ended' : props.eepromDirty ?
                 'Settings were changed but not saved: they are lost when the UD3 is switched off. Click to save.' :
                 'Save the current settings permanently in the UD3 (EEPROM)'}>
                 <button
                     type={'button'}
                     className={'btn btn-outline-secondary' + (props.eepromDirty ? ' tt-btn-dirty' : '')}
-                    disabled={!connected || model.showMode}
+                    disabled={!connected || model.showMode || sweepRunning}
                     onClick={() => {
                         actions.saveEEPROM(coil.id);
                         props.setEepromDirty(false);

@@ -3,8 +3,10 @@ import {CoilID} from "../../../common/constants";
 import {getToMainIPCPerCoil} from "../../../common/IPCConstantsToMain";
 import {CoilSettings, UD3ConfigOption, UD3ConfigType} from "../../../common/IPCConstantsToRenderer";
 import {STEREO_POSITION_MAX, STEREO_POSITION_MIN, STEREO_VOLUME_MAX, StereoSettings} from "../../../common/Stereo";
+import {isSweepRunning} from "../../../common/TuneTypes";
 import {belowMinimum} from "../../../common/UD3Minimums";
 import {processIPC} from "../../ipc/IPCProvider";
+import {getTuneStore} from "../tune/TuneStore";
 
 /*
  * The settings of each coil as the Settings tab shows them: what the UD3 reported last, and the values changed in the
@@ -25,7 +27,17 @@ export interface CoilSettingsState {
     edits: {[name: string]: string};
     // Sent, waiting for the UD3's values to be read back
     sending: boolean;
+    // A tuning sweep runs on this coil: the UD3 takes no settings and can't save them until it has ended
+    sweepRunning: boolean;
 }
+
+/*
+ * Settings the UD3 changes for the time of a tuning sweep and puts back at its end (UD3 autotune.c). What it reports
+ * for them during a sweep are not the coil's settings.
+ */
+const SWEEP_TEMPORARY = ['start_freq', 'min_fb_current', 'start_cycles', 'max_fb_errors'];
+// After a sweep has ended the settings are read again, this long after its end
+const READ_AFTER_SWEEP_MS = 500;
 
 const STEREO_KEYS: {[name: string]: keyof StereoSettings} = {
     stereo_pos: 'position',
@@ -58,6 +70,32 @@ export function sameValue(a: string, b: string) {
     return a === b || (numeric.test(a) && numeric.test(b) && Number(a) === Number(b));
 }
 
+/**
+ * Decimal places a setting takes, undefined for any number (float settings).
+ *
+ * The UD3 stores most settings as whole numbers. Some have a divider (start_freq: 635 is 63.5 kHz): for those it
+ * reports the value with as many decimal places as the divider has ("63.5", "1.80", "0.500"; cli_basic.c
+ * print_param_buffer) and reads a typed value as a decimal number; what goes beyond those places is cut off. A setting
+ * without a divider is reported without a point, and the UD3 reads only the digits before a point (strtoul).
+ */
+export function settingDecimals(option: SettingOption): number | undefined {
+    if (option.type === UD3ConfigType.TYPE_FLOAT) {
+        return undefined;
+    }
+    const point = option.current.indexOf('.');
+    return point < 0 ? 0 : option.current.length - point - 1;
+}
+
+/** The smallest step of a setting (0.1 for one decimal place), 'any' for float settings */
+export function settingStep(option: SettingOption): number | 'any' {
+    const decimals = settingDecimals(option);
+    return decimals === undefined ? 'any' : Number((10 ** -decimals).toFixed(decimals));
+}
+
+// What the UD3 reads as written: digits with an optional decimal point (no "1e3", no "0x10", which it would misread)
+const PLAIN_NUMBER = /^-?[0-9]+(\.[0-9]+)?$/;
+const FLOAT_NUMBER = /^-?([0-9]+\.?[0-9]*|\.[0-9]+)(e[+-]?[0-9]+)?$/i;
+
 /** Why a value can't be sent, undefined if it is fine */
 export function valueProblem(option: SettingOption, value: string): string | undefined {
     if (option.type === UD3ConfigType.TYPE_STRING) {
@@ -67,12 +105,20 @@ export function valueProblem(option: SettingOption, value: string): string | und
     if (tooLow) {
         return tooLow;
     }
-    const number = Number(value);
-    if (value.trim() === '' || !Number.isFinite(number)) {
+    const text = value.trim();
+    const decimals = settingDecimals(option);
+    const number = Number(text);
+    if (text === '' || !Number.isFinite(number) || !(decimals === undefined ? FLOAT_NUMBER : PLAIN_NUMBER).test(text)) {
         return 'Not a number';
     }
-    if (option.type !== UD3ConfigType.TYPE_FLOAT && !Number.isInteger(number)) {
-        return 'Whole numbers only';
+    if (decimals !== undefined) {
+        const point = text.indexOf('.');
+        // Zeros at the end don't count ("63.50" is 63.5)
+        const given = point < 0 ? 0 : text.slice(point + 1).replace(/0+$/, '').length;
+        if (given > decimals) {
+            return decimals === 0 ? 'Whole numbers only' :
+                `At most ${decimals} decimal place${decimals === 1 ? '' : 's'} (steps of ${settingStep(option)})`;
+        }
     }
     if ((option.min !== undefined && number < option.min) || (option.max !== undefined && number > option.max)) {
         return `Allowed: ${option.min ?? '…'} to ${option.max ?? '…'}`;
@@ -81,11 +127,14 @@ export function valueProblem(option: SettingOption, value: string): string | und
 }
 
 class CoilSettingsStore {
-    private state: CoilSettingsState = {edits: {}, sending: false};
+    private state: CoilSettingsState = {edits: {}, sending: false, sweepRunning: false};
     private readonly listeners = new Set<() => any>();
     private sendingTimer: number | undefined;
 
     constructor(private readonly coil: CoilID) {
+        const tune = getTuneStore(coil);
+        tune.subscribe(() => this.setSweepRunning(isSweepRunning(tune.sweep)));
+        this.state.sweepRunning = isSweepRunning(tune.sweep);
     }
 
     public readonly subscribe = (listener: () => any) => {
@@ -98,15 +147,20 @@ class CoilSettingsStore {
     /** The UD3's settings arrived (asked for by the tab, or read back after a send) */
     public receive(settings: CoilSettings) {
         const hasStereo = settings.options.some((o) => o.name === 'stereo_pos');
-        const options: SettingOption[] = hasStereo ? settings.options :
+        const reported: SettingOption[] = hasStereo ? settings.options :
             [...settings.options, ...localStereoOptions(settings.stereo)];
+        // Read during a tuning sweep: the values the sweep changes for its time are not the coil's settings. The
+        // ones read before stay (all settings are read again when the sweep has ended).
+        const temporary = (name: string) => this.state.sweepRunning && SWEEP_TEMPORARY.includes(name);
+        const options = reported.map((option) => temporary(option.name) &&
+            this.state.options?.find((o) => o.name === option.name) || option);
         // Changes that the UD3 now holds are done; the others stay
         const edits = Object.fromEntries(Object.entries(this.state.edits).filter(([name, value]) => {
             const option = options.find((o) => o.name === name);
-            return option !== undefined && !sameValue(option.current, value);
+            return option !== undefined && (temporary(name) || !sameValue(option.current, value));
         }));
         window.clearTimeout(this.sendingTimer);
-        this.set({edits, options, sending: false});
+        this.set({...this.state, edits, options, sending: false});
     }
 
     public request() {
@@ -155,6 +209,10 @@ class CoilSettingsStore {
      * @return whether settings of the UD3 itself were sent (they are not in its EEPROM unless `save`)
      */
     public send(save: boolean, names?: string[]): boolean {
+        if (this.state.sweepRunning) {
+            // The main process would refuse it (Commands.ts): the changes stay unsent
+            return false;
+        }
         const changed = this.changedNames(names)
             .map((name) => this.state.options.find((o) => o.name === name))
             .filter((option) => valueProblem(option, this.state.edits[option.name]) === undefined);
@@ -166,7 +224,7 @@ class CoilSettingsStore {
                 // Teslaterm keeps the stereo placement per coil and sends it to a UD3 that has the settings
                 stereo[STEREO_KEYS[option.name]] = Number(value);
             } else {
-                parms.set(option.name, value);
+                parms.set(option.name, value.trim());
             }
         }
         if (changed.length === 0 && !save) {
@@ -182,6 +240,20 @@ class CoilSettingsStore {
         window.clearTimeout(this.sendingTimer);
         this.sendingTimer = window.setTimeout(() => this.set({...this.state, sending: false}), 6000);
         return parms.size > 0;
+    }
+
+    private setSweepRunning(running: boolean) {
+        if (running === this.state.sweepRunning) {
+            return;
+        }
+        if (running) {
+            // What was sent just before may have been refused: it shows as unsent until the UD3's values say otherwise
+            window.clearTimeout(this.sendingTimer);
+        } else if (this.state.options) {
+            // The UD3 has put its settings back: show what it holds now
+            window.setTimeout(() => this.request(), READ_AFTER_SWEEP_MS);
+        }
+        this.set({...this.state, sending: running ? false : this.state.sending, sweepRunning: running});
     }
 
     private set(state: CoilSettingsState) {
@@ -218,4 +290,10 @@ export function useCoilSettings(coil: CoilID): [CoilSettingsState, SettingsStore
 export function useUnsentSettings(coil: CoilID): number {
     const [state] = useCoilSettings(coil);
     return changedNames(state).length;
+}
+
+/** A tuning sweep runs on this coil: it takes no settings and can't save them until the sweep has ended */
+export function useSweepRunning(coil: CoilID): boolean {
+    const [state] = useCoilSettings(coil);
+    return state.sweepRunning;
 }
