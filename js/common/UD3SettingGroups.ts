@@ -38,11 +38,12 @@ export const UD3_SETTING_SECTIONS: SettingSection[] = [
         title: 'Feedback and pulse start',
     },
     {
-        description: 'What the coil may never exceed: ontime, pulse rate, duty cycle and primary current.',
+        description: 'What the coil may never exceed: ontime, pulse rate, duty cycle and primary current. Also the ' +
+            'soft start of each pulse.',
         icon: 'shield-check',
         id: 'limits',
-        names: ['max_tr_pw', 'max_tr_prf', 'max_tr_duty', 'max_tr_current', 'min_tr_current', 'max_inst_i',
-            'max_therm_i', 'max_dc_curr', 'max_const_i', 'max_fault_i'],
+        names: ['max_tr_pw', 'max_tr_prf', 'max_tr_duty', 'max_tr_current', 'min_tr_current', 'softstart_current',
+            'softstart_time', 'max_inst_i', 'max_therm_i', 'max_dc_curr', 'max_const_i', 'max_fault_i'],
         prefixes: ['max_tr_', 'min_tr_'],
         title: 'Limits and protection',
     },
@@ -226,6 +227,21 @@ export const UD3_SETTING_LABELS: {[name: string]: SettingInfo} = {
             'too high there, the coil is stopped.' + HALT_NOTE,
         label: 'Min primary current',
         unit: 'A',
+    },
+    softstart_current: {
+        hint: 'Soft start: every pulse begins with this lower primary current limit and gets its normal limit after ' +
+            'the soft start time. It helps coils whose sparks start in the wrong place when a pulse begins at full ' +
+            'power. Pulses whose own limit is at or below this (low volume) are not changed. 0 switches soft start ' +
+            'off. The UD3 never uses more than the max primary current.',
+        label: 'Soft start current (0 = off)',
+        unit: 'A',
+    },
+    softstart_time: {
+        hint: 'Soft start: how long a pulse keeps the soft start current limit before it gets its normal limit. A ' +
+            'few cycles of the resonant frequency are usually enough (three cycles at 200 kHz are 15 µs). Only ' +
+            'used while the soft start current is above 0.',
+        label: 'Soft start time',
+        unit: 'µs',
     },
     // Duty compressor
     comp_on: {

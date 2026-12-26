@@ -12,6 +12,7 @@ import {BreakerEditor} from "./BreakerEditor";
 import {DutyCompressorEditor} from "./DutyCompressorEditor";
 import {EditorProps} from "./EditorParts";
 import {LimitsEditor} from "./LimitsEditor";
+import {SoftStartEditor} from "./SoftStartEditor";
 import {
     BOARD_REVISION_SETTING, CoilSettingsState, sameValue, SettingOption, settingStep, SettingsStore, useCoilSettings,
     valueProblem,
@@ -28,7 +29,8 @@ import {StereoEditor} from "./StereoEditor";
 const VISUAL_EDITORS: {[sectionId: string]: (props: EditorProps) => React.JSX.Element | null} = {
     compressor: DutyCompressorEditor,
     grid: BreakerEditor,
-    limits: LimitsEditor,
+    // The pulse limits, then the soft start (each only if the UD3 has its settings)
+    limits: (props) => <><LimitsEditor {...props}/><SoftStartEditor {...props}/></>,
     stereo: StereoEditor,
 };
 

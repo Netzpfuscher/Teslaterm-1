@@ -2784,7 +2784,9 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
 .tt-assistant-label .tt-quick-id { font-weight: 400; }
 .tt-assistant-field > .tt-note { grid-column: 1 / -1; }
 /* A field with a button next to it ("Measure…") */
-.tt-assistant-field.tt-assistant-field-action { grid-template-columns: 220px 160px max-content; }
+/* With a button behind the input (the note below spans all columns and wraps) */
+.tt-assistant-field.tt-assistant-field-action { grid-template-columns: 220px 160px minmax(0, 1fr); }
+.tt-assistant-field-action > .tt-hint-anchor, .tt-assistant-field-action > button { justify-self: start; }
 
 /* Keyboard shortcut editor */
 .tt-shortcut-table { width: 100%; margin-top: 8px; border-collapse: collapse; }

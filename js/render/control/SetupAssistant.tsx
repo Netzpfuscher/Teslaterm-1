@@ -7,6 +7,12 @@ import {processIPC} from "../ipc/IPCProvider";
 import {useIPCListener} from "../TTComponent";
 import {Hint, Icon} from "../TTWidgets";
 import {actions} from "./Actions";
+import {
+    SOFT_START_CYCLES,
+    SOFT_START_LEVEL_SHARE,
+    suggestedSoftStartCurrent,
+    suggestedSoftStartTime,
+} from "./settings/SoftStartEditor";
 
 /*
  * Setup assistant: goes through the settings a coil needs, step by step, with plain explanations; only the options the
@@ -16,10 +22,22 @@ import {actions} from "./Actions";
  * assistant has sent its changes.
  */
 
+/** A value the assistant suggests for a field, worked out from the values of other fields */
+interface Suggestion {
+    value: string;
+    // With its unit, for the button
+    shown: string;
+    // What it is based on
+    why: string;
+}
+
 interface Field {
     name: string;
     label: string;
     explain: string;
+    // get: the value of a setting as it stands in the assistant (undefined if the UD3 doesn't have it); option: this
+    // field's setting. The suggestion is only offered (a button), never filled in by itself
+    suggest?: (get: (name: string) => number | undefined, option: UD3ConfigOption) => Suggestion | undefined;
 }
 
 interface Step {
@@ -84,6 +102,48 @@ const STEPS: Step[] = [
         ],
         intro: 'How the UD3 starts each pulse and follows the coil\'s resonance.',
         title: 'Feedback and start',
+    },
+    {
+        fields: [
+            {
+                explain: 'The current limit a pulse starts with, in A. 0 keeps soft start off.',
+                label: 'Soft start current',
+                name: 'softstart_current',
+                suggest: (get) => {
+                    const max = get('max_tr_current');
+                    if (!(max > 0)) {
+                        return undefined;
+                    }
+                    const amps = Math.max(1, suggestedSoftStartCurrent(max));
+                    return {
+                        shown: `${amps} A`,
+                        value: String(amps),
+                        why: `${Math.round(SOFT_START_LEVEL_SHARE * 100)} % of the max current of ${max} A, a usual ` +
+                            'starting point',
+                    };
+                },
+            },
+            {
+                explain: 'How long a pulse keeps the soft start current limit, in µs. Only used while the soft ' +
+                    'start current is above 0.',
+                label: 'Soft start time',
+                name: 'softstart_time',
+                suggest: (get, option) => {
+                    const kHz = get('start_freq');
+                    const us = suggestedSoftStartTime(kHz, option.min ?? 5, option.max ?? 10000);
+                    return us === undefined ? undefined : {
+                        shown: `${us} µs`,
+                        value: String(us),
+                        why: `${SOFT_START_CYCLES} cycles of the resonant frequency of ${kHz} kHz`,
+                    };
+                },
+            },
+        ],
+        intro: 'Optional. With soft start every pulse begins with a lower current limit and gets its normal limit a ' +
+            'moment later. It helps coils whose sparks start in the wrong place (not at the breakout point) when a ' +
+            'pulse begins at full power. If your sparks start where they should, or you don\'t know yet, leave the ' +
+            'current at 0 (off); you can switch it on later in the Settings tab.',
+        title: 'Soft start',
     },
     {
         fields: [
@@ -181,6 +241,12 @@ export function SetupAssistant(props: {
             'The settings were sent. They are lost when the UD3 is switched off until you save them to the EEPROM.');
     };
     const current = steps[step];
+    // A setting's value as it stands in the assistant, for the suggestions
+    const valueOf = (name: string) => {
+        const text = edits[name] ?? options?.find((o) => o.name === name)?.current;
+        const number = Number(text);
+        return text === undefined || text.trim() === '' || !Number.isFinite(number) ? undefined : number;
+    };
     return <Modal show={coil !== undefined} onHide={props.onHide} size={'lg'} centered backdrop={'static'}>
         <Modal.Header closeButton>
             <Modal.Title>Setup assistant · {props.coilName}</Modal.Title>
@@ -199,7 +265,10 @@ export function SetupAssistant(props: {
                     const value = edits[field.name] ?? option.current;
                     const changed = !sameValue(value, option.current);
                     const measure = field.name === 'start_freq' && props.onMeasure;
-                    return <div className={'tt-assistant-field' + (measure ? ' tt-assistant-field-action' : '')}
+                    const suggestion = field.suggest?.(valueOf, option);
+                    const useSuggestion = suggestion && !sameValue(value, suggestion.value);
+                    return <div className={'tt-assistant-field' +
+                        (measure || suggestion ? ' tt-assistant-field-action' : '')}
                         key={field.name}>
                         <label className={'tt-assistant-label'} htmlFor={'tt-as-' + field.name}>
                             {field.label}
@@ -220,8 +289,18 @@ export function SetupAssistant(props: {
                                 props.onMeasure(coil);
                             }}><Icon name={'soundwave'}/> Measure…</button>
                         </Hint>}
+                        {suggestion && <Hint hint={useSuggestion ?
+                            `Fills in ${suggestion.shown}: ${suggestion.why}. Nothing is sent before the last step.` :
+                            `This is the suggested value: ${suggestion.why}.`}>
+                            <button type={'button'} className={'btn btn-outline-secondary btn-sm'}
+                                disabled={!useSuggestion}
+                                onClick={() => setEdits({...edits, [field.name]: suggestion.value})}>
+                                <Icon name={'magic'}/> Use {suggestion.shown}
+                            </button>
+                        </Hint>}
                         <div className={'tt-note'}>
                             {field.explain}
+                            {suggestion && ` Suggested: ${suggestion.shown} (${suggestion.why}).`}
                             {option.min !== undefined && option.max !== undefined &&
                                 ` (allowed: ${option.min} to ${option.max})`}
                             {changed && ` Was ${option.current}.`}
