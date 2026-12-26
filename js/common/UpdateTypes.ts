@@ -17,6 +17,12 @@ export interface RepoName {
 // "owner/name", "appRepo": "owner/name"})
 export const FIRMWARE_REPO: RepoName = {owner: 'Netzpfuscher', repo: 'UD3'};
 export const APP_REPO: RepoName = {owner: 'TMaxElectronics', repo: 'Teslaterm-1'};
+// Firmware of Fibernet, the UD3's network interface ("fibernetRepo" in tt-ui-config.json replaces it)
+export const FIBERNET_REPO: RepoName = {owner: 'TMaxElectronics', repo: 'UD3-Fibernet-Firmware'};
+// The file of a Fibernet release that the firmware update window installs, and the list of the release's files
+// with their sizes and checksums
+export const FIBERNET_ASSET = 'UD3-Fibernet.hex';
+export const RELEASE_MANIFEST = 'manifest.json';
 
 export const FEATURE_FW_VERSION = 'fw_version';
 export const FEATURE_FW_BUILD = 'fw_build';
@@ -60,6 +66,27 @@ export interface CoilVersionState {
     // A simulated UD3 (connection type, or hw_target SIM): never part of a notice
     simulated: boolean;
     version: CoilVersion;
+}
+
+/**
+ * The Fibernet (network interface) of a coil of the session and what it reports about its own firmware in its answer
+ * to the UD3 search (FwVersion, FwBuild, FwCommit, FwAhead, FwDirty, HwTarget, BuildTime; main/connection/
+ * FibernetLink.ts). Older Fibernet firmware reports none of them.
+ */
+export interface FibernetVersionState {
+    coil: CoilID;
+    // The coil's name (the UD3's, or "Coil 2")
+    name: string;
+    address: string;
+    // For remembering choices about this Fibernet: "sn:<serial number>", else "mac:<address>", else "ip:<address>"
+    key: string;
+    serial?: string;
+    mac?: string;
+    version: CoilVersion;
+    // A made-up Fibernet on this computer (development): nothing is said about one that reports no version fields
+    fake: boolean;
+    // It sent at least one of the version fields
+    reportsVersion: boolean;
 }
 
 export interface ReleaseAsset {
@@ -129,6 +156,12 @@ export interface UpdateMemory {
     appRepo?: string;
     // What each UD3 reported at its last connect, by the address it was connected at (firmware update window)
     lastSeen?: {[address: string]: LastSeenUD3};
+    // The same for Fibernet's firmware, kept apart from the UD3's choices
+    skippedFibernet?: string[];
+    dismissedFibernet?: RememberedUD3[];
+    fibernetNoVersionShown?: RememberedUD3[];
+    fibernetLatest?: ReleaseInfo;
+    fibernetRepo?: string;
 }
 
 export interface LastSeenUD3 {
@@ -169,13 +202,25 @@ export interface UpdateState {
     noVersionShown: RememberedUD3[];
     lastSeen: {[address: string]: LastSeenUD3};
     download: FirmwareDownloadState;
+    // Fibernet's firmware: the same things once more
+    fibernetRepo: string;
+    fibernetLatest?: ReleaseInfo;
+    fibernets: FibernetVersionState[];
+    fibernetNotice?: FirmwareNotice;
+    skippedFibernet: string[];
+    dismissedFibernet: RememberedUD3[];
+    fibernetNoVersionShown: RememberedUD3[];
+    fibernetDownload: FirmwareDownloadState;
 }
 
 export type ForgetRequest =
     | {kind: 'firmwareVersion', value: string}
     | {kind: 'appVersion', value: string}
     | {kind: 'ud3', value: string}
-    | {kind: 'noVersion', value: string};
+    | {kind: 'noVersion', value: string}
+    | {kind: 'fibernetVersion', value: string}
+    | {kind: 'fibernet', value: string}
+    | {kind: 'fibernetNoVersion', value: string};
 
 // ---- Versions ----
 
@@ -258,6 +303,36 @@ export function versionFromFeatures(get: (feature: string) => string | undefined
     return result;
 }
 
+// The Fibernet's names for the same things, in its answer to the UD3 search
+const FIBERNET_FIELDS: {[feature: string]: string} = {
+    [FEATURE_BUILD_TIME]: 'BuildTime',
+    [FEATURE_FW_AHEAD]: 'FwAhead',
+    [FEATURE_FW_BUILD]: 'FwBuild',
+    [FEATURE_FW_COMMIT]: 'FwCommit',
+    [FEATURE_FW_DIRTY]: 'FwDirty',
+    [FEATURE_FW_VERSION]: 'FwVersion',
+    [FEATURE_HW_TARGET]: 'HwTarget',
+};
+
+/** What a Fibernet says about its firmware in its answer to the UD3 search; empty for older firmware */
+export function fibernetVersionFromFields(fields: Map<string, string>): CoilVersion {
+    return versionFromFeatures((feature) => {
+        const field = FIBERNET_FIELDS[feature];
+        return field ? fields.get(field) : undefined;
+    });
+}
+
+export function reportsFibernetVersion(fields: Map<string, string>): boolean {
+    return Object.values(FIBERNET_FIELDS).some((field) => fields.has(field));
+}
+
+/** "Fibernet firmware 0.9.0" / "Custom Fibernet firmware, based on 0.8 (+65 changes, modified)" / "... from before" */
+export function describeFibernetFirmware(version: CoilVersion): string {
+    const text = describeFirmware(version);
+    return text.startsWith('Custom firmware') ? text.replace('Custom firmware', 'Custom Fibernet firmware') :
+        text.replace('Firmware', 'Fibernet firmware');
+}
+
 export function isSimulatedVersion(version: CoilVersion) {
     return version.hwTarget === 'SIM';
 }
@@ -298,6 +373,22 @@ export function describeHardware(version: CoilVersion): string {
     return parts.length > 0 ? `Hardware: ${parts.join(', ')}` : 'Hardware: not reported by this firmware';
 }
 
+/** "Chip PIC32MX270F256B · serial number 1a2b3c4d · MAC de:ad:be:ef:00:01" */
+export function describeFibernetHardware(fibernet: FibernetVersionState): string {
+    const parts: string[] = [];
+    if (fibernet.version.hwTarget) {
+        parts.push(`chip ${fibernet.version.hwTarget}`);
+    }
+    if (fibernet.serial) {
+        parts.push(`serial number ${fibernet.serial}`);
+    }
+    if (fibernet.mac) {
+        parts.push(`MAC ${fibernet.mac}`);
+    }
+    const text = parts.join(' · ');
+    return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 export function firmwareTargetOf(version: CoilVersion | undefined): FirmwareTarget | undefined {
     return FIRMWARE_TARGETS.find((target) => target === version?.hwTarget);
 }
@@ -316,8 +407,24 @@ export interface NoticeRules {
     noVersionShownKeys: string[];
 }
 
-/** What there is to say about one UD3, if anything */
-export function firmwareNoticeLine(coil: CoilVersionState, rules: NoticeRules): FirmwareNoticeLine | undefined {
+/**
+ * What there is to say about the Fibernet of one coil, if anything: the UD3's rules with the Fibernet's choices.
+ * A made-up Fibernet (development) that reports no version fields is never mentioned.
+ */
+export function fibernetNoticeLine(fibernet: FibernetVersionState, rules: NoticeRules): FirmwareNoticeLine | undefined {
+    if (fibernet.fake && !fibernet.reportsVersion) {
+        return undefined;
+    }
+    return firmwareNoticeLine({
+        coil: fibernet.coil, connected: true, key: fibernet.key, name: fibernet.name, simulated: false,
+        version: fibernet.version,
+    }, rules, true);
+}
+
+/** What there is to say about one UD3 (or, with fibernet, about the Fibernet of one coil), if anything */
+export function firmwareNoticeLine(
+    coil: CoilVersionState, rules: NoticeRules, fibernet: boolean = false,
+): FirmwareNoticeLine | undefined {
     const latest = cleanVersion(rules.latest);
     if (!rules.enabled || !latest || !coil.connected || coil.simulated || isSimulatedVersion(coil.version)) {
         return undefined;
@@ -332,17 +439,19 @@ export function firmwareNoticeLine(coil: CoilVersionState, rules: NoticeRules): 
         if (rules.noVersionShownKeys.includes(coil.key)) {
             return undefined;
         }
-        return make('noVersion',
+        return make('noVersion', fibernet ?
+            `The Fibernet of ${coil.name} runs firmware from before version numbers; the current release is ${latest}` :
             `${coil.name} runs firmware from before version numbers; the current release is ${latest}`);
     }
     if (!isNewer(latest, version.fwVersion)) {
         return undefined;
     }
+    const who = fibernet ? `Fibernet of ${coil.name}` : coil.name;
     if (version.fwBuild === 'release') {
-        return make('update', `${coil.name}: firmware ${version.fwVersion}, ${latest} is available`);
+        return make('update', `${who}: firmware ${version.fwVersion}, ${latest} is available`);
     }
     return make('newerBase',
-        `${coil.name}: custom firmware based on ${version.fwVersion}; a newer release ${latest} exists`);
+        `${who}: custom firmware based on ${version.fwVersion}; a newer release ${latest} exists`);
 }
 
 export function firmwareNoticeLines(coils: CoilVersionState[], rules: NoticeRules): FirmwareNoticeLine[] {

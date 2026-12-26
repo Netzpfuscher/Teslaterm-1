@@ -1016,6 +1016,11 @@ export function useDownloadedFirmware(file: DroppedFile, release: FirmwareFileRe
     updater.loadFile('ud3', file, release);
 }
 
+/** The same for a Fibernet firmware image (.hex) of a Fibernet release: it goes into the Fibernet firmware slot */
+export function useDownloadedFibernetFirmware(file: DroppedFile) {
+    updater.loadFile('fibernet', file);
+}
+
 /** True while the updater has coils open (securing, flashing): they aren't a session of the main window */
 export function isFirmwareUpdateBusy() {
     return updater.isActive();

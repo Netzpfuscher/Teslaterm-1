@@ -3,8 +3,9 @@ import {CoilID} from "../../common/constants";
 import {FibernetCoilState, FibernetInfo, FibernetUD3State} from "../../common/FibernetTypes";
 import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER, ToastSeverity} from "../../common/IPCConstantsToRenderer";
+import {CoilVersion, fibernetVersionFromFields, reportsFibernetVersion} from "../../common/UpdateTypes";
 import {ipcs, MainIPC, processIPC} from "../ipc/IPCProvider";
-import {DISCOVERY_REQUEST, discoveryPort, parseFindReply} from "./types/Suggestions";
+import {DISCOVERY_REQUEST, discoveryPort, isDiscoveryPortOverridden, parseFindReply} from "./types/Suggestions";
 import {createBroadcastSocket} from "./udp_helper";
 
 /*
@@ -45,10 +46,26 @@ interface Link {
     timer?: NodeJS.Timeout;
     // What Fibernet answered last; undefined: no answer yet, or one without the new fields
     info?: FibernetInfo;
+    // What Fibernet says about its own firmware (main/updates/UpdateCheck.ts); undefined until it answered
+    version?: FibernetOwnVersion;
     missed: number;
     backlog: string;
     firstAnswer: Promise<void>;
     gotAnswer: () => void;
+}
+
+export interface FibernetOwnVersion {
+    coil: CoilID;
+    address: string;
+    serial?: string;
+    mac?: string;
+    version: CoilVersion;
+    // It sent at least one of the version fields (older firmware sends none)
+    reportsVersion: boolean;
+    // When it first answered on this connection
+    since: number;
+    // Development: a made-up Fibernet on this computer
+    fake: boolean;
 }
 
 type UD3StateListener = (state: FibernetUD3State | undefined, before: FibernetUD3State | undefined) => void;
@@ -156,6 +173,7 @@ export function startFibernetLink(
         onUD3State,
         sendKeys,
         since: Date.now(),
+        version: sameDevice ? old.version : undefined,
     };
     links.set(coil, link);
     setTimeout(gotAnswer, FIRST_ANSWER_MS);
@@ -170,6 +188,17 @@ export function startFibernetLink(
             if (reply) {
                 link.missed = 0;
                 link.name = reply.name;
+                const clean = (value: string | undefined) => value?.trim().slice(0, 40) || undefined;
+                link.version = {
+                    address,
+                    coil,
+                    fake: isDiscoveryPortOverridden() || address.startsWith('127.'),
+                    mac: clean(reply.fields.get('HWADDR'))?.toLowerCase(),
+                    reportsVersion: reportsFibernetVersion(reply.fields),
+                    serial: clean(reply.fields.get('SN')),
+                    since: link.version?.since ?? Date.now(),
+                    version: fibernetVersionFromFields(reply.fields),
+                };
                 setInfo(link, reply.fibernet);
                 link.gotAnswer();
             }
@@ -211,6 +240,11 @@ export function clearFibernetLinks() {
 /** What Fibernet said last; undefined if it didn't answer or has older firmware */
 export function getFibernetInfo(coil: CoilID): FibernetInfo | undefined {
     return links.get(coil)?.info;
+}
+
+/** What the Fibernets of the session's coils say about their own firmware (those that answered) */
+export function getFibernetVersions(): FibernetOwnVersion[] {
+    return [...links.values()].map((link) => link.version).filter((version) => version !== undefined);
 }
 
 /** Fibernet's first answer on this connection, or undefined if none came within FIRST_ANSWER_MS */

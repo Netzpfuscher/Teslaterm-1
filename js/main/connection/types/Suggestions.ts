@@ -26,20 +26,29 @@ async function sendUDPConnectionSuggestions() {
  * know are skipped, so newer firmware may add some. "FiberTerm" and "UD3State" are optional (newer Fibernet
  * firmware, common/FibernetTypes.ts); without them fibernet says "no terminal, state unknown".
  */
-export function parseFindReply(msg: Buffer): {isUD3: boolean, name?: string, fibernet: FibernetInfo} | undefined {
+export function parseFindReply(msg: Buffer): {
+    isUD3: boolean, name?: string, fibernet: FibernetInfo, fields: Map<string, string>,
+} | undefined {
     const asString = convertArrayBufferToString(msg);
     if (!asString.startsWith("FIND=1;")) {
         return undefined;
     }
     const fields = new Map<string, string>();
+    let lastKey: string | undefined;
     for (const field of asString.split(";")) {
         const eq = field.indexOf("=");
         if (eq >= 0) {
-            fields.set(field.substring(0, eq), field.substring(eq + 1));
+            lastKey = field.substring(0, eq);
+            fields.set(lastKey, field.substring(eq + 1));
+        } else if (field.trim() !== "" && lastKey !== undefined) {
+            // A value with a ";" in it ("BuildTime=Dec 27 2026;00:40:12", as the UD3 writes its build time): the
+            // part after it belongs to the same value
+            fields.set(lastKey, fields.get(lastKey) + ";" + field);
         }
     }
     return {
         fibernet: fibernetInfoFromFields(fields),
+        fields,
         isUD3: fields.get("deviceType") === "UD3",
         name: fields.get("DeviceName"),
     };
@@ -52,6 +61,10 @@ export const DISCOVERY_REQUEST = "FINDReq=1;\0";
  * Where a single Fibernet is asked (main/connection/FibernetLink.ts). Development only: TT_FIBERNET_FIND_PORT is the
  * port of a fake Fibernet on this computer; the UD3 search itself always uses the real port.
  */
+export function isDiscoveryPortOverridden(): boolean {
+    return discoveryPort() !== DISCOVERY_PORT;
+}
+
 export function discoveryPort(): number {
     const override = Number(process.env.TT_FIBERNET_FIND_PORT);
     return Number.isInteger(override) && override > 1024 && override < 65536 ? override : DISCOVERY_PORT;

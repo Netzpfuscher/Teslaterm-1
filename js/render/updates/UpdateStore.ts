@@ -25,13 +25,18 @@ export function useUpdateState(): UpdateState | undefined {
 export const updateActions = {
     appLater: () => processIPC.send(channels.appLater, undefined),
     checkNow: () => processIPC.send(channels.checkNow, undefined),
+    dismissFibernet: (key: string) => processIPC.send(channels.dismissFibernet, key),
     dismissUD3: (key: string) => processIPC.send(channels.dismissUD3, key),
+    downloadFibernet: () => processIPC.send(channels.downloadFibernet, undefined),
     downloadFirmware: (target: FirmwareTarget) => processIPC.send(channels.downloadFirmware, target),
+    fibernetLater: () => processIPC.send(channels.fibernetLater, undefined),
+    fibernetNoticeShown: () => processIPC.send(channels.fibernetNoticeShown, undefined),
     firmwareLater: () => processIPC.send(channels.firmwareLater, undefined),
     firmwareNoticeShown: () => processIPC.send(channels.firmwareNoticeShown, undefined),
     forget: (request: ForgetRequest) => processIPC.send(channels.forget, request),
     openAppRelease: () => processIPC.send(channels.openAppRelease, undefined),
     setEnabled: (on: boolean) => processIPC.send(channels.setEnabled, on),
+    skipFibernet: () => processIPC.send(channels.skipFibernet, undefined),
     skipApp: () => processIPC.send(channels.skipApp, undefined),
     skipFirmware: () => processIPC.send(channels.skipFirmware, undefined),
 };

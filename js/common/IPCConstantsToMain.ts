@@ -182,6 +182,12 @@ export const IPC_CONSTANTS_TO_MAIN = {
         forget: makeKey<ForgetRequest>('updates-forget'),
         // Firmware update window: download the newest release's file for this board and use it as the chosen file
         downloadFirmware: makeKey<FirmwareTarget>('updates-download-firmware'),
+        // The same for the Fibernet firmware notice, and the download of the newest Fibernet release's image
+        fibernetNoticeShown: makeKey<undefined>('updates-fn-notice-shown'),
+        skipFibernet: makeKey<undefined>('updates-skip-fibernet'),
+        dismissFibernet: makeKey<string>('updates-dismiss-fibernet'),
+        fibernetLater: makeKey<undefined>('updates-fn-later'),
+        downloadFibernet: makeKey<undefined>('updates-download-fibernet'),
     },
     // Fibernet's own terminal and what it reports about its UD3 (common/FibernetTypes.ts)
     fibernet: {

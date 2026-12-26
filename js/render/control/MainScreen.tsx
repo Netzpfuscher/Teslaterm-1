@@ -66,7 +66,8 @@ export interface MainScreenProps {
     multicoil: boolean;
     // openFirmware: the connect screen opens the firmware update window right away
     // recover: the firmware update window opens set up for a recovery of the UD3s behind these Fibernets
-    returnToConnect: (openFirmware?: boolean, recover?: FibernetRecoveryTarget[]) => any;
+    // fibernetRelease: it opens with the newest Fibernet firmware release being downloaded into its slot
+    returnToConnect: (openFirmware?: boolean, recover?: FibernetRecoveryTarget[], fibernetRelease?: boolean) => any;
     openVMSEditor: () => any;
     setDarkMode: (dark: boolean) => any;
     setColorPalette: (palette: ColorPalette) => any;
@@ -657,11 +658,16 @@ export function MainScreen(props: MainScreenProps) {
     };
     // Update notice, "Close session and update firmware": asks, stops the output, disconnects every coil the usual
     // way, and once all are disconnected goes to the connect screen with the firmware update window open
-    const [firmwareAfterClose, setFirmwareAfterClose] = useState<{recover?: FibernetRecoveryTarget[]}>();
-    const closeSessionForFirmware = async () => {
+    const [firmwareAfterClose, setFirmwareAfterClose] = useState<{recover?: FibernetRecoveryTarget[], fibernet?: boolean}>();
+    // fibernet: from the Fibernet firmware notice; the window then fetches the newest Fibernet release
+    const closeSessionForFirmware = async (fibernet: boolean = false) => {
         const ok = await ask({
-            body: <>Playback and TR stop and all coils are disconnected. Then the firmware update window opens.
-                Nothing is written to a UD3 until you start the update there.</>,
+            body: fibernet ?
+                <>Playback and TR stop and all coils are disconnected. Then the firmware update window opens and
+                    fetches the new Fibernet firmware. Nothing is written to a Fibernet or UD3 until you start the
+                    update there.</> :
+                <>Playback and TR stop and all coils are disconnected. Then the firmware update window opens.
+                    Nothing is written to a UD3 until you start the update there.</>,
             confirmLabel: 'Close session',
             title: 'Close the session and update firmware?',
         });
@@ -670,7 +676,7 @@ export function MainScreen(props: MainScreenProps) {
         }
         stopOutput();
         if (await disconnect(coils.filter((c) => c.connection !== ConnectionStatus.IDLE).map((c) => c.id))) {
-            setFirmwareAfterClose({});
+            setFirmwareAfterClose({fibernet});
         }
     };
     // Recovery popup, "Try firmware recovery": the popup was the question. The same way out as above, and the
@@ -689,7 +695,7 @@ export function MainScreen(props: MainScreenProps) {
     useEffect(() => {
         if (firmwareAfterClose && allIdle) {
             setFirmwareAfterClose(undefined);
-            props.returnToConnect(true, firmwareAfterClose.recover);
+            props.returnToConnect(true, firmwareAfterClose.recover, firmwareAfterClose.fibernet);
         }
     }, [firmwareAfterClose, allIdle]);
     const view = props.config.mainView;
@@ -833,7 +839,13 @@ export function MainScreen(props: MainScreenProps) {
             <FirmwareUpdateNotice
                 hidden={showMode}
                 log={(text) => log('info', text)}
-                closeSessionAndUpdate={closeSessionForFirmware}
+                closeSessionAndUpdate={() => closeSessionForFirmware()}
+            />
+            <FirmwareUpdateNotice
+                fibernet
+                hidden={showMode}
+                log={(text) => log('info', text)}
+                closeSessionAndUpdate={() => closeSessionForFirmware(true)}
             />
             {/* A UD3 going silent matters during a show too */}
             <FibernetLostNotice coils={fibernetCoils} openTerminal={openFibernetTerminal}/>

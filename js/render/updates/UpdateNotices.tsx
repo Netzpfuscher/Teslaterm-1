@@ -1,6 +1,11 @@
 import React, {useEffect, useRef} from "react";
 import {CoilID} from "../../common/constants";
-import {describeFirmware, describeHardware, FirmwareNoticeLine} from "../../common/UpdateTypes";
+import {
+    describeFibernetFirmware,
+    describeFirmware,
+    describeHardware,
+    FirmwareNoticeLine,
+} from "../../common/UpdateTypes";
 import {StickyToast, StickyToastAction} from "../control/Toasts";
 import {Hint, Icon, IconButton} from "../TTWidgets";
 import {updateActions, useUpdateState} from "./UpdateStore";
@@ -25,11 +30,16 @@ export interface FirmwareNoticeProps {
     log: (text: string) => any;
     // "Close session and update firmware" (asks first)
     closeSessionAndUpdate: () => any;
+    // The notice about the firmware of the Fibernets (network interfaces) instead of the UD3s'. The same rules and
+    // buttons; its choices are remembered apart from the UD3's
+    fibernet?: boolean;
 }
 
 export function FirmwareUpdateNotice(props: FirmwareNoticeProps) {
     const state = useUpdateState();
-    const notice = props.hidden ? undefined : state?.firmwareNotice;
+    const fibernet = !!props.fibernet;
+    const pending = fibernet ? state?.fibernetNotice : state?.firmwareNotice;
+    const notice = props.hidden ? undefined : pending;
     // Logged and reported once per notice (not again when a UD3 is taken off the list)
     const reported = useRef(new Set<string>());
     useEffect(() => {
@@ -37,26 +47,37 @@ export function FirmwareUpdateNotice(props: FirmwareNoticeProps) {
             const fresh = notice.lines.filter((line) => !reported.current.has(`${notice.version} ${line.key}`));
             if (fresh.length > 0) {
                 fresh.forEach((line) => reported.current.add(`${notice.version} ${line.key}`));
-                props.log('Firmware: ' + fresh.map((line) => line.text).join('. '));
-                updateActions.firmwareNoticeShown();
+                props.log((fibernet ? 'Fibernet firmware: ' : 'Firmware: ') + fresh.map((line) => line.text).join('. '));
+                if (fibernet) {
+                    updateActions.fibernetNoticeShown();
+                } else {
+                    updateActions.firmwareNoticeShown();
+                }
             }
-        } else if (!state?.firmwareNotice) {
+        } else if (!pending) {
             reported.current.clear();
         }
-    }, [notice, state?.firmwareNotice]);
+    }, [notice, pending]);
     if (!notice) {
         return null;
     }
     const anyUpdate = notice.lines.some((line) => line.kind === 'update');
     const onlyCustom = notice.lines.every((line) => line.kind === 'newerBase');
     const single = notice.lines.length === 1;
+    // "UD3" or "Fibernet" in the texts
+    const device = fibernet ? 'Fibernet' : 'UD3';
+    const dismiss = (key: string) => fibernet ? updateActions.dismissFibernet(key) : updateActions.dismissUD3(key);
+    const notFor = (name: string) => fibernet ?
+        `Fibernet firmware releases are not mentioned for the Fibernet of ${name} again. ${WHERE_TO_UNDO}` :
+        `Firmware releases are not mentioned for ${name} again. ${WHERE_TO_UNDO}`;
     const actions: StickyToastAction[] = [];
     if (!onlyCustom) {
         actions.push({
-            hint: 'Asks first. Then all coils are disconnected and the firmware update window opens with release ' +
-                `${notice.version}. Nothing is written to a UD3 until you start the update there.`,
+            hint: 'Asks first. Then all coils are disconnected and the firmware update window opens with ' +
+                (fibernet ? `Fibernet release ${notice.version} downloaded and chosen. ` : `release ${notice.version}. `) +
+                `Nothing is written to a ${device} until you start the update there.`,
             icon: 'cpu',
-            label: 'Close session and update firmware',
+            label: fibernet ? 'Close session and update Fibernet' : 'Close session and update firmware',
             onClick: props.closeSessionAndUpdate,
             primary: anyUpdate,
         });
@@ -64,36 +85,41 @@ export function FirmwareUpdateNotice(props: FirmwareNoticeProps) {
     actions.push({
         hint: 'Closes this until the next session',
         label: 'Later',
-        onClick: updateActions.firmwareLater,
+        onClick: fibernet ? updateActions.fibernetLater : updateActions.firmwareLater,
     });
     if (single) {
         actions.push({
-            hint: `Firmware releases are not mentioned for ${notice.lines[0].name} again. ${WHERE_TO_UNDO}`,
-            label: 'Not for this UD3',
-            onClick: () => updateActions.dismissUD3(notice.lines[0].key),
+            hint: notFor(notice.lines[0].name),
+            label: `Not for this ${device}`,
+            onClick: () => dismiss(notice.lines[0].key),
         });
     }
     actions.push({
-        hint: `Release ${notice.version} is not mentioned again, on any UD3. The next release is. ${WHERE_TO_UNDO}`,
+        hint: `${fibernet ? 'Fibernet release' : 'Release'} ${notice.version} is not mentioned again, on any ${device}. ` +
+            `The next release is. ${WHERE_TO_UNDO}`,
         label: 'Ignore this version',
-        onClick: updateActions.skipFirmware,
+        onClick: fibernet ? updateActions.skipFibernet : updateActions.skipFirmware,
     });
     return <StickyToast
-        title={anyUpdate ? 'Firmware update available' : 'Firmware information'}
+        title={fibernet ?
+            (anyUpdate ? 'Fibernet firmware update available' : 'Fibernet firmware information') :
+            (anyUpdate ? 'Firmware update available' : 'Firmware information')}
         icon={anyUpdate ? 'arrow-up-circle-fill' : 'info-circle'}
         quiet={!anyUpdate}
         actions={actions}
     >
+        {fibernet && <div className={'tt-update-note tt-update-note-top'}>
+            Fibernet is the network interface between this computer and the UD3. It has its own firmware.
+        </div>}
         <ul className={'tt-update-lines'}>
             {notice.lines.map((line) => <li key={line.key} className={`tt-update-line tt-update-line-${line.kind}`}>
                 <Icon name={lineIcon(line)} className={'tt-update-line-icon'}/>
                 <span className={'tt-update-line-text'}>{line.text}</span>
                 {!single && <IconButton
                     icon={'bell-slash'}
-                    hint={`Not for this UD3: firmware releases are not mentioned for ${line.name} again. ` +
-                        WHERE_TO_UNDO}
+                    hint={`Not for this ${device}: ` + notFor(line.name)}
                     label={`Not for ${line.name}`}
-                    onClick={() => updateActions.dismissUD3(line.key)}
+                    onClick={() => dismiss(line.key)}
                 />}
             </li>)}
         </ul>
@@ -139,14 +165,20 @@ export function AppUpdateNotice(props: {hidden?: boolean}) {
 export function CoilVersionHint(props: {coil: CoilID, children: React.ReactNode}) {
     const state = useUpdateState();
     const info = state?.coils.find((coil) => coil.coil === props.coil);
-    if (!info || !info.connected) {
+    // The coil's network interface, if it has one that answers (also while the UD3 doesn't)
+    const fibernet = state?.fibernets.find((candidate) => candidate.coil === props.coil);
+    if (!fibernet && (!info || !info.connected)) {
         return <>{props.children}</>;
     }
     return <Hint
         placement={'bottom'}
         hint={<>
-            {describeFirmware(info.version)}<br/>
-            {describeHardware(info.version)}
+            {info?.connected && <>
+                {describeFirmware(info.version)}<br/>
+                {describeHardware(info.version)}
+            </>}
+            {info?.connected && fibernet && <br/>}
+            {fibernet && <>Network interface: {describeFibernetFirmware(fibernet.version)}</>}
         </>}
     >
         {props.children}

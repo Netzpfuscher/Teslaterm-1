@@ -322,3 +322,23 @@
     margin-top: 2px;
     color: var(--tt-accent-text);
 }
+
+/* ---- Fibernet firmware: notice, "Updates and versions", download status in the firmware update window ---- */
+.tt-update-note-top {
+    margin: 0 0 8px;
+}
+
+.tt-update-fibernet {
+    margin-top: 4px;
+}
+
+.tt-fw-file-extra {
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.tt-fw-file-extra > .tt-fw-release-status,
+.tt-fw-file-extra > .tt-fw-file-error {
+    flex: 1 0 100%;
+    text-align: right;
+}

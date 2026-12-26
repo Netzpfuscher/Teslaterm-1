@@ -1,6 +1,14 @@
 import React from "react";
 import {Form, Modal} from "react-bootstrap";
-import {describeFirmware, describeHardware, ForgetRequest, ReleaseInfo} from "../../common/UpdateTypes";
+import {
+    describeFibernetFirmware,
+    describeFibernetHardware,
+    describeFirmware,
+    describeHardware,
+    FibernetVersionState,
+    ForgetRequest,
+    ReleaseInfo,
+} from "../../common/UpdateTypes";
 import {Hint, Icon} from "../TTWidgets";
 import {formatDate, updateActions, useUpdateState} from "./UpdateStore";
 
@@ -16,6 +24,26 @@ function releaseText(release: ReleaseInfo | undefined, none: string) {
     }
     const date = formatDate(release.publishedAt);
     return `${release.version}${date ? ` (released ${date})` : ''}`;
+}
+
+/** What the network interface of a coil reports about its own firmware */
+function FibernetLines(props: {fibernet: FibernetVersionState}) {
+    const {fibernet} = props;
+    const hardware = describeFibernetHardware(fibernet);
+    return <Hint hint={'Fibernet is the network interface between this computer and the UD3. It has its own firmware, ' +
+        'which is updated in the firmware update window like the UD3\'s.'}>
+        <div className={'tt-update-fibernet'}>
+            <div>
+                <Icon name={'hdd-network'}/> Network interface ({fibernet.address}):{' '}
+                {describeFibernetFirmware(fibernet.version)}
+                {fibernet.version.fwCommit && <span className={'tt-muted-text'}>
+                    {' '}· commit {fibernet.version.fwCommit}</span>}
+                {fibernet.version.fwVersion && fibernet.version.buildTime && <span className={'tt-muted-text'}>
+                    {' '}· built {fibernet.version.buildTime}</span>}
+            </div>
+            {hardware && <div className={'tt-muted-text'}>{hardware}</div>}
+        </div>
+    </Hint>;
 }
 
 function Remembered(props: {text: string, hint: string, request: ForgetRequest}) {
@@ -36,7 +64,10 @@ export function UpdateSettingsDialog(props: {show: boolean, onHide: () => any}) 
         return null;
     }
     const nothingRemembered = state.skippedFirmware.length + state.skippedApp.length + state.dismissedUD3.length +
-        state.noVersionShown.length === 0;
+        state.noVersionShown.length + state.skippedFibernet.length + state.dismissedFibernet.length +
+        state.fibernetNoVersionShown.length === 0;
+    // Coils whose UD3 isn't listed (yet) but whose Fibernet answers are listed by their Fibernet
+    const fibernetOnly = state.fibernets.filter((f) => !state.coils.some((coil) => coil.coil === f.coil));
     return <Modal show={props.show} onHide={props.onHide} centered size={'lg'} scrollable>
         <Modal.Header closeButton>
             <Modal.Title>Updates and versions</Modal.Title>
@@ -53,7 +84,8 @@ export function UpdateSettingsDialog(props: {show: boolean, onHide: () => any}) 
                 />
                 <div className={'tt-update-explain'}>
                     While this is on, Teslaterm asks github.com at most once a day for the newest release of the UD3
-                    firmware ({state.firmwareRepo}) and of Teslaterm ({state.appRepo}). The question contains nothing
+                    firmware ({state.firmwareRepo}), of the Fibernet firmware ({state.fibernetRepo}; Fibernet is the
+                    UD3's network interface) and of Teslaterm ({state.appRepo}). The question contains nothing
                     about you, your computer or your coils. Nothing is downloaded or installed unless you ask for it:
                     Teslaterm only tells you that something newer exists. Switched off, Teslaterm never contacts the
                     internet.
@@ -61,6 +93,10 @@ export function UpdateSettingsDialog(props: {show: boolean, onHide: () => any}) 
                 <div className={'tt-update-status'}>
                     <div>
                         <div>Newest UD3 firmware: <b>{releaseText(state.firmwareLatest, 'not known yet')}</b></div>
+                        <div>
+                            Newest Fibernet firmware: <b>{releaseText(state.fibernetLatest,
+                                state.lastCheck ? 'no release published yet' : 'not known yet')}</b>
+                        </div>
                         <div>
                             Newest Teslaterm: <b>{releaseText(state.appLatest,
                                 state.lastCheck ? 'no release published yet' : 'not known yet')}</b>
@@ -74,7 +110,7 @@ export function UpdateSettingsDialog(props: {show: boolean, onHide: () => any}) 
                             <Icon name={'exclamation-triangle'}/> {state.lastError}
                         </div>}
                     </div>
-                    <Hint hint={state.enabled ? 'Asks github.com now (two requests)' :
+                    <Hint hint={state.enabled ? 'Asks github.com now (three requests)' :
                         'Switch the online check on first'}>
                         <button type={'button'} className={'btn btn-outline-secondary btn-sm'}
                             disabled={!state.enabled || state.checking} onClick={updateActions.checkNow}>
@@ -87,7 +123,7 @@ export function UpdateSettingsDialog(props: {show: boolean, onHide: () => any}) 
             </section>
             <section>
                 <h3 className={'tt-update-heading'}>Connected UD3s</h3>
-                {state.coils.length === 0 ?
+                {state.coils.length + fibernetOnly.length === 0 ?
                     <div className={'tt-muted-text'}>No coils are connected.</div> :
                     <ul className={'tt-update-coils'}>
                         {state.coils.map((coil) => <li key={coil.coil}>
@@ -104,6 +140,14 @@ export function UpdateSettingsDialog(props: {show: boolean, onHide: () => any}) 
                             </div>
                             <div>{describeHardware(coil.version)}</div>
                             {coil.uid && <div className={'tt-muted-text'}>Unique ID {coil.uid}</div>}
+                            {state.fibernets.filter((f) => f.coil === coil.coil).map((f) =>
+                                <FibernetLines key={f.key} fibernet={f}/>)}
+                        </li>)}
+                        {fibernetOnly.map((f) => <li key={'fn' + f.key}>
+                            <div className={'tt-update-coil-name'}>
+                                {f.name}<span className={'tt-muted-text'}> · UD3 not connected</span>
+                            </div>
+                            <FibernetLines fibernet={f}/>
                         </li>)}
                     </ul>}
             </section>
@@ -111,8 +155,8 @@ export function UpdateSettingsDialog(props: {show: boolean, onHide: () => any}) 
                 <h3 className={'tt-update-heading'}>Remembered choices</h3>
                 {nothingRemembered ?
                     <div className={'tt-muted-text'}>
-                        Nothing yet. Versions you ignore and UD3s you set to "Not for this UD3" in an update notice
-                        are listed here, and can be taken back.
+                        Nothing yet. Versions you ignore and UD3s or Fibernets you set to "Not for this UD3" /
+                        "Not for this Fibernet" in an update notice are listed here, and can be taken back.
                     </div> :
                     <ul className={'tt-update-remembered-list'}>
                         {state.skippedFirmware.map((version) => <Remembered
@@ -138,6 +182,24 @@ export function UpdateSettingsDialog(props: {show: boolean, onHide: () => any}) 
                             text={`${ud3.name}: was told once that its firmware has no version number`}
                             hint={`${ud3.name} is told once more`}
                             request={{kind: 'noVersion', value: ud3.key}}
+                        />)}
+                        {state.skippedFibernet.map((version) => <Remembered
+                            key={'fnv' + version}
+                            text={`Fibernet firmware ${version} is ignored on every Fibernet`}
+                            hint={`Fibernet firmware ${version} shows up in update notices again`}
+                            request={{kind: 'fibernetVersion', value: version}}
+                        />)}
+                        {state.dismissedFibernet.map((fibernet) => <Remembered
+                            key={'fn' + fibernet.key}
+                            text={`Fibernet of ${fibernet.name}: no firmware notices ("Not for this Fibernet")`}
+                            hint={`New Fibernet firmware releases are mentioned for the Fibernet of ${fibernet.name} again`}
+                            request={{kind: 'fibernet', value: fibernet.key}}
+                        />)}
+                        {state.fibernetNoVersionShown.map((fibernet) => <Remembered
+                            key={'fnnv' + fibernet.key}
+                            text={`Fibernet of ${fibernet.name}: was told once that its firmware has no version number`}
+                            hint={`The Fibernet of ${fibernet.name} is told once more`}
+                            request={{kind: 'fibernetNoVersion', value: fibernet.key}}
                         />)}
                     </ul>}
             </section>

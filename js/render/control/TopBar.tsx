@@ -288,8 +288,9 @@ export function TopBar(props: TopBarProps) {
             <Dropdown.Item
                 as={'button'}
                 onClick={() => setUpdatesOpen(true)}
-                title={'Firmware and hardware versions of the connected UD3s, the online check for new releases ' +
-                    '(on / off), and the versions and UD3s you chose to ignore'}
+                title={'Firmware and hardware versions of the connected UD3s and their Fibernets (network ' +
+                    'interfaces), the online check for new releases (on / off), and the versions and devices ' +
+                    'you chose to ignore'}
             >
                 <Icon name={'arrow-up-circle'}/> Updates and versions…
             </Dropdown.Item>

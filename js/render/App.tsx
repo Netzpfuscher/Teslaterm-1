@@ -36,6 +36,8 @@ export function App() {
     const [firmwareRequested, setFirmwareRequested] = useState(false);
     // "Try firmware recovery" of the recovery popup: the Fibernets whose UD3 didn't answer
     const [firmwareRecover, setFirmwareRecover] = useState<FibernetRecoveryTarget[]>([]);
+    // "Close session and update Fibernet" of the Fibernet firmware notice
+    const [firmwareFibernet, setFirmwareFibernet] = useState(false);
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.ttConfig, setTtConfig);
     useIPCListener(
         IPC_CONSTANTS_TO_RENDERER.uiConfig, (cfg) => {
@@ -72,16 +74,20 @@ export function App() {
                     openExtraScreen={setScreen}
                     openFirmwareNow={firmwareRequested}
                     firmwareRecover={firmwareRecover}
+                    firmwareFibernet={firmwareFibernet}
                     firmwareOpened={() => setFirmwareRequested(false)}
                 />;
             case TopScreen.control:
                 return <MainScreen
                     ttConfig={ttConfig}
-                    returnToConnect={(openFirmware?: boolean, recover?: FibernetRecoveryTarget[]) => {
+                    returnToConnect={(
+                        openFirmware?: boolean, recover?: FibernetRecoveryTarget[], fibernetRelease?: boolean,
+                    ) => {
                         processIPC.send(IPC_CONSTANTS_TO_MAIN.songSettingsCheckpoint, undefined);
                         processIPC.send(IPC_CONSTANTS_TO_MAIN.clearCoils, undefined);
                         setFirmwareRequested(openFirmware === true);
                         setFirmwareRecover(openFirmware === true && recover ? recover : []);
+                        setFirmwareFibernet(openFirmware === true && fibernetRelease === true);
                         setScreen(TopScreen.connect);
                         setCoils([]);
                     }}

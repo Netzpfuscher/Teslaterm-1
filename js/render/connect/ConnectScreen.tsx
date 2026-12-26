@@ -46,6 +46,8 @@ export interface ConnectScreenProps {
     firmwareOpened?: () => any;
     // With openFirmwareNow, from the recovery popup: the Fibernets whose UD3 didn't answer (common/FibernetTypes.ts)
     firmwareRecover?: {address: string, name?: string}[];
+    // With openFirmwareNow, from the Fibernet firmware notice: the newest Fibernet release is fetched right away
+    firmwareFibernet?: boolean;
 }
 
 function makeEntry(target: ConnectionTarget, pristine: boolean): CoilEntry {
@@ -176,10 +178,12 @@ export function ConnectScreen(props: ConnectScreenProps) {
     // Opened by "Close session and update firmware" of the update notice: the newest release is offered right away
     const [firmwareWithRelease, setFirmwareWithRelease] = useState(false);
     const [firmwareRecover, setFirmwareRecover] = useState<{address: string, name?: string}[]>([]);
+    const [firmwareWithFibernet, setFirmwareWithFibernet] = useState(false);
     useEffect(() => {
         if (props.openFirmwareNow) {
             // A recovery doesn't download by itself: the window opens with the coils set to recovery
-            setFirmwareWithRelease(!props.firmwareRecover?.length);
+            setFirmwareWithRelease(!props.firmwareRecover?.length && !props.firmwareFibernet);
+            setFirmwareWithFibernet(!!props.firmwareFibernet);
             setFirmwareRecover(props.firmwareRecover ?? []);
             setFirmwareOpen(true);
             props.firmwareOpened?.();
@@ -189,6 +193,7 @@ export function ConnectScreen(props: ConnectScreenProps) {
         setFirmwareOpen(false);
         setFirmwareRecover([]);
         setFirmwareWithRelease(false);
+        setFirmwareWithFibernet(false);
     };
     const [updatesOpen, setUpdatesOpen] = useState(false);
     const firmwareRunning = isFirmwareUpdateRunning(useFirmwareState());
@@ -426,6 +431,7 @@ export function ConnectScreen(props: ConnectScreenProps) {
                 onClose={closeFirmware}
                 offerRelease={firmwareWithRelease}
                 recover={firmwareRecover}
+                offerFibernetRelease={firmwareWithFibernet}
             />
         </PopOutWindow>}
         <main className={'tt-connect-layout'}>

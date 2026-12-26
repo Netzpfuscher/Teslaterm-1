@@ -581,6 +581,8 @@ export interface FirmwareUpdateProps {
     // Opened from the recovery popup (render/fibernet): the Fibernets whose UD3 didn't answer. Their coils start
     // selected with "Already in the bootloader" on, and the release panel is open (nothing is downloaded by itself)
     recover?: {address: string, name?: string}[];
+    // Opened from the Fibernet firmware notice: the newest Fibernet release is downloaded into its slot right away
+    offerFibernetRelease?: boolean;
 }
 
 export function FirmwareUpdate(props: FirmwareUpdateProps) {
@@ -602,6 +604,12 @@ export function FirmwareUpdate(props: FirmwareUpdateProps) {
     // Versions, the newest release and the download (main/updates/UpdateCheck.ts)
     const updates = useUpdateState();
     const [releaseOpen, setReleaseOpen] = useState(!!props.offerRelease || recovering.length > 0);
+    useEffect(() => {
+        if (props.offerFibernetRelease) {
+            updateActions.downloadFibernet();
+        }
+    }, []);
+    const fibernetDownload = updates?.fibernetDownload;
     const seenFor = (c: Candidate) => updates?.lastSeen[describeTarget(c.target)];
 
     const setup = state.phase === 'setup';
@@ -748,6 +756,27 @@ export function FirmwareUpdate(props: FirmwareUpdateProps) {
                         error={state.fileErrors.fibernet}
                         locked={!setup}
                         unused={fibernetUnused}
+                        extraAction={<>
+                            <Hint hint={'Looks up the newest release of the Fibernet firmware on github.com ' +
+                                `(${updates?.fibernetRepo ?? 'TMaxElectronics/UD3-Fibernet-Firmware'}) and downloads its ` +
+                                'image. Its size and checksum are compared with the release\'s own file list, then ' +
+                                'it is used like a file you chose yourself. Nothing is installed by this.'}>
+                                <Button variant={'outline-secondary'} size={'sm'}
+                                    disabled={!setup || fibernetDownload?.phase === 'busy'}
+                                    onClick={updateActions.downloadFibernet}>
+                                    <Icon name={'cloud-download'}/> Get latest release from GitHub
+                                </Button>
+                            </Hint>
+                            {fibernetDownload && fibernetDownload.phase !== 'idle' && fibernetDownload.text && <div
+                                className={fibernetDownload.phase === 'error' ? 'tt-fw-file-error' :
+                                    'tt-fw-release-status'}
+                                role={'status'}
+                            >
+                                <Icon name={fibernetDownload.phase === 'error' ? 'exclamation-triangle-fill' :
+                                    fibernetDownload.phase === 'done' ? 'check-circle-fill' : 'cloud-download'}/>
+                                {' '}{fibernetDownload.text}
+                            </div>}
+                        </>}
                     />
                 </div>
                 {setup && releaseOpen && updates && <ReleasePanel
