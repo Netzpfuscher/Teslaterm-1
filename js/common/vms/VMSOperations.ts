@@ -12,6 +12,7 @@ import {
     NoteOffBehavior, Program,
 } from "./VMS";
 import {INSTANT_JUMP_PERIOD_MS, isDelay, usesPeriod} from "./VMSDelays";
+import {sineSwingRuns} from "./VMSUnits";
 
 export function findBlockIndex(blocks: Block[], block: BlockId) {
     return blocks.findIndex((b) => b.uid === block);
@@ -143,7 +144,7 @@ export const DEFAULT_DELAY_MS = 100;
 /**
  * A block changed to another type, with a period that fits: a new Delay waits DEFAULT_DELAY_MS, a Jump that runs once
  * gets INSTANT_JUMP_PERIOD_MS (its period isn't used), and a block whose period wasn't a rate before (a Delay's wait, a
- * Jump's unused period) runs every MIN_PERIOD_MS.
+ * Jump's unused period) runs every STANDARD_PERIOD_MS.
  */
 export function changeBlockType(block: Block, type: ModulationType): Partial<Block> {
     if (type === block.modulation.type) {
@@ -156,15 +157,15 @@ export function changeBlockType(block: Block, type: ModulationType): Partial<Blo
     } else if (type === ModulationType.step && !block.persistent) {
         return {modulation, periodMS: INSTANT_JUMP_PERIOD_MS};
     } else if (isDelay(block) || !usesPeriod(block)) {
-        return {modulation, periodMS: MIN_PERIOD_MS};
+        return {modulation, periodMS: STANDARD_PERIOD_MS};
     }
-    return {modulation, periodMS: Math.max(MIN_PERIOD_MS, block.periodMS)};
+    return {modulation, periodMS: Math.max(STANDARD_PERIOD_MS, block.periodMS)};
 }
 
 /** Sustain on or off; a Jump's period only counts while it sustains (how often it sets its value again) */
 export function setSustain(block: Block, on: boolean): Partial<Block> {
     if (block.modulation.type === ModulationType.step) {
-        return {periodMS: on ? Math.max(MIN_PERIOD_MS, block.periodMS) : INSTANT_JUMP_PERIOD_MS, persistent: on};
+        return {periodMS: on ? Math.max(STANDARD_PERIOD_MS, block.periodMS) : INSTANT_JUMP_PERIOD_MS, persistent: on};
     }
     return {persistent: on};
 }
@@ -204,12 +205,63 @@ export function cleanVMSConfig(programs: FullVMSData) {
 
 /** Teslaterm keeps block periods at this or more (the UD3's VMS task calls VMS_run every 1 ms) */
 export const MIN_PERIOD_MS = 5;
+/** Period of new blocks that run again and again (and of the templates): the same as the minimum */
+export const STANDARD_PERIOD_MS = MIN_PERIOD_MS;
+
+/** The sine step per period that comes closest to the swing length (in ms) of `steps` at `fromMS` when run at `toMS` */
+function sineStepFor(steps: number, fromMS: number, toMS: number) {
+    const swingMS = sineSwingRuns(Math.trunc(steps)) * fromMS;
+    const guess = steps * toMS / fromMS;
+    let best = Math.max(1, Math.round(guess));
+    for (let candidate = 1; candidate <= 510; ++candidate) {
+        const error = Math.abs(sineSwingRuns(candidate) * toMS - swingMS);
+        const bestError = Math.abs(sineSwingRuns(best) * toMS - swingMS);
+        if (error < bestError || (error === bestError && Math.abs(candidate - guess) < Math.abs(best - guess))) {
+            best = candidate;
+        }
+    }
+    return best;
+}
+
+/**
+ * The block run at another period, with its rate per period recalculated so the curve stays the same (exponential:
+ * factor^(new / old period), to the UD3's 3 decimals; linear: step × new / old; sine: the step whose swing takes the
+ * same time, as far as whole periods allow). A rate taken from a variable can't be recalculated (`variable`).
+ */
+export function retimeBlock(block: Block, periodMS: number): {block: Block, variable: boolean} {
+    const ratio = periodMS / Math.max(block.periodMS, 0.001);
+    let variable = false;
+    const scale = (value: ConstantOrValue, apply: (v: number) => number): ConstantOrValue => {
+        if (value.type !== 'constant') {
+            variable = true;
+            return value;
+        }
+        return {type: 'constant', value: apply(value.value)};
+    };
+    const m = block.modulation;
+    let modulation: Modulation = m;
+    switch (m.type) {
+        case ModulationType.exp:
+        case ModulationType.exp_inverse:
+            modulation = {...m, growthFactor: scale(m.growthFactor, (g) => +Math.pow(Math.max(0, g), ratio).toFixed(3))};
+            break;
+        case ModulationType.linear:
+            modulation = {...m, slope: scale(m.slope, (s) => s * ratio)};
+            break;
+        case ModulationType.sine:
+            modulation = {...m, timeIncrement: scale(m.timeIncrement, (t) => sineStepFor(t, block.periodMS, periodMS))};
+            break;
+        case ModulationType.step:
+        case ModulationType.delay:
+            break;
+    }
+    return {block: {...block, modulation, periodMS}, variable};
+}
 
 /**
  * Blocks that run every period (not Delays and Jumps that run once: they run only once) with a period below
- * MIN_PERIOD_MS get MIN_PERIOD_MS, with their rate per period recalculated so the curve
- * stays the same (exponential: factor^(new / old period), linear: slope × new / old, sine: speed × new / old).
- * Values taken from a variable can't be recalculated. Returns a description of each changed block.
+ * MIN_PERIOD_MS get MIN_PERIOD_MS, with their rate recalculated so the curve stays the same (retimeBlock). Returns a
+ * description of each changed block.
  */
 export function enforceMinPeriod(programs: FullVMSData): string[] {
     const changes: string[] = [];
@@ -218,34 +270,10 @@ export function enforceMinPeriod(programs: FullVMSData): string[] {
             return;
         }
         const old = block.periodMS;
-        const ratio = MIN_PERIOD_MS / Math.max(old, 0.001);
-        const m = block.modulation;
-        let variable = false;
-        const scale = (value: ConstantOrValue, apply: (v: number) => number): ConstantOrValue => {
-            if (value.type !== 'constant') {
-                variable = true;
-                return value;
-            }
-            return {type: 'constant', value: apply(value.value)};
-        };
-        switch (m.type) {
-            case ModulationType.exp:
-            case ModulationType.exp_inverse:
-                m.growthFactor = scale(m.growthFactor, (g) => +Math.pow(Math.max(0, g), ratio).toFixed(3));
-                break;
-            case ModulationType.linear:
-                m.slope = scale(m.slope, (s) => s * ratio);
-                break;
-            case ModulationType.sine:
-                m.timeIncrement = scale(m.timeIncrement, (t) => Math.max(1, Math.round(t * ratio)));
-                break;
-            case ModulationType.step:
-            case ModulationType.delay:
-                break;
-        }
-        block.periodMS = MIN_PERIOD_MS;
+        const retimed = retimeBlock(block, MIN_PERIOD_MS);
+        Object.assign(block, retimed.block);
         changes.push(`"${program.name}" block #${block.uid}: ${old} ms → ${MIN_PERIOD_MS} ms` +
-            (variable ? ' (its rate comes from a variable and was not recalculated)' : ''));
+            (retimed.variable ? ' (its rate comes from a variable and was not recalculated)' : ''));
     })));
     return changes;
 }

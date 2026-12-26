@@ -63,9 +63,9 @@ const TARGETS: {[value: number]: UnitInfo} = {
     [KnownValue.portamento]: {
         ...percent('Portamento (glide)', 'Where the pitch is between the previous note and this one: 100 % = the ' +
             'previous note\'s pitch, 0 % = this note\'s pitch. A block that falls from 100 % to 0 % glides into the ' +
-            'note (e.g. Linear with a period of 10 ms and the step "from Glide speed", which follows MIDI CC 5). Only works in note ranges ' +
-            'with "Glide" ticked. Without such a block the UD3 glides by itself.'),
-        // Glide steps can be small (CC 5 = 127 with a max glide time of 2000 ms: -0.5 % per 10 ms)
+            'note (e.g. Linear with a period of 5 ms and the step "from Glide speed", which follows MIDI CC 5). ' +
+            'Only works in note ranges with "Glide" ticked. Without such a block the UD3 glides by itself.'),
+        // Glide steps can be small (CC 5 = 127 with a max glide time of 2000 ms: -0.25 % per 5 ms)
         decimals: 3,
     },
     [KnownValue.HyperVoice_Count]: {
@@ -136,12 +136,12 @@ const SOURCES: {[value: number]: SourceInfo} = {
     // Legacy value, never set by the UD3 (portamento uses the values below)
     [KnownValue.pTime]: {...ALWAYS_ZERO, name: 'Old portamento time (unused, always 0)'},
     [KnownValue.portamento]: factorSource('Glide now (%)', '100 % (the previous note\'s pitch)'),
-    // Change per 10 ms (the period of the UD3's own glide block): -10,000,000 / glide time in ms; the glide time is CC 5 × porta_max / 127 ms (porta_max: the coil's max glide time,
-    // a UD3 setting, 300 ms unless changed)
+    // Change per 5 ms (the period of the UD3's own glide block): -(1,000,000 × 5) / glide time in ms, truncated; the glide
+    // time is CC 5 × porta_max / 127 ms (porta_max: the coil's max glide time, a UD3 setting, 300 ms unless changed)
     [KnownValue.portamentoSpeed]: {
-        exampleRaw: -66225,
-        exampleText: '-66225 per 10 ms (CC 5 = 64: a 151 ms glide with the default max glide time of 300 ms)',
-        name: 'Glide speed (per 10 ms, from CC 5)',
+        exampleRaw: -33112,
+        exampleText: '-33112 per 5 ms (CC 5 = 64: a 151 ms glide with the default max glide time of 300 ms)',
+        name: 'Glide speed (per 5 ms, from CC 5)',
     },
 };
 
@@ -311,6 +311,11 @@ export function describeBlock(target: AffectedValue, modulation: Modulation, tar
  * VMS.c: the sine's counter starts a cycle at -0xff, adds timeIncrement every period and goes back to -0xff once it is
  * above 0xff, so a full cycle takes floor(510 / steps) + 1 periods
  */
+/** Periods a full sine swing takes with this step (VMS.c VMS_SIN: the count runs from -255 to 255, then wraps) */
+export function sineSwingRuns(steps: number) {
+    return Math.floor(510 / steps) + 1;
+}
+
 export function sineFrequencyText(modulation: Modulation, periodMS: number) {
     if (modulation.type !== ModulationType.sine || modulation.timeIncrement.type !== 'constant') {
         return 'a variable rate';
@@ -319,7 +324,7 @@ export function sineFrequencyText(modulation: Modulation, periodMS: number) {
     if (steps <= 0 || periodMS <= 0) {
         return '0 Hz';
     }
-    const runs = Math.floor(510 / steps) + 1;
+    const runs = sineSwingRuns(steps);
     const hz = 1000 / (runs * periodMS);
     return `${hz < 10 ? hz.toFixed(2) : hz.toFixed(1)} Hz`;
 }

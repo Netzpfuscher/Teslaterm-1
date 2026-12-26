@@ -24,7 +24,7 @@ export enum KnownValue {
     // Portamento (glide, needs a UD3 firmware that has it; older ones read 0 and ignore it as a target):
     // the glide factor, 1 = the previous note's pitch, 0 = this note's pitch (target and source)
     portamento,
-    // Source: how fast the glide factor changes per 10 ms (negative), from MIDI CC 5: -10,000,000 / glide time in ms
+    // Source: how fast the glide factor changes per 5 ms (negative), from MIDI CC 5: -5,000,000 / glide time in ms
     portamentoSpeed,
     // Source: MIDI CC 5 (portamento time), range-mapped like CC_102..119
     CC_5,

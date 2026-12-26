@@ -9,8 +9,8 @@ export const GLIDE_CC_MAX = 127;
 // The UD3 setting with the glide time at CC 5 = 127 (ms), and what Teslaterm assumes while it doesn't know it
 export const GLIDE_MAX_OPTION = 'porta_max';
 export const DEFAULT_GLIDE_MAX_MS = 300;
-// Shorter glide times are no glide: the UD3 treats them like CC 0 (at porta_max 300: CC 0..4)
-export const GLIDE_MIN_MS = 10;
+// Shorter glide times are no glide: the UD3 treats them like CC 0 (at porta_max 300: CC 0..2)
+export const GLIDE_MIN_MS = 5;
 
 /** The glide time the UD3 uses for a CC 5 value, in ms; 0 = no glide (`maxMs`: the coil's porta_max) */
 export function glideMs(cc: number, maxMs: number = DEFAULT_GLIDE_MAX_MS) {
