@@ -13,7 +13,8 @@ import {useStoredState} from "../scope/ScopeStore";
 import {sameValue, useCoilSettings, valueProblem} from "../settings/SettingsStore";
 import {SELV_LIMIT_V} from "../TopBar";
 import {
-    analyseSweep, formatDuration, formatKHz, kHzText, MessageTone, parseKHz, sweepMessage, TuneMessage,
+    analyseSweep, formatAmps, formatDuration, formatKHz, kHzText, limitPoint, MessageTone, parseKHz, sweepMessage,
+    TuneMessage,
 } from "./TuneLogic";
 import {TunePlot} from "./TunePlot";
 import {useTuneStore} from "./TuneStore";
@@ -176,6 +177,8 @@ export function TuneView(props: TuneViewProps) {
     const [written, setWritten] = useStoredState<Written | undefined>(store, 'written', undefined);
     const [flow, setFlow] = useStoredState<ArmFlow | undefined>(store, 'flow', undefined);
     const [fromAssistant, setFromAssistant] = useStoredState(store, 'fromAssistant', false);
+    // The popup "current limit reached" was closed for the sweep that ended so
+    const [limitSeen, setLimitSeen] = useStoredState(store, 'limitSeen', false);
     const [confirmDialog, ask] = useConfirm();
     const [armQuestion, setArmQuestion] = useState<(choice: ArmChoice) => void>();
     const dialogContainer = useContext(OverlayContainerContext);
@@ -257,6 +260,12 @@ export function TuneView(props: TuneViewProps) {
             return () => window.clearTimeout(timer);
         }
     }, [note]);
+    // A new sweep: its end may show the popup again
+    useEffect(() => {
+        if (running && limitSeen) {
+            setLimitSeen(false);
+        }
+    }, [running]);
     const setStartFreq = (kHz: number) => write('start_freq', kHzText(kHz), 'Start frequency', 'kHz');
 
     // ── What the picture shows ────────────────────────────────────────────────────────────────────────────────
@@ -587,8 +596,36 @@ export function TuneView(props: TuneViewProps) {
         </div>
     </div>;
 
+    const atLimit = limitPoint(sweep);
     const dialogs = <>
         {confirmDialog}
+        <Modal
+            show={atLimit !== undefined && !limitSeen}
+            onHide={() => setLimitSeen(true)}
+            centered
+            className={'tt-confirm'}
+            container={dialogContainer}
+        >
+            <Modal.Header closeButton>
+                <Modal.Title>Sweep stopped: current limit reached</Modal.Title>
+            </Modal.Header>
+            <Modal.Body>
+                <p>At <b>{atLimit && formatKHz(atLimit.kHz)}</b> the coil current reached the sweep's safety limit
+                    {atLimit && <> (<b>{formatAmps(atLimit.amps)}</b>)</>}, so the UD3 stopped the sweep there. Nothing
+                    is broken: the limit is there to protect the bridge while tuning.</p>
+                <p>The curve up to that point stays on the screen. It is incomplete, so no start frequency is
+                    recommended.</p>
+                <p className={'mb-0'}><b>What to do:</b> lower the bus voltage a bit, or shorten the pulse ("Pulse"
+                    under Sweep settings{sweep.info ? <>, now {sweep.info.pulseWidthUs}{'\u00a0'}µs</> : ''}), then
+                    start the sweep again.
+                    {isArmed(coil) && <> The coil is still armed ("Disarm all" in the top bar disarms it).</>}</p>
+            </Modal.Body>
+            <Modal.Footer>
+                <Hint hint={'Closes this message. The curve and the note above it stay.'}>
+                    <Button variant={'primary'} onClick={() => setLimitSeen(true)} autoFocus>OK</Button>
+                </Hint>
+            </Modal.Footer>
+        </Modal>
         <Modal
             show={armQuestion !== undefined}
             onHide={() => armQuestion?.('cancel')}

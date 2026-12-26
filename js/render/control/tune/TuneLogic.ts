@@ -80,10 +80,25 @@ const CAUSE_PRIMARY = 'The primary circuit is open: a loose lead, or the tank ca
 
 const NO_SIGNAL_CAUSES = [CAUSE_BUS, CAUSE_FEEDBACK, CAUSE_PULSE, CAUSE_RANGE, CAUSE_PRIMARY];
 
+/** Where a sweep that ended at its current limit got to: the last point is the one at the limit */
+export function limitPoint(state: TuneState): TunePoint | undefined {
+    return state.phase === 'failed' && !state.problem && state.reason === TuneReason.currentLimit ?
+        lastPoint(state.points) : undefined;
+}
+
 /** A sweep the UD3 ended itself after it had started */
-function endedEarly(reason: TuneReason): TuneMessage | undefined {
+function endedEarly(reason: TuneReason, state: TuneState): TuneMessage | undefined {
     const rest = ' The curve is incomplete, so no start frequency is recommended.';
     switch (reason) {
+        case TuneReason.currentLimit: {
+            const last = lastPoint(state.points);
+            return {
+                text: 'The sweep was stopped' + (last ? ` at ${formatKHz(last.kHz)}` : '') + ': the coil current ' +
+                    'reached the sweep\'s safety limit' + (last ? ` (${formatAmps(last.amps)})` : '') + '.' + rest +
+                    ' Lower the bus voltage a bit, or shorten the pulse (Pulse width below), then sweep again.',
+                tone: 'warn',
+            };
+        }
         case TuneReason.killOrFault:
             return {
                 text: 'The UD3 ended the sweep early: the kill bit was set or a fault came up while it ran (for ' +
@@ -232,7 +247,7 @@ export function sweepMessage(state: TuneState, result: SweepResult): TuneMessage
         }
         case 'failed':
             return state.problem ? problemMessage(state.problem) :
-                (state.info ? endedEarly(state.reason ?? TuneReason.other) : undefined) ??
+                (state.info ? endedEarly(state.reason ?? TuneReason.other, state) : undefined) ??
                 refusal(state.reason ?? TuneReason.other);
         case 'done':
             break;

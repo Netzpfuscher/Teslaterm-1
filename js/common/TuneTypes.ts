@@ -20,6 +20,8 @@ export enum TuneReason {
     invalidRange = 4,
     noCurrent = 5,
     other = 6,
+    // A pulse reached the sweep's own current limit (sweep version 2): ended at that point, no peaks
+    currentLimit = 7,
 }
 
 /** Why Teslaterm itself gave a sweep up */

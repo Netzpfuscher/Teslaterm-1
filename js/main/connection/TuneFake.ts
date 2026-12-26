@@ -11,7 +11,7 @@ import {receive_main} from "./telemetry";
  *
  * Choose the scenario from the developer tools of the main window (coil 0):
  *   require('electron').ipcRenderer.send('tune-fake0', 'two')
- * Scenarios: single, two, three, flat, edge, aborted, hang, silent, refused (kill bit), refused:2 … refused:6 (other
+ * Scenarios: single, two, three, flat, edge, aborted, hang, silent, limit (ends with reason 7), refused (kill bit), refused:2 … refused:6 (other
  * reasons), each optionally with a range in kHz: 'two@40-100'.
  */
 export const TUNE_FAKE = process.env.TT_TUNE_FAKE === '1';
@@ -32,6 +32,8 @@ interface Scenario {
     // Never answers at all
     silent?: boolean;
     noCurrent?: boolean;
+    // The sweep's current limit in A: the first point that reaches 95 % of it is the last one (reason 7)
+    limitAmps?: number;
 }
 
 const SCENARIOS: {[name: string]: Scenario} = {
@@ -40,6 +42,7 @@ const SCENARIOS: {[name: string]: Scenario} = {
     edge: {peaksAt: [POINTS - 1], poles: [[108, 70, 9]]},
     flat: {noCurrent: true, poles: []},
     hang: {hangAfter: 40, poles: [[61.3, 80, 2]]},
+    limit: {limitAmps: 119.3, poles: [[63.4, 300, 2.5]]},
     silent: {poles: [], silent: true},
     single: {poles: [[63.4, 85, 2.5]]},
     three: {poles: [[48, 30, 1.5], [61, 55, 2], [83, 40, 2]]},
@@ -121,6 +124,13 @@ export function playFakeSweep(coil: CoilID) {
             return;
         }
         if (index === scenario.hangAfter) {
+            return;
+        }
+        const limit10 = scenario.limitAmps === undefined ? undefined : Math.round(scenario.limitAmps * 10);
+        if (limit10 !== undefined && current(index) >= 0.95 * limit10) {
+            // As the firmware: the point at the limit is the last one, then the end without peaks
+            send(frame(TelemetryEvent.TUNE_POINT, [...u16(index), ...u16(freq(index)), ...u16(limit10)]));
+            end(TuneEndStatus.failed, TuneReason.currentLimit, []);
             return;
         }
         send(frame(TelemetryEvent.TUNE_POINT, [...u16(index), ...u16(freq(index)), ...u16(current(index))]));

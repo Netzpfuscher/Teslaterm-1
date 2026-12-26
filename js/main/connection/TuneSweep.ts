@@ -126,6 +126,7 @@ class TuneSweep {
                         ...base,
                         phase: 'failed',
                         problem: undefined,
+                        // A reason of newer firmware that this Teslaterm has no text for counts as "other"
                         reason: frame.reason in TuneReason ? frame.reason : TuneReason.other,
                     }, true);
                 }
