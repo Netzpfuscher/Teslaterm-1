@@ -2581,10 +2581,28 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
 
 .tt-set-body { padding: 4px 14px 10px 62px; }
 
+/*
+ * The settings of a section: a grid of equal columns, left-aligned. SettingsTab.tsx counts the columns from the width
+ * (--tt-set-columns, 1 to 3) and gives each group its number of rows, so the cells fill one column after the other
+ * (reading down) while the rows still line up across the columns. A column is at most 440 px wide, a single one 560.
+ */
 .tt-set-rows {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(400px, 1fr));
+    grid-auto-flow: column;
+    grid-template-columns: repeat(var(--tt-set-columns, 1), minmax(0, var(--tt-set-column-max, 560px)));
     column-gap: 28px;
+}
+/* As wide as the rows of a section's body: measured for the number of columns */
+.tt-set-width-probe { height: 0; margin: 0 15px 0 63px; }
+/* Sub-heading of settings that belong together */
+.tt-set-group + .tt-set-group { margin-top: 12px; }
+.tt-set-group-title {
+    margin: 8px 0 0 11px;
+    color: var(--tt-muted);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
 }
 
 .tt-set-row {
@@ -2669,7 +2687,8 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
     display: flex;
     flex-direction: column;
     gap: 8px;
-    max-width: 1080px;
+    /* Two columns of the settings grid below it (2 x 440 px and the gap) */
+    max-width: 908px;
     margin: 8px 0 6px;
     padding: 10px 12px 12px;
     border: 1px dashed var(--tt-border-strong);
@@ -2710,7 +2729,7 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
 
 @media (max-width: 1000px) {
     .tt-set-body { padding-left: 14px; }
-    .tt-set-rows { grid-template-columns: minmax(0, 1fr); }
+    .tt-set-width-probe { margin-left: 15px; }
     .tt-set-description { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 }
 

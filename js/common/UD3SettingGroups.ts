@@ -12,6 +12,15 @@ export interface SettingSection {
     description: string;
     names?: string[];
     prefixes?: string[];
+    // Sub-headings for sections with many settings: settings that belong together, in reading order. Settings of
+    // the section that are in no group come last (under "More")
+    groups?: SettingGroup[];
+}
+
+export interface SettingGroup {
+    title: string;
+    names?: string[];
+    prefixes?: string[];
 }
 
 export const OTHER_SECTION: SettingSection = {
@@ -26,6 +35,11 @@ export const UD3_SETTING_SECTIONS: SettingSection[] = [
         description: 'The coil\'s resonant frequency, and the frequency sweep that finds it.',
         icon: 'bullseye',
         id: 'tuning',
+        groups: [
+            {names: ['start_freq'], title: 'Resonant frequency'},
+            {names: ['tune_start', 'tune_end', 'tune_pw', 'tune_delay', 'autotune_s'], prefixes: ['tune_'],
+                title: 'Tuning sweep'},
+        ],
         names: ['start_freq', 'tune_start', 'tune_end', 'tune_pw', 'tune_delay', 'autotune_s'],
         prefixes: ['tune_'],
         title: 'Tuning',
@@ -40,6 +54,11 @@ export const UD3_SETTING_SECTIONS: SettingSection[] = [
     {
         description: 'What the coil may never exceed: ontime, pulse rate, duty cycle and primary current. Also the ' +
             'soft start of each pulse.',
+        groups: [
+            {names: ['max_tr_pw', 'max_tr_prf', 'max_tr_duty'], title: 'Pulse limits'},
+            {names: ['max_tr_current', 'min_tr_current'], title: 'Primary current'},
+            {names: ['softstart_current', 'softstart_time'], prefixes: ['softstart_'], title: 'Soft start'},
+        ],
         icon: 'shield-check',
         id: 'limits',
         names: ['max_tr_pw', 'max_tr_prf', 'max_tr_duty', 'max_tr_current', 'min_tr_current', 'softstart_current',
@@ -96,6 +115,12 @@ export const UD3_SETTING_SECTIONS: SettingSection[] = [
     },
     {
         description: 'The current transformers (CTs). They have to match your hardware, or every current limit is off.',
+        groups: [
+            {names: ['ct1_ratio', 'ct1_burden', 'prim_rms_tau'], prefixes: ['ct1_'],
+                title: 'Primary current (feedback CT)'},
+            {names: ['ct2_type', 'ct2_ratio', 'ct2_burden', 'ct2_current', 'ct2_voltage', 'ct2_offset'],
+                prefixes: ['ct2_'], title: 'Bus current'},
+        ],
         icon: 'speedometer2',
         id: 'current',
         names: ['ct1_ratio', 'ct1_burden', 'ct2_type', 'ct2_ratio', 'ct2_burden', 'ct2_current', 'ct2_voltage',
@@ -105,6 +130,13 @@ export const UD3_SETTING_SECTIONS: SettingSection[] = [
     },
     {
         description: 'Temperature limits, the fan and the temperature sensors.',
+        groups: [
+            {names: ['temp1_max', 'temp1_setpoint'], prefixes: ['temp1_'], title: 'Sensor 1 and fan'},
+            {names: ['temp2_max', 'temp2_setpoint', 'temp2_mode'], prefixes: ['temp2_'], title: 'Sensor 2'},
+            {names: ['pid_temp_mode', 'pid_temp_set', 'pid_temp_p', 'pid_temp_i'], prefixes: ['pid_temp_'],
+                title: 'Fan speed control'},
+            {names: ['ntc_b', 'ntc_r25', 'ntc_idac'], prefixes: ['ntc_'], title: 'Sensor type (NTC)'},
+        ],
         icon: 'thermometer-half',
         id: 'temperature',
         names: ['temp1_max', 'temp1_setpoint', 'temp2_max', 'temp2_setpoint', 'temp2_mode', 'pid_temp_mode',
@@ -122,6 +154,12 @@ export const UD3_SETTING_SECTIONS: SettingSection[] = [
     },
     {
         description: 'The coil\'s name, the serial port, and the watchdog that stops the coil when the connection is lost.',
+        groups: [
+            {names: ['ud_name'], title: 'Name'},
+            {names: ['watchdog', 'watchdog_timeout'], title: 'Watchdog'},
+            {names: ['baudrate', 'ivo_uart', 'min_enable'], title: 'Serial port'},
+            {names: ['eth_hw', 'ssid', 'passwd'], prefixes: ['ip_'], title: 'Network'},
+        ],
         icon: 'hdd-network',
         id: 'comms',
         names: ['ud_name', 'watchdog', 'watchdog_timeout', 'baudrate', 'ivo_uart', 'min_enable', 'eth_hw', 'ssid',
@@ -506,8 +544,29 @@ export function settingSection(name: string): SettingSection {
         OTHER_SECTION;
 }
 
+/**
+ * The settings of a section (already in the section's order) under its sub-headings. A section without groups, or
+ * with settings in only one of them, is one run without a heading (title undefined).
+ */
+export function groupSettings<T extends {name: string}>(section: SettingSection, settings: T[]):
+    Array<{title: string | undefined, settings: T[]}> {
+    if (!section.groups) {
+        return [{settings, title: undefined}];
+    }
+    const groupOf = (name: string) => section.groups.find((group) => group.names?.includes(name)) ??
+        section.groups.find((group) => group.prefixes?.some((prefix) => name.startsWith(prefix)));
+    const result = section.groups.map((group) => ({
+        settings: settings.filter((s) => groupOf(s.name) === group)
+            .sort((a, b) => compareSettingNames(group, a.name, b.name)),
+        title: group.title,
+    }));
+    result.push({settings: settings.filter((s) => groupOf(s.name) === undefined), title: 'More'});
+    const filled = result.filter((group) => group.settings.length > 0);
+    return filled.length > 1 ? filled : [{settings, title: undefined}];
+}
+
 /** Order inside a section: as listed in the section, then alphabetical (ignoring case) */
-export function compareSettingNames(section: SettingSection, a: string, b: string) {
+export function compareSettingNames(section: {names?: string[]}, a: string, b: string) {
     const indexA = section.names?.indexOf(a) ?? -1;
     const indexB = section.names?.indexOf(b) ?? -1;
     if (indexA >= 0 || indexB >= 0) {

@@ -2,7 +2,8 @@ import React, {useEffect, useRef, useState} from "react";
 import {Dropdown} from "react-bootstrap";
 import {UD3ConfigType} from "../../../common/IPCConstantsToRenderer";
 import {
-    ALL_SETTING_SECTIONS, compareSettingNames, SettingInfo, SettingSection, settingSection, UD3_SETTING_LABELS,
+    ALL_SETTING_SECTIONS, compareSettingNames, groupSettings, SettingInfo, SettingSection, settingSection,
+    UD3_SETTING_LABELS,
 } from "../../../common/UD3SettingGroups";
 import {downloadJSON, uploadFile} from "../../FileHelper";
 import {TTDropdown} from "../../TTDropdown";
@@ -36,6 +37,19 @@ const VISUAL_EDITORS: {[sectionId: string]: (props: EditorProps) => React.JSX.El
 
 // Below this height of the scrolling area the toolbar is not kept in view
 const SHORT_HEIGHT = 380;
+
+/*
+ * The settings of a section are a grid of equal columns; how many follows the width there is for them (styles:
+ * .tt-set-rows). A column is at most 440 px wide, so a setting's name and its value stay close together, and there
+ * are never more than three, so a section can be taken in at a glance. The visual editors are as wide as two columns.
+ */
+const COLUMN_GAP = 28;
+const TWO_COLUMNS_FROM = 2 * 360 + COLUMN_GAP;
+const THREE_COLUMNS_FROM = 3 * 380 + 2 * COLUMN_GAP;
+
+function columnsFor(width: number) {
+    return width >= THREE_COLUMNS_FROM ? 3 : width >= TWO_COLUMNS_FROM ? 2 : 1;
+}
 
 interface SectionContent {
     section: SettingSection;
@@ -208,6 +222,8 @@ function Section(props: {
     store: SettingsStore,
     editor?: React.ReactNode,
     idPrefix: string,
+    // Columns of the grid of settings (follows the width of the tab)
+    columns: number,
 }) {
     const {content, state, store} = props;
     const {section} = content;
@@ -230,17 +246,25 @@ function Section(props: {
         </h3>
         {props.open && <div className={'tt-set-body'}>
             {props.editor}
-            <div className={'tt-set-rows'}>
-                {props.showBoardRevision && content.boardRevision !== undefined &&
-                    <BoardRevisionRow revision={content.boardRevision} state={state}/>}
-                {props.shown.map((option) => <SettingRow
-                    key={option.name}
-                    option={option}
-                    store={store}
-                    value={state.edits[option.name] ?? option.current}
-                    idPrefix={props.idPrefix}
-                />)}
-            </div>
+            {groupSettings(section, props.shown).map((group, i) => {
+                const revision = i === 0 && props.showBoardRevision && content.boardRevision !== undefined;
+                const cells = group.settings.length + (revision ? 1 : 0);
+                // The cells fill the columns one after the other (reading down), in rows that line up across
+                return <div className={'tt-set-group'} key={group.title ?? ''}>
+                    {group.title && <h4 className={'tt-set-group-title'}>{group.title}</h4>}
+                    <div className={'tt-set-rows'}
+                        style={{gridTemplateRows: `repeat(${Math.ceil(cells / props.columns)}, auto)`}}>
+                        {revision && <BoardRevisionRow revision={content.boardRevision} state={state}/>}
+                        {group.settings.map((option) => <SettingRow
+                            key={option.name}
+                            option={option}
+                            store={store}
+                            value={state.edits[option.name] ?? option.current}
+                            idPrefix={props.idPrefix}
+                        />)}
+                    </div>
+                </div>;
+            })}
         </div>}
     </section>;
 }
@@ -274,6 +298,7 @@ export function SettingsTab(props: SettingsTabProps) {
     const root = useRef<HTMLDivElement>(null);
     const toolbar = useRef<HTMLDivElement>(null);
     const loaded = state.options !== undefined && connected;
+    const [columns, setColumns] = useState(1);
     useEffect(() => {
         if (!toolbar.current) {
             return;
@@ -285,6 +310,14 @@ export function SettingsTab(props: SettingsTabProps) {
             const short = scroller !== null && scroller.clientHeight < SHORT_HEIGHT;
             root.current?.classList.toggle('tt-set-short', short);
             root.current?.style.setProperty('--tt-set-toolbar-height', short ? '0px' : `${toolbar.current.offsetHeight}px`);
+            // The width the rows of a section get: the tab without the padding of a section's body
+            const probe = root.current?.querySelector('.tt-set-width-probe');
+            if (probe) {
+                const count = columnsFor(probe.clientWidth);
+                setColumns(count);
+                root.current.style.setProperty('--tt-set-columns', String(count));
+                root.current.style.setProperty('--tt-set-column-max', count > 1 ? '440px' : '560px');
+            }
         };
         const observer = new ResizeObserver(measure);
         observer.observe(toolbar.current);
@@ -419,6 +452,7 @@ export function SettingsTab(props: SettingsTabProps) {
             </TTDropdown>
         </div>
         <div className={'tt-set-list'}>
+            <div className={'tt-set-width-probe'}/>
             {importNote && <div className={'tt-set-note'} role={'status'}>
                 <Icon name={'info-circle'}/> <span>{importNote}</span>
                 <button type={'button'} className={'tt-icon-btn'} aria-label={'Close'}
@@ -438,6 +472,7 @@ export function SettingsTab(props: SettingsTabProps) {
                     state={state}
                     store={store}
                     idPrefix={`tt-set-${coil.id}-`}
+                    columns={columns}
                     editor={visual && !needle && Editor ? <Editor {...editorProps}/> : undefined}
                 />;
             })}
