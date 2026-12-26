@@ -168,6 +168,9 @@ int32_t tsk_analog_bus_i_avg_dA(void) {
 }
 
 /* The simulator's command line options (simulator/sim_config.c isn't compiled in), read by sim_hw.c's EEPROM
- * functions: all zero = no --config file, the EEPROM behaves as without options. */
+ * functions: all zero = no --config file, the EEPROM behaves as without options. Only UD3 trees that have
+ * sim_config.h use them. */
+#if __has_include("sim_config.h")
 #include "sim_config.h"
 sim_options_t sim_options;
+#endif
