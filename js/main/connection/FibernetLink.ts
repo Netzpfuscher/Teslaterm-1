@@ -29,6 +29,8 @@ const MAX_MISSED = 3;
 const BACKLOG_CHARS = 16_000;
 // MIN payloads are at most 255 bytes
 const MAX_KEYS_PER_FRAME = 200;
+// VT100 "reset to initial state" (ESC c): Fibernet's terminal answers with its start screen
+const TERMINAL_RESET = Buffer.from('\x1bc', 'latin1');
 
 interface Link {
     coil: CoilID;
@@ -246,6 +248,10 @@ export function registerFibernetIPC(ipc: MainIPC) {
         const link = links.get(coil);
         if (link?.backlog) {
             ipc.send(IPC_CONSTANTS_TO_RENDERER.fibernetTerminal, {coil, text: link.backlog});
+        } else if (link?.sendKeys && link.info?.fiberTerm) {
+            // Nothing printed yet: ask the terminal for its start screen (banner and prompt), which also shows that
+            // Fibernet is there and listening. TTerm prints it on the VT100 reset sequence
+            link.sendKeys(TERMINAL_RESET);
         }
     });
 }
