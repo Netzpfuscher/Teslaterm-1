@@ -17,8 +17,17 @@ import {Terminal} from "./Terminal";
 import {getTuneStore} from "./tune/TuneStore";
 import {TuneView} from "./tune/TuneView";
 import {CoilVersionHint} from "../updates/UpdateNotices";
+import {onFibernetTabRequest, useFibernetState} from "../fibernet/FibernetStore";
 
-type SubTab = 'scope' | 'tune' | 'console' | 'settings' | 'signals' | 'qcw';
+type SubTab = 'scope' | 'tune' | 'console' | 'fibernet' | 'settings' | 'signals' | 'qcw';
+
+// What the Fibernet tab says about the UD3 behind the Fibernet, if that is not "fine"
+const FIBERNET_UD3_NOTES: {[state: string]: string} = {
+    bootloader: 'Fibernet says the UD3 behind it runs only its bootloader (no firmware).',
+    lost: 'Fibernet says the UD3 behind it stopped answering.',
+    noid: 'Fibernet says the UD3 behind it has not answered since it was switched on.',
+    waiting: 'Fibernet has just started and is still waiting for the UD3 behind it.',
+};
 
 export interface CoilPanelProps {
     model: ScreenModel;
@@ -36,7 +45,13 @@ export function CoilPanel(props: CoilPanelProps) {
     const {coil, model} = props;
     const [chosenSub, setSub] = useState<SubTab>('scope');
     // Settings can't be changed during a show (tuning changes them)
-    const sub: SubTab = (chosenSub === 'settings' || chosenSub === 'tune') && model.showMode ? 'scope' : chosenSub;
+    // Fibernet (the network interface) of this coil, if it has its own terminal (newer Fibernet firmware)
+    const fibernet = useFibernetState(coil.id);
+    const hasFibernetTab = !!fibernet?.fiberTerm;
+    const sub: SubTab = ((chosenSub === 'settings' || chosenSub === 'tune') && model.showMode) ||
+        (chosenSub === 'fibernet' && !hasFibernetTab) ? 'scope' : chosenSub;
+    // "Open Fibernet terminal" of the recovery popup and the notice
+    useEffect(() => onFibernetTabRequest(coil.id, () => setSub('fibernet')), [coil.id]);
     // The setup assistant's "Measure…" opens the Tune tab
     useEffect(() => getTuneStore(coil.id).onShowRequest(() => setSub('tune')), [coil.id]);
     // The settings and their unsent changes live outside this component (settings/SettingsStore.ts), so they stay
@@ -61,6 +76,16 @@ export function CoilPanel(props: CoilPanelProps) {
         <div className={'tt-note'}>
             Type UD3 commands here ("help" lists them). ↑ / ↓ go through earlier commands, Tab completes a command or
             parameter name; both are handled by the UD3 itself.
+        </div>
+    </div>;
+    const fibernetTerminal = hasFibernetTab && <div className={'tt-console-wrap'}>
+        <Terminal coil={coil.id} fibernet disabled={!fibernet.open || model.showMode}/>
+        <div className={'tt-note'}>
+            This is the terminal of the Fibernet, the coil's network interface at {fibernet.address}, not of the UD3.
+            It works even when the UD3 does not answer. Type "help" for its commands.
+            {fibernet.ud3State && FIBERNET_UD3_NOTES[fibernet.ud3State] && <> {FIBERNET_UD3_NOTES[fibernet.ud3State]}</>}
+            {!fibernet.open && ' The connection is closed: reconnect the coil to type here.'}
+            {fibernet.open && model.showMode && ' Typing is switched off in Show mode.'}
         </div>
     </div>;
     const tune = <TuneView
@@ -153,6 +178,10 @@ export function CoilPanel(props: CoilPanelProps) {
                 {subTab('tune', 'soundwave', 'Tune')}
             </Hint>}
             {subTab('console', 'terminal', 'Console')}
+            {hasFibernetTab && <Hint hint={'Terminal of the Fibernet, the network interface between this computer ' +
+                'and the UD3. It answers even when the UD3 does not; the Console tab is the UD3\'s own terminal.'}>
+                {subTab('fibernet', 'hdd-network', 'Fibernet')}
+            </Hint>}
             {!model.showMode && <Hint hint={unsentSettings > 0 ?
                 `All settings of this UD3. ${unsentSettings} change${unsentSettings === 1 ? ' was' : 's were'} ` +
                     'made there but not sent to the UD3 yet.' :
@@ -189,6 +218,9 @@ export function CoilPanel(props: CoilPanelProps) {
                     <PoppedOutNote what={'The console'} bringBack={() => setConsoleOut(false)}/> :
                     terminal}
             </div>
+            {hasFibernetTab && <div className={'tt-coil-console'} hidden={sub !== 'fibernet'}>
+                {fibernetTerminal}
+            </div>}
             {sub === 'tune' && <div className={'tt-coil-scope'}>
                 {tuneOut ? <PoppedOutNote what={'The Tune view'} bringBack={() => setTuneOut(false)}/> : tune}
             </div>}

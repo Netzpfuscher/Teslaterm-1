@@ -621,17 +621,6 @@ body {
     white-space: nowrap;
 }
 
-.tt-soon {
-    margin-left: 6px;
-    padding: 1px 7px;
-    border-radius: 999px;
-    color: var(--tt-muted);
-    background: var(--tt-surface-2);
-    border: 1px solid var(--tt-border);
-    font-size: 10.5px;
-    font-weight: 600;
-}
-
 .tt-shortcut {
     margin-left: auto;
     padding-left: 12px;
@@ -936,6 +925,37 @@ body {
 
 .tt-field-wide {
     grid-column: 1 / -1;
+}
+
+/* Simulated Coil: the simulator Teslaterm builds itself (state, source folder, build buttons) */
+.tt-sim-build {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--tt-border);
+    border-radius: var(--tt-radius-sm);
+    background: var(--tt-surface-2);
+    font-size: 12.5px;
+}
+
+.tt-sim-build-status { color: var(--tt-text); }
+.tt-sim-build-problem { color: var(--tt-warn-text); }
+
+.tt-sim-build-error {
+    color: var(--tt-fault-text);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.tt-sim-build .tt-field-note { margin-top: 0; overflow-wrap: anywhere; }
+.tt-sim-build-path { font-family: var(--tt-font-mono); }
+
+.tt-sim-build-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
 }
 
 /* Explanation under a field (what the chosen option does) */

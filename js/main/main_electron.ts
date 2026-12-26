@@ -153,7 +153,7 @@ app.on('will-quit', (event: {preventDefault: () => void}) => {
 app.on('will-quit', saveUIConfigNow);
 app.on('will-quit', releaseMediaKeys);
 
-// Simulated coils (connection types "Simulated UD3"): their simulators end with Teslaterm
+// Simulated coils (connection "Simulated Coil"): their simulators end with Teslaterm
 app.on('quit', () => {
     const simulator = require("./connection/simulator/Simulator") as typeof import("./connection/simulator/Simulator");
     simulator.stopAllSimulators(true);

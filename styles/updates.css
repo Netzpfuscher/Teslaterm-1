@@ -279,3 +279,46 @@
     color: var(--tt-muted);
     font-size: 12px;
 }
+
+/* ---- Fibernet: recovery popup and the recovery note of the firmware update window (render/fibernet/) ---- */
+.tt-fibernet-recovery .modal-title {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+
+.tt-fibernet-recovery .modal-title .bi {
+    color: var(--tt-warn);
+}
+
+.tt-fibernet-recovery .modal-body p:last-child {
+    margin-bottom: 0;
+}
+
+.tt-fibernet-list {
+    margin: 0 0 12px;
+    padding-left: 18px;
+}
+
+.tt-fibernet-list li + li {
+    margin-top: 6px;
+}
+
+.tt-fw-recovery-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    margin-bottom: 10px;
+    padding: 9px 12px;
+    border: 1px solid var(--tt-accent);
+    border-radius: var(--tt-radius);
+    background: var(--tt-accent-soft);
+    color: var(--tt-text);
+    font-size: 13px;
+    line-height: 1.45;
+}
+
+.tt-fw-recovery-note .bi {
+    margin-top: 2px;
+    color: var(--tt-accent-text);
+}

@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import {CoilID} from "../common/constants";
 import {IPC_CONSTANTS_TO_MAIN} from "../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER} from "../common/IPCConstantsToRenderer";
+import {FibernetRecoveryTarget} from "../common/FibernetTypes";
 import {TTConfig} from "../common/TTConfig";
 import {ColorPalette, SyncedUIConfig} from "../common/UIConfig";
 import {ConnectScreen} from "./connect/ConnectScreen";
@@ -33,6 +34,8 @@ export function App() {
     const [multicoil, setMulticoil] = useState(false);
     // "Close session and update firmware" of the update notice: the connect screen opens the firmware update window
     const [firmwareRequested, setFirmwareRequested] = useState(false);
+    // "Try firmware recovery" of the recovery popup: the Fibernets whose UD3 didn't answer
+    const [firmwareRecover, setFirmwareRecover] = useState<FibernetRecoveryTarget[]>([]);
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.ttConfig, setTtConfig);
     useIPCListener(
         IPC_CONSTANTS_TO_RENDERER.uiConfig, (cfg) => {
@@ -68,15 +71,17 @@ export function App() {
                     setDarkMode={setDarkMode}
                     openExtraScreen={setScreen}
                     openFirmwareNow={firmwareRequested}
+                    firmwareRecover={firmwareRecover}
                     firmwareOpened={() => setFirmwareRequested(false)}
                 />;
             case TopScreen.control:
                 return <MainScreen
                     ttConfig={ttConfig}
-                    returnToConnect={(openFirmware?: boolean) => {
+                    returnToConnect={(openFirmware?: boolean, recover?: FibernetRecoveryTarget[]) => {
                         processIPC.send(IPC_CONSTANTS_TO_MAIN.songSettingsCheckpoint, undefined);
                         processIPC.send(IPC_CONSTANTS_TO_MAIN.clearCoils, undefined);
                         setFirmwareRequested(openFirmware === true);
+                        setFirmwareRecover(openFirmware === true && recover ? recover : []);
                         setScreen(TopScreen.connect);
                         setCoils([]);
                     }}

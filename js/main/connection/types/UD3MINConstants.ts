@@ -11,6 +11,8 @@ export enum UD3MinIDs {
     QCW_RAMP = 22,
     // TODO handle in flight recording
     EVENT = 40,
+    // Fibernet's own terminal, as plain (non-transport) frames: keys to it, its output back. Never reaches the UD3
+    DEBUG = 42,
     VMS = 43,
     SIGNALS = 45,
     TELEMETRY = 46,

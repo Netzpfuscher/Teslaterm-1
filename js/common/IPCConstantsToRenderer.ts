@@ -5,6 +5,7 @@ import {InitialFRState, ParsedEvent, StoredScopeSnapshot} from "./FlightRecorder
 import {MediaFileType, PlayerActivity} from './MediaTypes';
 import {AllFaders, EndOfSongMode, MixerLayer, MixerSnapshot} from "./MixerTypes";
 import {PreviewSyncState, TwinMessage} from "./PreviewTypes";
+import {SimBuildState} from "./SimProgram";
 import {SongTimeline} from "./SongTimeline";
 import {TTConfig} from "./TTConfig";
 import {MediaKeyMode, SyncedUIConfig} from "./UIConfig";
@@ -16,6 +17,7 @@ import {StereoSettings} from "./Stereo";
 import {LevelMeterState, SurfaceAction} from "./SurfaceTypes";
 import {FirmwareUpdateState} from "./FirmwareUpdateTypes";
 import {UpdateState} from "./UpdateTypes";
+import {FibernetCoilState, FibernetTerminalData, FibernetUD3State} from "./FibernetTypes";
 
 // The type parameter is purely a compile-time safeguard to make sure both sides agree on what data should be sent over
 // this channel
@@ -57,6 +59,8 @@ export const IPC_CONSTANTS_TO_RENDERER = {
         simProgramChosen: makeKey<{requestId: string, path: string}>('sim-program-chosen'),
         // The simulator program chosen last: new simulated coils start with it
         setLastSimProgram: makeKey<string>('suggest-sim-program'),
+        // Teslaterm's own simulator: source folder, whether it is built, build progress and failure
+        simBuildState: makeKey<SimBuildState>('sim-build-state'),
         // Opening the coils failed before the first one was set up (the connect screen stays): why
         connectFailed: makeKey<string>('connect-failed'),
     },
@@ -79,6 +83,10 @@ export const IPC_CONSTANTS_TO_RENDERER = {
     firmwareState: makeKey<FirmwareUpdateState>('firmware-state'),
     // Versions of the UD3s and of Teslaterm, available releases, the update notices (common/UpdateTypes.ts)
     updateState: makeKey<UpdateState>('update-state'),
+    // Coils connected through a Fibernet that says what it can do (common/FibernetTypes.ts)
+    fibernetState: makeKey<FibernetCoilState[]>('fibernet-state'),
+    // Output of a Fibernet's own terminal
+    fibernetTerminal: makeKey<FibernetTerminalData>('fibernet-terminal'),
     signals: {
         // Live signal metadata and values for an open signal-state view
         state: makeKey<SignalStatePayload>('signals-state'),
@@ -309,6 +317,9 @@ export interface IUDPConnectionSuggestion {
     localAddress?: string;
     // The UD3 answered, but its address is not in that card's network: connecting will likely fail
     otherSubnet?: boolean;
+    // Newer Fibernet firmware: it has its own terminal over the network, and what it knows about the UD3 behind it
+    fiberTerm?: boolean;
+    ud3State?: FibernetUD3State;
 }
 
 export enum ConnectionStatus {

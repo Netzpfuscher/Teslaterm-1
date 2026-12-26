@@ -107,6 +107,8 @@ export abstract class MinConnection extends BootloadableConnection {
     // TODO not really right point for this...
     private qcwRamp: number[] = [];
 
+    // The MIN transport sends nothing while this is set (see waitForDevice)
+    protected transportHeld = false;
     private handshakeEstablished = false;
     private handshakeInProgress = false;
     private handshakePromise: Promise<void> | undefined;
@@ -158,6 +160,10 @@ export abstract class MinConnection extends BootloadableConnection {
             }
         });
         await this.init_min_wrapper();
+        if (await this.waitForDevice()) {
+            // Waited: the transport starts with fresh timers
+            await this.init_min_wrapper();
+        }
         connectStep(this.getCoil(), 'handshake');
         await this.tryHandshake();
         connectStep(this.getCoil(), 'terminal');
@@ -166,6 +172,39 @@ export abstract class MinConnection extends BootloadableConnection {
         }
         connectStep(this.getCoil(), 'info');
         await this.repeatedlySendFrame(UD3MinIDs.EVENT, [EVENT_GET_INFO]);
+    }
+
+    /**
+     * Called while connecting, before the first frame is sent to the UD3. A connection that knows the UD3 can't
+     * answer yet waits here (with transportHeld set while it waits) and returns true once it can.
+     */
+    protected async waitForDevice(): Promise<boolean> {
+        return false;
+    }
+
+    /**
+     * A plain (non-transport) frame arrived. True: it was meant for this connection and not for the UD3's MIN
+     * transport, which then doesn't see it at all.
+     */
+    protected handlePlainFrame(id: number, data: number[]): boolean {
+        return false;
+    }
+
+    /**
+     * The device was silent while connecting and answers now: what was sent into the silence is sent again (see
+     * MINTransceiver.restartSession; the connect steps repeat their frames when they are rejected).
+     */
+    protected restartTransport() {
+        this.min_wrapper?.restartSession();
+    }
+
+    /** Sends a plain (non-transport) frame at once; the MIN transport to the UD3 isn't touched. False if not open */
+    protected sendPlainFrame(id: number, payload: number[] | Buffer): boolean {
+        if (!this.min_wrapper || this.isBootloading()) {
+            return false;
+        }
+        this.min_wrapper.sendPlainFrame(id, payload);
+        return true;
     }
 
     public async requestInfo() {
@@ -549,7 +588,7 @@ export abstract class MinConnection extends BootloadableConnection {
     }
 
     public tick() {
-        if (this.min_wrapper) {
+        if (this.min_wrapper && !this.transportHeld) {
             const maxPerFrame = 200;
 
             this.sidConnection.tick();
@@ -922,6 +961,8 @@ export abstract class MinConnection extends BootloadableConnection {
                 console.warn("Unexpected MIN message at " + id + ": " + data);
             }
         };
-        this.min_wrapper = new MINTransceiver(() => this.toUD3Time(microtime.now()), sender, handler);
+        this.min_wrapper = new MINTransceiver(
+            () => this.toUD3Time(microtime.now()), sender, handler, (id, data) => this.handlePlainFrame(id, data),
+        );
     }
 }

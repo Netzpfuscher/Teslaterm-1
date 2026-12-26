@@ -26,6 +26,7 @@ import {IConnectionState} from "./state/IConnectionState";
 import {Idle} from "./state/Idle";
 import {resetAllAlarms} from "./telemetry/Alarms";
 import {connectStep} from "./ConnectSteps";
+import {clearFibernetLinks} from "./FibernetLink";
 import {stopAllSimulators} from "./simulator/Simulator";
 import {sendStereoToUD3} from "./StereoSync";
 import {requestConfig} from "./telemetry/TelemetryFrame";
@@ -74,6 +75,7 @@ export function findCoilByName(name: string): CoilID | undefined {
 }
 
 export function clearCoils() {
+    clearFibernetLinks();
     connectionState.clear();
     ipcs.clearCoils();
     if (extraConnections) {

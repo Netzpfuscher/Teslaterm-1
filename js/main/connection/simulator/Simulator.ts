@@ -3,14 +3,18 @@ import {app} from "electron";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import {fixSimOptions} from "../../../common/ConnectionConfig";
 import {CoilID, UD3ConnectionType} from "../../../common/constants";
 import {SimConnectionOptions} from "../../../common/SingleConnectionOptions";
 import {locateSimProgram} from "../../../common/SimProgram";
+import {ToastSeverity} from "../../../common/IPCConstantsToRenderer";
+import {ipcs} from "../../ipc/IPCProvider";
 import {getCoilCache, setLastSimProgram} from "../../UIConfigHandler";
+import {autoSimProgram, ensureAutoSimulator} from "./SimBuild";
 
 /*
- * UD3 simulators started for the connection types "Simulated UD3" and "Simulated UD3 with Fibernet": the UD3 firmware
- * built for the PC (UD3/simulator). It is POSIX only, so on Windows it runs in WSL. Each coil gets its own simulator
+ * UD3 simulators started for the connection "Simulated Coil" (with or without a simulated Fibernet): the UD3 firmware
+ * built for the PC (UD3/simulator; Teslaterm builds it itself if the coil doesn't name a program, see SimBuild.ts). It is POSIX only, so on Windows it runs in WSL. Each coil gets its own simulator
  * in a fresh working folder (its EEPROM files), on a UDP port the system picks (the simulator prints
  * "UD3SIM_PORT=<n>"); Teslaterm then connects to it like to a network UD3. A simulator keeps running while its coil
  * reconnects and is stopped when the coils are closed (back to the connect screen) or Teslaterm quits.
@@ -80,8 +84,8 @@ class SimulatorProcess {
                     this.linuxPID = Number.parseInt(value, 10);
                 } else if (name === 'UD3SIM_MISSING') {
                     clearTimeout(timeout);
-                    reject(new Error(`The simulator program ${value} was not found. Build it (UD3 firmware source, ` +
-                        `folder "simulator", command make) and choose it in the coil's settings.`));
+                    reject(new Error(`The simulator program ${value} was not found. Choose another one in the ` +
+                        `coil's settings, or switch "Simulator" there to "Built by Teslaterm".`));
                 } else if (name === 'UD3SIM_PORT' && address) {
                     clearTimeout(timeout);
                     resolve({address, port: Number.parseInt(value, 10)});
@@ -204,7 +208,10 @@ function start(key: string, options: SimConnectionOptions, fibernet: boolean): S
             args.push('--config-readonly');
         }
     }
-    const location = locateSimProgram(options.program, process.platform === 'win32', options.wslDistro);
+    // Teslaterm's own build is in WSL's default distribution
+    const location = options.ownProgram ?
+        locateSimProgram(options.program, process.platform === 'win32', options.wslDistro) :
+        locateSimProgram(autoSimProgram(), process.platform === 'win32');
     const program = location.path;
     if (location.wsl) {
         return new SimulatorProcess(key, 'wsl.exe', [
@@ -224,18 +231,37 @@ function start(key: string, options: SimConnectionOptions, fibernet: boolean): S
  * Throws (with a message for the user) if it can't be started.
  */
 export async function ensureSimulator(
-    coil: CoilID, type: UD3ConnectionType.sim_min | UD3ConnectionType.sim_fibernet, options: SimConnectionOptions,
+    coil: CoilID, type: UD3ConnectionType.sim_min | UD3ConnectionType.sim_fibernet, savedOptions: SimConnectionOptions,
 ): Promise<SimulatorAddress> {
+    // Options saved by an older Teslaterm name their program and keep it
+    const options = fixSimOptions(savedOptions);
     const key = JSON.stringify([type, options]);
     let simulator = simulators.get(coil);
     if (!simulator || !simulator.running || simulator.key !== key) {
         simulator?.stop();
+        if (!options.ownProgram) {
+            // First use: build it. Several coils connecting at once wait for the same build
+            // (said again with every step: the first one can come before the coil's screen is there)
+            const built = await ensureAutoSimulator((progress) => ipcs.coilMisc(coil).openToast(
+                'Simulated Coil',
+                'Building the UD3 simulator from the firmware source (only needed the first time; the coil ' +
+                `connects when it is done). ${progress}`,
+                ToastSeverity.info, 'sim-build',
+            ));
+            if (built) {
+                ipcs.coilMisc(coil).openToast(
+                    'Simulated Coil', 'The UD3 simulator is built. Connecting…', ToastSeverity.info, 'sim-build',
+                );
+            }
+        }
         simulator = start(key, options, type === UD3ConnectionType.sim_fibernet);
         simulators.set(coil, simulator);
     }
     const address = await simulator.ready;
-    // New simulated coils start with a program that works
-    setLastSimProgram(options.program.trim());
+    if (options.ownProgram) {
+        // The next coil with a program of the user's own starts with one that works
+        setLastSimProgram(options.program.trim());
+    }
     return address;
 }
 

@@ -92,6 +92,19 @@ function isNetwork(target: ConnectionTarget) {
     return target.type === UD3ConnectionType.udp_min;
 }
 
+/** Is this the network coil behind the Fibernet at this address (or with this name, for coils connected by name)? */
+function isRecoveryTarget(target: ConnectionTarget, recover: {address: string, name?: string}[]) {
+    if (!isNetwork(target)) {
+        return false;
+    }
+    const udp = target.udpOptions;
+    const typed = udp.remoteIP.trim();
+    return recover.some((fibernet) => udp.useDesc ?
+        !!fibernet.name && udp.remoteDesc.trim() === fibernet.name :
+        // The address field may hold "name (address)"
+        typed === fibernet.address || typed.endsWith(`(${fibernet.address})`));
+}
+
 function formatSize(bytes: number) {
     return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} kB`;
 }
@@ -565,6 +578,9 @@ export interface FirmwareUpdateProps {
     onClose?: () => any;
     // Opened from the update notice: the newest release from GitHub is offered right away
     offerRelease?: boolean;
+    // Opened from the recovery popup (render/fibernet): the Fibernets whose UD3 didn't answer. Their coils start
+    // selected with "Already in the bootloader" on, and the release panel is open (nothing is downloaded by itself)
+    recover?: {address: string, name?: string}[];
 }
 
 export function FirmwareUpdate(props: FirmwareUpdateProps) {
@@ -573,16 +589,19 @@ export function FirmwareUpdate(props: FirmwareUpdateProps) {
         () => collectCandidates(props.listTargets, props.favourites),
         [props.listTargets, props.favourites],
     );
+    const recovering = (props.recover ?? []).length > 0 ?
+        candidates.filter((c) => isRecoveryTarget(c.target, props.recover)) : [];
     const [selected, setSelected] = useState<Set<string>>(
-        () => new Set(candidates.filter((c) => c.fromList).map((c) => c.key)),
+        // A recovery is for the silent UD3s only; the others can be added by hand
+        () => new Set((recovering.length > 0 ? recovering : candidates.filter((c) => c.fromList)).map((c) => c.key)),
     );
-    const [inBootloader, setInBootloader] = useState<Set<string>>(new Set());
+    const [inBootloader, setInBootloader] = useState<Set<string>>(() => new Set(recovering.map((c) => c.key)));
     const [installUD3, setInstallUD3] = useState(true);
     const [installFibernet, setInstallFibernet] = useState(true);
     const [confirming, setConfirming] = useState(false);
     // Versions, the newest release and the download (main/updates/UpdateCheck.ts)
     const updates = useUpdateState();
-    const [releaseOpen, setReleaseOpen] = useState(!!props.offerRelease);
+    const [releaseOpen, setReleaseOpen] = useState(!!props.offerRelease || recovering.length > 0);
     const seenFor = (c: Candidate) => updates?.lastSeen[describeTarget(c.target)];
 
     const setup = state.phase === 'setup';
@@ -755,6 +774,15 @@ export function FirmwareUpdate(props: FirmwareUpdateProps) {
                         From the connect list and your favourites · {chosen.length} selected
                     </span>}
                 </h2>
+                {setup && recovering.length > 0 && <div className={'tt-fw-recovery-note'}>
+                    <Icon name={'life-preserver'}/>
+                    <span>
+                        Firmware recovery for <strong>{recovering.map((c) => c.name).join(', ')}</strong>: the UD3 did
+                        not answer, so "Already in the bootloader" is switched on. Teslaterm then only talks to the
+                        Fibernet (network interface), which writes the firmware to the UD3 again. Choose a firmware
+                        file above, or get the latest release from GitHub, then start the update.
+                    </span>
+                </div>}
                 {setup ? candidates.length === 0 ?
                     <div className={'tt-empty tt-empty-small'}>
                         <div className={'tt-empty-title'}>No coils</div>

@@ -15,6 +15,8 @@ import {SendingMinFrame, TransportFifo} from "./TransportFIFO";
 export type MinAckPayloadGetter = () => number[];
 export type MinByteSender = (data: number[]) => any;
 export type MinHandler = (id: number, payload: number[]) => any;
+// For plain (non-transport) frames; true: the frame was for this handler and is not looked at any further
+export type MinPlainHandler = (id: number, payload: number[]) => boolean;
 
 const TRANSPORT_IDLE_TIMEOUT_MS = 500;
 const TRANSPORT_ACK_RETRANSMIT_TIMEOUT_MS = 25;
@@ -24,6 +26,7 @@ const MAX_NEW_FRAMES_PER_TICK = 4;
 export class MINTransceiver {
     private readonly sendBytesNow: MinByteSender;
     private readonly handler: MinHandler;
+    private readonly plainHandler: MinPlainHandler | undefined;
     private readonly get_ack_payload: MinAckPayloadGetter;
 
     private readonly rx: MINReceiver;
@@ -46,7 +49,10 @@ export class MINTransceiver {
     private headResends: number = 0;
     private fastRetransmits: number = 0;
 
-    constructor(get_ack_payload: MinAckPayloadGetter, sendByte: MinByteSender, handler: MinHandler) {
+    constructor(
+        get_ack_payload: MinAckPayloadGetter, sendByte: MinByteSender, handler: MinHandler,
+        plainHandler?: MinPlainHandler,
+    ) {
         this.get_ack_payload = get_ack_payload;
         this.rx = new MINReceiver();
 
@@ -56,8 +62,17 @@ export class MINTransceiver {
 
         this.sendBytesNow = sendByte;
         this.handler = handler;
+        this.plainHandler = plainHandler;
 
         this.now = Date.now();
+    }
+
+    /**
+     * Sends a plain (non-transport) frame right away: no sequence number, no acknowledgement, never sent again, and
+     * nothing of the transport (window, timers) is touched.
+     */
+    public sendPlainFrame(min_id: number, payload: number[] | Buffer) {
+        this.sendBytesNow(new MINFrameBuilder(min_id & 0x3f, 0, Array.from(payload)).getBytes());
     }
 
     public enqueueFrame(min_id: number, payload: number[] | Buffer) {
@@ -67,6 +82,17 @@ export class MINTransceiver {
     /** Drop local transport state without sending a RESET to the other side. */
     public resetSession() {
         this.resetTransport(false);
+    }
+
+    /**
+     * Starts the transport again on both sides: frames still waiting are rejected (their senders may send them
+     * again) and the other side is told to reset. For a device that was silent and now answers: a frame that was
+     * sent into the silence is never sent again by itself.
+     */
+    public restartSession() {
+        this.transportIdleResetSent = false;
+        this.transport_fifo.last_received_anything_ms = Date.now();
+        this.resetTransport(true);
     }
 
     public get_relative_fifo_size() {
@@ -149,6 +175,11 @@ export class MINTransceiver {
     }
 
     private valid_frame_received(frame: ReceivedMINFrame) {
+        // Plain frames that aren't from the UD3's transport (Fibernet's terminal) say nothing about the UD3: they
+        // must not count as "the other end is active" below, or a silent UD3 would look alive
+        if (!(frame.id_control & 0x80) && this.plainHandler?.(frame.id_control & 0x3f, frame.payload)) {
+            return;
+        }
         // When we receive anything we know the other end is still active and won't shut down
         this.transport_fifo.last_received_anything_ms = this.now;
         this.transportIdleResetSent = false;

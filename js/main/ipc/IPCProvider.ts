@@ -1,5 +1,6 @@
 import {registerFirmwareIPC} from "../connection/firmware/FirmwareUpdater";
 import {registerUpdateIPC} from "../updates/UpdateCheck";
+import {registerFibernetIPC} from "../connection/FibernetLink";
 import {ipcMain} from "electron";
 import {CoilID} from "../../common/constants";
 import {getToMainIPCPerCoil, IPCToMainKey, PerCoilMainIPCs} from "../../common/IPCConstantsToMain";
@@ -205,5 +206,6 @@ export function init() {
     registerPopOutIPC(processIPC);
     registerFirmwareIPC(processIPC);
     registerUpdateIPC(processIPC);
+    registerFibernetIPC(processIPC);
     initSessionVMS();
 }

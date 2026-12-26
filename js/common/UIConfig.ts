@@ -103,6 +103,8 @@ export interface FullUIConfig {
     coilSettings?: {[coilName: string]: CoilSettings};
     // The UD3 simulator program chosen last: new simulated coils start with it
     lastSimProgram?: string;
+    // The UD3 firmware source folder Teslaterm builds its own simulator from, if the user chose one
+    simSourceFolder?: string;
     // Update checks: on / off, the last result, skipped versions and UD3s (common/UpdateTypes.ts)
     updates?: UpdateMemory;
 }

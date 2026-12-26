@@ -9,7 +9,9 @@ import {
     IUDPConnectionSuggestion,
     ToastSeverity,
 } from "../../common/IPCConstantsToRenderer";
+import {SimBuildState} from "../../common/SimProgram";
 import {clearCoils, connectToCoils} from "../connection/connection";
+import {buildSimulator, chooseSimSource, requestSimBuildState} from "../connection/simulator/SimBuild";
 import {sendConnectionSuggestions} from "../connection/types/Suggestions";
 import {mainWindow} from "../main_electron";
 import {getLastSimProgram, getUIConfig, setLastSimProgram} from "../UIConfigHandler";
@@ -28,7 +30,11 @@ export class ConnectionUIIPC {
             sendConnectionSuggestions();
             this.suggestCachedCoils();
             this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.connect.setLastSimProgram, getLastSimProgram());
+            requestSimBuildState();
         });
+        this.processIPC.onAsync(IPC_CONSTANTS_TO_MAIN.connect.chooseSimSource, () => this.chooseSimSource());
+        // A failure is shown from the build state
+        this.processIPC.on(IPC_CONSTANTS_TO_MAIN.connect.buildSim, () => buildSimulator().catch(() => undefined));
         this.processIPC.onAsync(IPC_CONSTANTS_TO_MAIN.connect.chooseSimConfigFile, (requestId) => this.chooseSimConfig(requestId));
         this.processIPC.onAsync(
             IPC_CONSTANTS_TO_MAIN.connect.chooseSimProgram, ({requestId, current}) => this.chooseSimProgram(requestId, current),
@@ -52,6 +58,21 @@ export class ConnectionUIIPC {
             Object.entries(cache).map(([name, entry]) => ({name, savedAt: entry.savedAt}))
                 .sort((a, b) => a.name.localeCompare(b.name)),
         );
+    }
+
+    public sendSimBuildState(state: SimBuildState) {
+        this.processIPC.send(IPC_CONSTANTS_TO_RENDERER.connect.simBuildState, state);
+    }
+
+    private async chooseSimSource() {
+        const result = await dialog.showOpenDialog(mainWindow, {
+            properties: ['openDirectory'],
+            title: 'Folder of the UD3 firmware source (with the folders "common" and "simulator")',
+        });
+        const chosen = result.filePaths?.[0];
+        if (!result.canceled && chosen) {
+            chooseSimSource(chosen);
+        }
     }
 
     private async chooseSimConfig(requestId: string) {

@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from "react";
-import {Form, ToggleButton, ToggleButtonGroup} from "react-bootstrap";
+import {Button, Form, ToggleButton, ToggleButtonGroup} from "react-bootstrap";
 import Dropdown from "react-bootstrap/Dropdown";
 import {
     CONNECTION_TYPE_INFO,
@@ -14,7 +14,7 @@ import {isSimulatorType, UD3ConnectionType} from "../../common/constants";
 import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {AvailableSerialPort, IPC_CONSTANTS_TO_RENDERER, IUDPConnectionSuggestion} from "../../common/IPCConstantsToRenderer";
 import {SerialConnectionOptions, SimConnectionOptions, UDPConnectionOptions} from "../../common/SingleConnectionOptions";
-import {describeSimProgram} from "../../common/SimProgram";
+import {describeSimProgram, SimBuildState} from "../../common/SimProgram";
 import {processIPC} from "../ipc/IPCProvider";
 import {useIPCListener} from "../TTComponent";
 import {TTDropdown} from "../TTDropdown";
@@ -24,10 +24,12 @@ import {ConnectedDevices} from "./ConnectedDevices";
 export interface DeviceSuggestions {
     serialPorts: AvailableSerialPort[];
     udpDevices: IUDPConnectionSuggestion[];
-    // Coils Teslaterm cached the settings of (for a simulated UD3)
+    // Coils Teslaterm cached the settings of (for a simulated coil)
     cachedCoils: Array<{name: string, savedAt: string}>;
     // The simulator program chosen last ('' if none yet): new simulated coils start with it
     lastSimProgram: string;
+    // The simulator Teslaterm builds itself
+    simBuild: SimBuildState;
 }
 
 export interface TargetFormProps {
@@ -99,8 +101,9 @@ function ConnectionTypeSelector(props: {type: UD3ConnectionType, setType: (type:
     const items = CONNECTION_TYPE_INFO.map((info) => (
         <Dropdown.Item
             key={info.type}
-            onClick={() => props.setType(info.type)}
-            active={info.type === props.type}
+            // "Simulated Coil" is both simulator types: it keeps the Fibernet choice
+            onClick={() => info.type !== current.type && props.setType(info.type)}
+            active={info.type === current.type}
             className={'tt-type-item'}
         >
             <Icon name={connectionTypeIcon(info.type)} className={'tt-type-item-icon'}/>
@@ -110,17 +113,6 @@ function ConnectionTypeSelector(props: {type: UD3ConnectionType, setType: (type:
             </span>
         </Dropdown.Item>
     ));
-    items.push(
-        <Dropdown.Item key={'virtual'} disabled className={'tt-type-item'}>
-            <Icon name={'cpu'} className={'tt-type-item-icon'}/>
-            <span>
-                <span className={'tt-type-item-label'}>Virtual coil <span className={'tt-soon'}>coming soon</span></span>
-                <span className={'tt-type-item-desc'}>
-                    A simulated coil for trying out and adjusting sounds and VMS maps without hardware.
-                </span>
-            </span>
-        </Dropdown.Item>,
-    );
     return <TTDropdown
         title={<><Icon name={connectionTypeIcon(props.type)}/> {current.label}</>}
         variant={'outline-secondary'}
@@ -323,7 +315,58 @@ function formatCacheDate(iso: string) {
     return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, {dateStyle: 'medium'});
 }
 
-/** Simulated UD3: which settings it starts with, and where the simulator program is */
+/** The simulator Teslaterm builds itself: where from, whether it is built, and the buttons to build it */
+function SimBuildBox(props: {state: SimBuildState}) {
+    const {state} = props;
+    const chooseSource = () => processIPC.send(IPC_CONSTANTS_TO_MAIN.connect.chooseSimSource, undefined);
+    const build = () => processIPC.send(IPC_CONSTANTS_TO_MAIN.connect.buildSim, undefined);
+    const where = IS_WINDOWS ? ' On Windows it is built and runs in WSL (Windows Subsystem for Linux).' : '';
+    let status: React.ReactNode;
+    if (state.building) {
+        status = <><Icon name={'hammer'}/> Building the simulator: {state.building}</>;
+    } else if (state.built === undefined) {
+        status = 'Looking for the simulator…';
+    } else if (state.built) {
+        status = <><Icon name={'check-circle'}/> The simulator is ready.</>;
+    } else {
+        status = <>Not built yet: Teslaterm builds it when you connect (only the first time; it takes a few seconds
+            up to a minute).{where}</>;
+    }
+    return <div className={'tt-sim-build'}>
+        <div className={'tt-sim-build-status'} role={'status'}>{status}</div>
+        {state.sourceProblem && !state.building && <div className={'tt-sim-build-problem'}>
+            <Icon name={'exclamation-triangle'}/> {state.sourceProblem}
+            {state.built ? ' The simulator that is built already still works.' : ''}
+        </div>}
+        {state.error && !state.building && <div className={'tt-sim-build-error'} role={'alert'}>{state.error}</div>}
+        {state.source && <div className={'tt-field-note'}>
+            UD3 firmware source: <span className={'tt-sim-build-path'}>{state.source}</span>
+        </div>}
+        <div className={'tt-sim-build-buttons'}>
+            <Hint hint={'Choose the folder of the UD3 firmware source the simulator is built from (the folder with ' +
+                '"common" and "simulator" in it). Teslaterm only reads it and builds in a folder of its own.'}>
+                <Button variant={'outline-secondary'} size={'sm'} onClick={chooseSource} disabled={!!state.building}>
+                    <Icon name={'folder2-open'}/> Source folder…
+                </Button>
+            </Hint>
+            <Hint hint={state.built ?
+                'Build the simulator again, e.g. after the UD3 firmware source changed. Only what changed is ' +
+                'compiled. Simulated coils that are running keep the old one until they are started again.' :
+                'Build the simulator now instead of at the first connect.' + where}>
+                <Button
+                    variant={'outline-secondary'}
+                    size={'sm'}
+                    onClick={build}
+                    disabled={!!state.building || !!state.sourceProblem}
+                >
+                    <Icon name={'hammer'}/> {state.built ? 'Build again' : 'Build now'}
+                </Button>
+            </Hint>
+        </div>
+    </div>;
+}
+
+/** Simulated Coil: which settings it starts with, behind a Fibernet or not, and which simulator program runs it */
 function SimFields(props: TargetFormProps) {
     const sim = props.target.simOptions;
     const set = (update: Partial<SimConnectionOptions>) => props.setTarget({
@@ -340,28 +383,28 @@ function SimFields(props: TargetFormProps) {
             set({program: chosen.path});
         }
     });
-    // A new simulated coil: the program that was used last
+    // A program of the user's own: start with the one that was used last
     const lastProgram = props.suggestions.lastSimProgram;
     useEffect(() => {
-        if (!sim.program.trim() && lastProgram) {
+        if (sim.ownProgram && !sim.program.trim() && lastProgram) {
             set({program: lastProgram});
         }
-    }, [sim.program, lastProgram]);
+    }, [sim.ownProgram, sim.program, lastProgram]);
     const chooseProgram = () => processIPC.send(
         IPC_CONSTANTS_TO_MAIN.connect.chooseSimProgram, {current: sim.program, requestId: id},
     );
     const programNote = sim.program.trim() ?
         describeSimProgram(sim.program, IS_WINDOWS, sim.wslDistro) :
-        'The simulator is the UD3 firmware built as a program for this PC. Build it from the UD3 firmware source ' +
-        '(folder "simulator", command "make"), then choose the file it makes: simulator/build/ud3sim.' +
+        'Choose the simulator you built yourself: in the UD3 firmware source the file simulator/build/ud3sim (made ' +
+        'with "make" in the folder "simulator").' +
         (IS_WINDOWS ? ' On Windows it is built and runs in WSL: the dialog opens in the Linux files.' : '');
     const cached = props.suggestions.cachedCoils;
     const sourceValue = sim.configSource === 'cached' ? 'cached:' + sim.cachedCoil : sim.configSource;
     const unknownCoil = sim.configSource === 'cached' && !cached.some((coil) => coil.name === sim.cachedCoil);
     const chooseFile = () => processIPC.send(IPC_CONSTANTS_TO_MAIN.connect.chooseSimConfigFile, id);
     const sourceNote = {
-        cached: 'The settings this coil had at its last connect. "Save to EEPROM" on the simulated UD3 keeps changes ' +
-            'until it stops; the cached settings stay as they are.',
+        cached: 'The simulated coil starts with the settings this coil had when it was last connected. "Save to ' +
+            'EEPROM" on the simulated coil keeps changes until it stops; the kept settings stay as they are.',
         default: 'Every start begins with the firmware\'s default settings. Like a new UD3 it reports an EEPROM ' +
             'fault, since nothing is saved yet.',
         file: sim.writeBack ?
@@ -370,35 +413,11 @@ function SimFields(props: TargetFormProps) {
     }[sim.configSource];
     return <>
         <Field
-            label={'Simulator program'}
-            htmlFor={`${id}-simprog`}
-            hint={'The UD3 simulator (ud3sim): the real UD3 firmware, built as a program for the PC. Teslaterm starts ' +
-                'it in the background when connecting and stops it when you go back to the connection screen.' +
-                (IS_WINDOWS ? ' On Windows it runs in WSL (Windows Subsystem for Linux).' : '')}
-            wide
-        >
-            <div className={'tt-input-with-addon'}>
-                <Form.Control
-                    id={`${id}-simprog`}
-                    value={sim.program}
-                    placeholder={IS_WINDOWS ? '\\\\wsl.localhost\\Ubuntu\\home\\…\\ud3sim' : '…/simulator/build/ud3sim'}
-                    onChange={(ev) => set({program: ev.target.value})}
-                />
-                <IconButton
-                    icon={'folder2-open'}
-                    hint={'Choose the simulator program'}
-                    onClick={chooseProgram}
-                    className={'tt-input-addon'}
-                />
-            </div>
-            {programNote && <div className={'tt-field-note'}>{programNote}</div>}
-        </Field>
-        <Field
             label={'Settings'}
             htmlFor={`${id}-simconfig`}
-            hint={'The settings (EEPROM) the simulated UD3 starts with: the firmware defaults, the settings of a ' +
-                'coil you connected to before (Teslaterm keeps them from its last connect), or a settings file as ' +
-                'saved with Export JSON in the UD3 settings.'}
+            hint={'The settings (EEPROM) the simulated coil starts with: the firmware defaults, the settings of a ' +
+                'coil you connected to before (Teslaterm keeps them from each coil\'s last connect), or a settings ' +
+                'file as saved with Export JSON in the UD3 settings.'}
             wide
         >
             <Form.Select
@@ -414,7 +433,7 @@ function SimFields(props: TargetFormProps) {
                 }}
             >
                 <option value={'default'}>Default settings (fresh UD3)</option>
-                {(cached.length > 0 || unknownCoil) && <optgroup label={'Settings of a coil (from its last connect)'}>
+                {(cached.length > 0 || unknownCoil) && <optgroup label={'Like a coil you connected before'}>
                     {cached.map((coil) => <option key={coil.name} value={'cached:' + coil.name}>
                         {coil.name}{formatCacheDate(coil.savedAt) && ` (${formatCacheDate(coil.savedAt)})`}
                     </option>)}
@@ -454,6 +473,75 @@ function SimFields(props: TargetFormProps) {
                 />
             </Hint>
         </>}
+        <Hint
+            className={'tt-field-wide'}
+            hint={'On: the simulated coil behaves like a UD3 behind a Fibernet. The connection is as slow as the ' +
+                'fiber link of a real Fibernet (460800 baud) and packets are dropped when its queue is full. For ' +
+                'testing how Teslaterm copes with a slow link. Off: a fast, direct connection.'}
+        >
+            <Form.Check
+                type={'switch'}
+                id={`${id}-simfibernet`}
+                checked={props.target.type === UD3ConnectionType.sim_fibernet}
+                onChange={(ev) => props.setTarget({
+                    ...props.target,
+                    type: ev.target.checked ? UD3ConnectionType.sim_fibernet : UD3ConnectionType.sim_min,
+                })}
+                label={'Behind a simulated Fibernet (slow link)'}
+            />
+        </Hint>
+        <Field
+            label={'Simulator'}
+            htmlFor={`${id}-simsource`}
+            hint={'The simulator is the real UD3 firmware, built as a program for this PC. Teslaterm starts it in ' +
+                'the background when connecting and stops it when you go back to the connection screen.' +
+                (IS_WINDOWS ? ' On Windows it runs in WSL (Windows Subsystem for Linux).' : '')}
+            wide
+        >
+            <ModeSwitch
+                name={`${id}-simsource`}
+                value={sim.ownProgram ? 'own' : 'auto'}
+                onChange={(mode) => set({ownProgram: mode === 'own'})}
+                options={[
+                    {
+                        hint: 'Teslaterm builds the simulator from the UD3 firmware source the first time it is ' +
+                            'needed. Nothing to install or choose by hand.',
+                        label: 'Built by Teslaterm',
+                        value: 'auto',
+                    },
+                    {
+                        hint: 'Use a simulator program you built yourself, e.g. from a firmware version you are ' +
+                            'working on.',
+                        label: 'Own program',
+                        value: 'own',
+                    },
+                ]}
+            />
+        </Field>
+        {!sim.ownProgram && <SimBuildBox state={props.suggestions.simBuild}/>}
+        {sim.ownProgram && <Field
+            label={'Simulator program'}
+            htmlFor={`${id}-simprog`}
+            hint={'The simulator program (ud3sim) you built from the UD3 firmware source.' +
+                (IS_WINDOWS ? ' On Windows it runs in WSL (Windows Subsystem for Linux).' : '')}
+            wide
+        >
+            <div className={'tt-input-with-addon'}>
+                <Form.Control
+                    id={`${id}-simprog`}
+                    value={sim.program}
+                    placeholder={IS_WINDOWS ? '\\\\wsl.localhost\\Ubuntu\\home\\…\\ud3sim' : '…/simulator/build/ud3sim'}
+                    onChange={(ev) => set({program: ev.target.value})}
+                />
+                <IconButton
+                    icon={'folder2-open'}
+                    hint={'Choose the simulator program'}
+                    onClick={chooseProgram}
+                    className={'tt-input-addon'}
+                />
+            </div>
+            {programNote && <div className={'tt-field-note'}>{programNote}</div>}
+        </Field>}
     </>;
 }
 

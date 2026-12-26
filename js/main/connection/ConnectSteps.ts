@@ -7,8 +7,8 @@ import {ipcs, processIPC} from "../ipc/IPCProvider";
  * step, and a step that takes longer than STUCK_MS puts a warning with hints into the alarm list.
  */
 
-export type ConnectStep = 'open' | 'handshake' | 'terminal' | 'info' | 'settings' | 'disarm' | 'telemetry' |
-    'manualTerminal';
+export type ConnectStep = 'open' | 'ud3wait' | 'handshake' | 'terminal' | 'info' | 'settings' | 'disarm' |
+    'telemetry' | 'manualTerminal';
 
 const STEP_TEXTS: {[step in ConnectStep]: [text: string, whenStuck: string]} = {
     disarm: ['Disarming and resetting the kill bit', 'The UD3 doesn\'t take commands. Check the connection.'],
@@ -22,6 +22,9 @@ const STEP_TEXTS: {[step in ConnectStep]: [text: string, whenStuck: string]} = {
     settings: ['Sending the settings (ontime, BPS, burst, QCW, synth)', 'The UD3 doesn\'t confirm the settings. Check ' +
         'the connection; on a network connection the UD3 may be unreachable.'],
     telemetry: ['Starting the telemetry', 'The UD3 doesn\'t start sending telemetry. Check the connection.'],
+    ud3wait: ['Waiting for the UD3: its Fibernet says it runs only its bootloader, not its firmware',
+        'A firmware recovery writes the firmware again ("Update firmware…" on the connect screen, with "Already in ' +
+        'the bootloader" switched on for this coil). The coil\'s Fibernet tab works meanwhile.'],
     terminal: ['Opening the terminal channel', 'The UD3 doesn\'t answer on the MIN connection. Check the connection ' +
         'and the baud rate / network address.'],
 };

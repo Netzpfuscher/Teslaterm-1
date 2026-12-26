@@ -8,6 +8,7 @@ import {
 } from "../../../common/SingleConnectionOptions";
 import {ipcs} from "../../ipc/IPCProvider";
 import {setConnectionState} from "../connection";
+import {clearFibernetLink} from "../FibernetLink";
 import {resetAlarms} from "../telemetry/Alarms";
 import {createPlainSerialConnection} from "../types/PlainSerialConnection";
 import {createMinSerialConnection} from "../types/SerialMinConnection";
@@ -65,6 +66,8 @@ export class Idle implements IConnectionState {
 /** The connection object for these options (not connected yet). Throws if the device can't be found */
 export async function createUD3Connection(coil: CoilID, options: UD3ConnectionOptions): Promise<UD3Connection> {
     const type = options.connectionType;
+    // Whatever an earlier connection of this coil number learned about its Fibernet is over
+    clearFibernetLink(coil);
     switch (type) {
         case UD3ConnectionType.serial_plain:
             return connectSerial(coil, options.options, createPlainSerialConnection);
@@ -126,5 +129,5 @@ export async function resolveUDPAddress(options: UDPConnectionOptions): Promise<
 
 async function connectUDP(coil: CoilID, options: UDPConnectionOptions) {
     const {address, foundOn} = await resolveUDPAddress(options);
-    return createMinUDPConnection(coil, options.udpMinPort, address, foundOn);
+    return createMinUDPConnection(coil, options.udpMinPort, address, foundOn, true);
 }

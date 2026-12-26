@@ -1,6 +1,7 @@
 import * as dgram from "dgram";
 import {SerialPort} from "serialport";
 import {AvailableSerialPort, IUDPConnectionSuggestion} from "../../../common/IPCConstantsToRenderer";
+import {FibernetInfo, fibernetInfoFromFields} from "../../../common/FibernetTypes";
 import {convertArrayBufferToString, sleep} from "../../../common/helper";
 import {ipcs} from "../../ipc/IPCProvider";
 import {
@@ -20,31 +21,41 @@ async function sendUDPConnectionSuggestions() {
     ipcs.connectionUI.suggestUDP(await collectUDPConnectionSuggestions());
 }
 
-/** What a Fibernet answers to "FINDReq": the name if it is a UD3, undefined otherwise */
-function parseFindReply(msg: Buffer): {isUD3: boolean, name?: string} | undefined {
+/**
+ * What a Fibernet answers to "FINDReq": the name if it is a UD3, undefined otherwise. Fields this Teslaterm doesn't
+ * know are skipped, so newer firmware may add some. "FiberTerm" and "UD3State" are optional (newer Fibernet
+ * firmware, common/FibernetTypes.ts); without them fibernet says "no terminal, state unknown".
+ */
+export function parseFindReply(msg: Buffer): {isUD3: boolean, name?: string, fibernet: FibernetInfo} | undefined {
     const asString = convertArrayBufferToString(msg);
     if (!asString.startsWith("FIND=1;")) {
         return undefined;
     }
-    let name: string;
-    let isUD3 = false;
+    const fields = new Map<string, string>();
     for (const field of asString.split(";")) {
         const eq = field.indexOf("=");
         if (eq >= 0) {
-            const fieldName = field.substring(0, eq);
-            const fieldValue = field.substring(eq + 1);
-            if (fieldName === "deviceType") {
-                isUD3 = fieldValue === "UD3";
-            } else if (fieldName === "DeviceName") {
-                name = fieldValue;
-            }
+            fields.set(field.substring(0, eq), field.substring(eq + 1));
         }
     }
-    return {isUD3, name};
+    return {
+        fibernet: fibernetInfoFromFields(fields),
+        isUD3: fields.get("deviceType") === "UD3",
+        name: fields.get("DeviceName"),
+    };
 }
 
 const DISCOVERY_PORT = 50022;
-const DISCOVERY_REQUEST = "FINDReq=1;\0";
+export const DISCOVERY_REQUEST = "FINDReq=1;\0";
+
+/**
+ * Where a single Fibernet is asked (main/connection/FibernetLink.ts). Development only: TT_FIBERNET_FIND_PORT is the
+ * port of a fake Fibernet on this computer; the UD3 search itself always uses the real port.
+ */
+export function discoveryPort(): number {
+    const override = Number(process.env.TT_FIBERNET_FIND_PORT);
+    return Number.isInteger(override) && override > 1024 && override < 65536 ? override : DISCOVERY_PORT;
+}
 
 /**
  * Asks every network card's network for UD3s (Fibernet). One socket per card, bound to its address, so the request
@@ -62,10 +73,12 @@ export async function collectUDPConnectionSuggestions() {
         }
         const found: IUDPConnectionSuggestion = {
             desc: reply.name,
+            fiberTerm: reply.fibernet.fiberTerm || undefined,
             localAddress: netInterface.address,
             networkName: netInterface.name,
             otherSubnet: !isInSubnet(netInterface, rinfo.address),
             remoteIP: rinfo.address,
+            ud3State: reply.fibernet.ud3State,
         };
         const index = suggestions.findIndex((old) => old.remoteIP === rinfo.address && old.desc === reply.name);
         if (index < 0) {

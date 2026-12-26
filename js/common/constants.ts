@@ -71,8 +71,8 @@ export const CONNECTION_TYPE_DESCS = new Map<UD3ConnectionType, string>();
 CONNECTION_TYPE_DESCS.set(UD3ConnectionType.udp_min, "MIN over UDP");
 CONNECTION_TYPE_DESCS.set(UD3ConnectionType.serial_min, "Serial (MIN)");
 CONNECTION_TYPE_DESCS.set(UD3ConnectionType.serial_plain, "Serial (Plain)");
-CONNECTION_TYPE_DESCS.set(UD3ConnectionType.sim_min, "Simulated UD3");
-CONNECTION_TYPE_DESCS.set(UD3ConnectionType.sim_fibernet, "Simulated UD3 with Fibernet");
+CONNECTION_TYPE_DESCS.set(UD3ConnectionType.sim_min, "Simulated Coil");
+CONNECTION_TYPE_DESCS.set(UD3ConnectionType.sim_fibernet, "Simulated Coil behind a Fibernet");
 // connection_types.set(dummy, "Dummy connection (debug only!)");
 
 //export interface CoilID {

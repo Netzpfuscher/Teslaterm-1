@@ -15,7 +15,7 @@ export interface ConnectionTarget {
     type: UD3ConnectionType;
     serialOptions: SerialConnectionOptions;
     udpOptions: UDPConnectionOptions;
-    // Simulated UD3 (both simulator types)
+    // Simulated Coil (both simulator types)
     simOptions: SimConnectionOptions;
 }
 
@@ -40,6 +40,10 @@ export interface ConnectRequest {
     advanced: AdvancedOptions;
 }
 
+function isBlankText(s: string | undefined) {
+    return !s || s.trim().length === 0;
+}
+
 export const DEFAULT_BAUDRATE = 460_800;
 export const DEFAULT_UDP_PORT = 1337;
 // CH340 USB-serial converter
@@ -62,7 +66,7 @@ export function makeDefaultUDPOptions(): UDPConnectionOptions {
 
 export function makeDefaultSimOptions(): SimConnectionOptions {
     return {
-        cachedCoil: '', configFile: '', configSource: 'default', program: '', wslDistro: '',
+        cachedCoil: '', configFile: '', configSource: 'default', ownProgram: false, program: '', wslDistro: '',
         writeBack: false,
     };
 }
@@ -76,12 +80,21 @@ export function makeDefaultTarget(serialPort: string = ''): ConnectionTarget {
     };
 }
 
+/** Simulator options saved before Teslaterm could build the simulator itself name their program: they keep it */
+export function fixSimOptions(options: Partial<SimConnectionOptions> | undefined): SimConnectionOptions {
+    const fixed = {...makeDefaultSimOptions(), ...options};
+    if (options?.ownProgram === undefined) {
+        fixed.ownProgram = !isBlankText(fixed.program);
+    }
+    return fixed;
+}
+
 /** Fills in missing fields, e.g. for config files written by older versions. */
 export function fixTarget(target: Partial<ConnectionTarget> | undefined, serialPort: string = ''): ConnectionTarget {
     const defaults = makeDefaultTarget(serialPort);
     return {
         serialOptions: {...defaults.serialOptions, ...target?.serialOptions},
-        simOptions: {...defaults.simOptions, ...target?.simOptions},
+        simOptions: fixSimOptions(target?.simOptions),
         type: target?.type ?? defaults.type,
         udpOptions: {...defaults.udpOptions, ...target?.udpOptions},
     };
@@ -91,7 +104,7 @@ export function toUD3Options(target: ConnectionTarget): UD3ConnectionOptions {
     if (target.type === UD3ConnectionType.udp_min) {
         return {connectionType: target.type, options: {...target.udpOptions}};
     } else if (isSimulatorType(target.type)) {
-        return {connectionType: target.type, options: {...target.simOptions}};
+        return {connectionType: target.type, options: fixSimOptions(target.simOptions)};
     } else {
         return {connectionType: target.type, options: {...target.serialOptions}};
     }
@@ -102,13 +115,13 @@ export function fromUD3Options(options: UD3ConnectionOptions): ConnectionTarget 
     if (options.connectionType === UD3ConnectionType.udp_min) {
         return {...base, type: options.connectionType, udpOptions: {...base.udpOptions, ...options.options}};
     } else if (isSimulatorType(options.connectionType)) {
-        return {...base, simOptions: {...base.simOptions, ...options.options}, type: options.connectionType};
+        return {...base, simOptions: fixSimOptions(options.options as SimConnectionOptions), type: options.connectionType};
     } else {
         return {...base, type: options.connectionType, serialOptions: {...base.serialOptions, ...options.options}};
     }
 }
 
-const isBlank = (s: string | undefined) => !s || s.trim().length === 0;
+const isBlank = isBlankText;
 
 /** @return undefined if the target can be connected to, otherwise a human-readable reason why not */
 export function getTargetProblem(target: ConnectionTarget): string | undefined {
@@ -122,8 +135,8 @@ export function getTargetProblem(target: ConnectionTarget): string | undefined {
         }
     } else if (isSimulatorType(target.type)) {
         const sim = target.simOptions;
-        if (isBlank(sim.program)) {
-            return 'Choose the simulator program (ud3sim)';
+        if (sim.ownProgram && isBlank(sim.program)) {
+            return 'Choose the simulator program (ud3sim), or let Teslaterm build it';
         }
         if (sim.configSource === 'cached' && isBlank(sim.cachedCoil)) {
             return 'Choose the coil whose settings the simulator uses';
@@ -151,14 +164,14 @@ export function getTargetProblem(target: ConnectionTarget): string | undefined {
 export function describeTarget(target: ConnectionTarget): string {
     if (isSimulatorType(target.type)) {
         const sim = target.simOptions;
-        const what = target.type === UD3ConnectionType.sim_fibernet ? 'Simulated UD3 (Fibernet)' : 'Simulated UD3';
+        const what = target.type === UD3ConnectionType.sim_fibernet ? 'Simulated Coil (Fibernet)' : 'Simulated Coil';
         if (sim.configSource === 'cached' && !isBlank(sim.cachedCoil)) {
             return `${what}: ${sim.cachedCoil.trim()}`;
         }
         if (sim.configSource === 'file' && !isBlank(sim.configFile)) {
             return `${what}: ${sim.configFile.trim().split(/[\\/]/).pop()}`;
         }
-        return what;
+        return `${what}: default settings`;
     }
     if (target.type === UD3ConnectionType.udp_min) {
         const udp = target.udpOptions;
@@ -220,23 +233,18 @@ export const CONNECTION_TYPE_INFO: ConnectionTypeInfo[] = [
         type: UD3ConnectionType.serial_plain,
     },
     {
-        hint: 'A UD3 simulator that Teslaterm starts in the background: the real UD3 firmware running on this ' +
-            'computer, without a coil. For trying things out; it starts with default settings, the settings of a ' +
-            'coil you connected before, or a settings file.',
-        label: 'Simulated UD3',
+        hint: 'A coil without hardware: Teslaterm starts the real UD3 firmware as a program on this computer and ' +
+            'connects to it. For trying things out, e.g. settings, songs and VMS maps. It can start with the ' +
+            'settings of a coil you connected before.',
+        label: 'Simulated Coil',
         type: UD3ConnectionType.sim_min,
-    },
-    {
-        hint: 'The UD3 simulator behind a simulated Fibernet: the connection is as slow as the fiber link of a real ' +
-            'Fibernet (460800 baud), and packets are dropped when its queue is full. For testing how Teslaterm ' +
-            'copes with a slow link.',
-        label: 'Simulated UD3 with Fibernet',
-        type: UD3ConnectionType.sim_fibernet,
     },
 ];
 
+/** The simulator types are one entry ("Simulated Coil"): behind a Fibernet or not is an option of it */
 export function getConnectionTypeInfo(type: UD3ConnectionType): ConnectionTypeInfo {
-    return CONNECTION_TYPE_INFO.find((info) => info.type === type) || CONNECTION_TYPE_INFO[0];
+    const listed = isSimulatorType(type) ? UD3ConnectionType.sim_min : type;
+    return CONNECTION_TYPE_INFO.find((info) => info.type === listed) || CONNECTION_TYPE_INFO[0];
 }
 
 export function makeId(): string {

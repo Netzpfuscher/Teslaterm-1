@@ -15,6 +15,7 @@ import {
 import {IPC_CONSTANTS_TO_MAIN} from "../../common/IPCConstantsToMain";
 import {IPC_CONSTANTS_TO_RENDERER} from "../../common/IPCConstantsToRenderer";
 import {AdvancedOptions} from "../../common/Options";
+import {SimBuildState} from "../../common/SimProgram";
 import {SyncedUIConfig} from "../../common/UIConfig";
 import {ExtraScreen, TopScreen} from "../App";
 import {selectFileForFRViewer} from "../flightrecord/FlightRecordingScreen";
@@ -43,6 +44,8 @@ export interface ConnectScreenProps {
     // The session was closed to update firmware (update notice): open the firmware update window now
     openFirmwareNow?: boolean;
     firmwareOpened?: () => any;
+    // With openFirmwareNow, from the recovery popup: the Fibernets whose UD3 didn't answer (common/FibernetTypes.ts)
+    firmwareRecover?: {address: string, name?: string}[];
 }
 
 function makeEntry(target: ConnectionTarget, pristine: boolean): CoilEntry {
@@ -77,6 +80,8 @@ function useDeviceSuggestions(): DeviceSuggestions {
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.connect.setUDPSuggestions, setUDPDevices);
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.connect.setCachedCoils, setCachedCoils);
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.connect.setLastSimProgram, setLastSimProgram);
+    const [simBuild, setSimBuild] = useState<SimBuildState>({built: undefined, source: ''});
+    useIPCListener(IPC_CONSTANTS_TO_RENDERER.connect.simBuildState, setSimBuild);
     useEffect(() => {
         const request = () => processIPC.send(IPC_CONSTANTS_TO_MAIN.connect.requestSuggestions, undefined);
         request();
@@ -84,8 +89,8 @@ function useDeviceSuggestions(): DeviceSuggestions {
         return () => clearInterval(timer);
     }, []);
     return useMemo(
-        () => ({cachedCoils, lastSimProgram, serialPorts, udpDevices}),
-        [cachedCoils, lastSimProgram, serialPorts, udpDevices],
+        () => ({cachedCoils, lastSimProgram, serialPorts, simBuild, udpDevices}),
+        [cachedCoils, lastSimProgram, serialPorts, simBuild, udpDevices],
     );
 }
 
@@ -170,15 +175,19 @@ export function ConnectScreen(props: ConnectScreenProps) {
     const [firmwareOpen, setFirmwareOpen] = useState(false);
     // Opened by "Close session and update firmware" of the update notice: the newest release is offered right away
     const [firmwareWithRelease, setFirmwareWithRelease] = useState(false);
+    const [firmwareRecover, setFirmwareRecover] = useState<{address: string, name?: string}[]>([]);
     useEffect(() => {
         if (props.openFirmwareNow) {
-            setFirmwareWithRelease(true);
+            // A recovery doesn't download by itself: the window opens with the coils set to recovery
+            setFirmwareWithRelease(!props.firmwareRecover?.length);
+            setFirmwareRecover(props.firmwareRecover ?? []);
             setFirmwareOpen(true);
             props.firmwareOpened?.();
         }
     }, [props.openFirmwareNow]);
     const closeFirmware = () => {
         setFirmwareOpen(false);
+        setFirmwareRecover([]);
         setFirmwareWithRelease(false);
     };
     const [updatesOpen, setUpdatesOpen] = useState(false);
@@ -416,6 +425,7 @@ export function ConnectScreen(props: ConnectScreenProps) {
                 favourites={config.favourites}
                 onClose={closeFirmware}
                 offerRelease={firmwareWithRelease}
+                recover={firmwareRecover}
             />
         </PopOutWindow>}
         <main className={'tt-connect-layout'}>

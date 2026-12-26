@@ -11,6 +11,7 @@ import {SurfaceStatus} from "./SurfaceTypes";
 import {FirmwareKind, FirmwareUpdateRequest} from "./FirmwareUpdateTypes";
 import {FirmwareTarget, ForgetRequest} from "./UpdateTypes";
 import {ScopeSnapshot} from "./FlightRecorderTypes";
+import {FibernetTerminalData} from "./FibernetTypes";
 
 export interface WindowHeartbeat {
     // Longest single task since the last beat in ms (the window could not react for that long)
@@ -70,6 +71,9 @@ export const IPC_CONSTANTS_TO_MAIN = {
         chooseSimConfigFile: makeKey<string>('choose-sim-config-file'),
         // Choose the simulator program with the file dialog (starting at the current one)
         chooseSimProgram: makeKey<{requestId: string, current: string}>('choose-sim-program'),
+        // Teslaterm's own simulator: choose the UD3 firmware source folder it is built from; build it (again)
+        chooseSimSource: makeKey<undefined>('choose-sim-source'),
+        buildSim: makeKey<undefined>('build-sim'),
     },
     loadFile: makeKey<DroppedFile[]>('load-file'),
     // Files dropped onto the window: songs are added to the playlist and the first one is loaded right away
@@ -178,6 +182,15 @@ export const IPC_CONSTANTS_TO_MAIN = {
         forget: makeKey<ForgetRequest>('updates-forget'),
         // Firmware update window: download the newest release's file for this board and use it as the chosen file
         downloadFirmware: makeKey<FirmwareTarget>('updates-download-firmware'),
+    },
+    // Fibernet's own terminal and what it reports about its UD3 (common/FibernetTypes.ts)
+    fibernet: {
+        // The states of all coils are sent back
+        requestState: makeKey<undefined>('fibernet-request-state'),
+        // Keys typed in the coil's Fibernet tab
+        keys: makeKey<FibernetTerminalData>('fibernet-keys'),
+        // The Fibernet tab opened: what the terminal printed so far is sent again
+        requestBacklog: makeKey<CoilID>('fibernet-request-backlog'),
     },
     signals: {
         // A signal-state view opened/closed for this coil

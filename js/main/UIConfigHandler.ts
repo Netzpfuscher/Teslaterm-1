@@ -223,6 +223,18 @@ export function setLastSimProgram(program: string) {
     }
 }
 
+export function getSimSourceFolder(): string {
+    return getUIConfig().simSourceFolder || '';
+}
+
+export function setSimSourceFolder(folder: string) {
+    const config = getUIConfig();
+    if (config.simSourceFolder !== folder) {
+        config.simSourceFolder = folder;
+        configDirty = true;
+    }
+}
+
 /** What the update checks remember (main/updates/UpdateCheck.ts) */
 export function getUpdateMemory(): UpdateMemory {
     return getUIConfig().updates || {};

@@ -49,6 +49,9 @@ import {StandardView} from "./StandardView";
 import {addToast, getToasts, makeToastRemover, ToastManager} from "./ToastManager";
 import {Toasts} from "./Toasts";
 import {AppUpdateNotice, FirmwareUpdateNotice} from "../updates/UpdateNotices";
+import {FibernetCoilState, FibernetRecoveryTarget, needsRecovery} from "../../common/FibernetTypes";
+import {FibernetLostNotice, FibernetRecoveryDialog} from "../fibernet/FibernetNotices";
+import {showFibernetTab, useFibernetStates} from "../fibernet/FibernetStore";
 import {killReasons, useKillReasonWatch} from "./KillReasons";
 import {SetupAssistant} from "./SetupAssistant";
 import {getTuneStore} from "./tune/TuneStore";
@@ -62,7 +65,8 @@ export interface MainScreenProps {
     coils: CoilID[];
     multicoil: boolean;
     // openFirmware: the connect screen opens the firmware update window right away
-    returnToConnect: (openFirmware?: boolean) => any;
+    // recover: the firmware update window opens set up for a recovery of the UD3s behind these Fibernets
+    returnToConnect: (openFirmware?: boolean, recover?: FibernetRecoveryTarget[]) => any;
     openVMSEditor: () => any;
     setDarkMode: (dark: boolean) => any;
     setColorPalette: (palette: ColorPalette) => any;
@@ -204,6 +208,8 @@ export function MainScreen(props: MainScreenProps) {
         }
         return result;
     }));
+    // Fibernets (network interfaces) that answer while their UD3 doesn't (render/fibernet)
+    const fibernetStates = useFibernetStates();
     useIPCListener(IPC_CONSTANTS_TO_RENDERER.openToastOn, ([toast, coil]) => {
         // Info only goes to the alarm log; warnings and errors also pop up for a few seconds
         if (toast.level !== ToastSeverity.info) {
@@ -379,8 +385,28 @@ export function MainScreen(props: MainScreenProps) {
         songs,
         inPreview,
         preview,
-        status: (coil) => getCoilStatus(coil, ui(coil.id), firing(coil), coilPreview(coil.id),
-            coil.ud.killBitSet ? killReasons(coil.id) : [], connectSteps.get(coil.id)),
+        status: (coil) => {
+            const status = getCoilStatus(coil, ui(coil.id), firing(coil), coilPreview(coil.id),
+                coil.ud.killBitSet ? killReasons(coil.id) : [], connectSteps.get(coil.id));
+            const fibernet = fibernetStates.find((state) => state.coil === coil.id);
+            const silent = needsRecovery(fibernet) || fibernet?.ud3State === 'lost';
+            if (coil.connection === ConnectionStatus.CONNECTING && silent && fibernet.open) {
+                // The network interface answers, the UD3 behind it doesn't: say so instead of "Connecting"
+                return {
+                    ...status,
+                    color: 'var(--tt-live)',
+                    label: fibernet.ud3State === 'bootloader' ? 'Bootloader' : 'UD3 silent',
+                    reason: (fibernet.ud3State === 'bootloader' ?
+                        'The Fibernet answers, but the UD3 behind it runs only its bootloader (no firmware). ' :
+                        fibernet.ud3State === 'lost' ?
+                            'The Fibernet answers, but the UD3 behind it stopped answering. ' :
+                            'The Fibernet answers, but the UD3 behind it has not answered it. ') +
+                        'Teslaterm keeps waiting for the UD3. ' + status.reason,
+                    shape: 'x',
+                };
+            }
+            return status;
+        },
         timeline,
         ui,
     };
@@ -631,7 +657,7 @@ export function MainScreen(props: MainScreenProps) {
     };
     // Update notice, "Close session and update firmware": asks, stops the output, disconnects every coil the usual
     // way, and once all are disconnected goes to the connect screen with the firmware update window open
-    const [firmwareAfterClose, setFirmwareAfterClose] = useState(false);
+    const [firmwareAfterClose, setFirmwareAfterClose] = useState<{recover?: FibernetRecoveryTarget[]}>();
     const closeSessionForFirmware = async () => {
         const ok = await ask({
             body: <>Playback and TR stop and all coils are disconnected. Then the firmware update window opens.
@@ -644,13 +670,26 @@ export function MainScreen(props: MainScreenProps) {
         }
         stopOutput();
         if (await disconnect(coils.filter((c) => c.connection !== ConnectionStatus.IDLE).map((c) => c.id))) {
-            setFirmwareAfterClose(true);
+            setFirmwareAfterClose({});
         }
+    };
+    // Recovery popup, "Try firmware recovery": the popup was the question. The same way out as above, and the
+    // firmware update window opens with these coils set to "Already in the bootloader"
+    const closeSessionForRecovery = async (states: FibernetCoilState[]) => {
+        stopOutput();
+        if (await disconnect(coils.filter((c) => c.connection !== ConnectionStatus.IDLE).map((c) => c.id))) {
+            setFirmwareAfterClose({recover: states.map((state) => ({address: state.address, name: state.name}))});
+        }
+    };
+    const fibernetCoils = coils.map((c) => ({connected: isConnected(c), id: c.id, name: coilName(c)}));
+    const openFibernetTerminal = (coil: CoilID) => {
+        openTab(coil);
+        showFibernetTab(coil);
     };
     useEffect(() => {
         if (firmwareAfterClose && allIdle) {
-            setFirmwareAfterClose(false);
-            props.returnToConnect(true);
+            setFirmwareAfterClose(undefined);
+            props.returnToConnect(true, firmwareAfterClose.recover);
         }
     }, [firmwareAfterClose, allIdle]);
     const view = props.config.mainView;
@@ -796,6 +835,8 @@ export function MainScreen(props: MainScreenProps) {
                 log={(text) => log('info', text)}
                 closeSessionAndUpdate={closeSessionForFirmware}
             />
+            {/* A UD3 going silent matters during a show too */}
+            <FibernetLostNotice coils={fibernetCoils} openTerminal={openFibernetTerminal}/>
         </Toasts>
         <ShowSettingsDialog
             visible={showOptions}
@@ -804,6 +845,11 @@ export function MainScreen(props: MainScreenProps) {
             globalShowSettings={props.config.showmodeOptions}
         />
         {confirmDialog}
+        {!showMode && <FibernetRecoveryDialog
+            coils={fibernetCoils}
+            recover={closeSessionForRecovery}
+            openTerminal={openFibernetTerminal}
+        />}
         <VMSSyncDialog/>
         <Modal show={scriptRequest !== undefined} onHide={() => answerScript(false)}>
             {scriptRequest?.title && <Modal.Header><Modal.Title>{scriptRequest.title}</Modal.Title></Modal.Header>}

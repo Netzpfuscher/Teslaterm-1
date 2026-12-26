@@ -27,7 +27,11 @@ export interface SimConnectionOptions {
     configFile: string;
     // Settings file only: "Save to EEPROM" on the simulated UD3 writes into the file
     writeBack: boolean;
-    // The simulator program (ud3sim). On Windows a path in WSL, see common/SimProgram.ts
+    // false: Teslaterm's own simulator, which it builds from the UD3 firmware source when it is missing
+    // (main/connection/simulator/SimBuild.ts); true: the program below. Targets saved before this existed have a
+    // program and count as true (ConnectionConfig.fixTarget)
+    ownProgram: boolean;
+    // The simulator program (ud3sim) if ownProgram. On Windows a path in WSL, see common/SimProgram.ts
     program: string;
     // Windows, for a program given as a Linux path: the WSL distribution ('' = the default one). Not shown any more:
     // a program chosen in the file dialog names its distribution (\\wsl.localhost\<distribution>\...)
