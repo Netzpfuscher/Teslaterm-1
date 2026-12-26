@@ -781,7 +781,7 @@ class FirmwareUpdater {
         });
         // The upload fills the bar up to 90 %; Fibernet's own writing reports no progress, the bar stays there
         ftp.onUploadProgress = (fraction) => {
-            job.state.progress = fraction * FTP_UPLOAD_SHARE;
+            job.state.progress = fraction === undefined ? undefined : fraction * FTP_UPLOAD_SHARE;
             this.scheduleSend();
         };
         return ftp;

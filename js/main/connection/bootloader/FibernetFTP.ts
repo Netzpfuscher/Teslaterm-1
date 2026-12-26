@@ -160,24 +160,75 @@ export class FibernetFTP {
         return undefined;
     }
 
-    // Called with the fraction of an upload handed to the network (0..1), for a progress bar
-    public onUploadProgress: ((fraction: number) => void) | undefined;
+    // Called with the estimated fraction of an upload that Fibernet has received (0..1), for a progress bar;
+    // undefined while there is nothing to go by yet (show "busy" then)
+    public onUploadProgress: ((fraction: number | undefined) => void) | undefined;
+    private stopUploadProgress: (() => void) | undefined;
 
-    /** Sends the upload in pieces so the progress can be reported; ends the data connection after the last one */
+    /**
+     * Sends the upload in pieces and ends the data connection after the last one. Reports how much of it Fibernet has
+     * received, which is not what was written: the operating system takes a large part of the file into its send
+     * buffer at once (hundreds of KB), long before it is on the wire. So:
+     * - What the system takes before it makes us wait for the first time is in its buffer ("ahead"), not received.
+     * - From then on it only takes as much as has left the buffer: received so far = written - ahead, and the
+     *   speed is what was written since then over the time since then.
+     * - After the last piece is written, what is still in the buffer leaves it at that speed (by the clock).
+     * If the system never makes us wait, the speed is unknown: nothing is reported (undefined) instead of a full bar.
+     */
     private writeWithProgress(socket: { write: (chunk: Uint8Array, cb: () => void) => boolean, end: () => void },
                               data: Uint8Array) {
-        const CHUNK = 8192;
+        const CHUNK = 4096;
+        // A piece that is taken slower than this had to wait for room in the buffer
+        const WAITED_MS = 8;
+        // The speed counts once this much was sent after the first wait
+        const MIN_PACED_BYTES = 4 * CHUNK;
         let offset = 0;
+        // Set at the first wait: what was written before it, and when it began
+        let ahead: number | undefined;
+        let pacedSince = 0;
+        // Set when everything is written: the time, and the speed until then (bytes per ms)
+        let writtenAt: number | undefined;
+        let finalSpeed = 0;
+        const report = () => {
+            if (data.length === 0) {
+                return;
+            }
+            if (ahead === undefined || offset - ahead < MIN_PACED_BYTES) {
+                this.onUploadProgress?.(undefined);
+                return;
+            }
+            let received = offset - ahead;
+            if (writtenAt !== undefined) {
+                received += (Date.now() - writtenAt) * finalSpeed;
+            }
+            // Never full before Fibernet says so
+            this.onUploadProgress?.(Math.max(0, Math.min(0.99, received / data.length)));
+        };
+        const timer = setInterval(report, 200);
+        this.stopUploadProgress?.();
+        this.stopUploadProgress = () => clearInterval(timer);
         const next = () => {
-            this.onUploadProgress?.(data.length > 0 ? offset / data.length : 1);
             if (offset >= data.length) {
+                writtenAt = Date.now();
+                if (ahead !== undefined && writtenAt > pacedSince) {
+                    finalSpeed = (offset - ahead) / (writtenAt - pacedSince);
+                }
                 socket.end();
+                report();
                 return;
             }
             const chunk = data.subarray(offset, offset + CHUNK);
-            offset += chunk.length;
-            socket.write(chunk, next);
+            const start = Date.now();
+            socket.write(chunk, () => {
+                if (ahead === undefined && Date.now() - start >= WAITED_MS) {
+                    ahead = offset;
+                    pacedSince = start;
+                }
+                offset += chunk.length;
+                next();
+            });
         };
+        this.onUploadProgress?.(undefined);
         next();
     }
 
@@ -260,8 +311,15 @@ export class FibernetFTP {
             if (dataError && upload) {
                 throw new Error(`Data connection failed during ${command.split(' ')[0]}: ${dataError.message}`);
             }
+            if (upload) {
+                // Fibernet has all of it
+                this.stopUploadProgress?.();
+                this.onUploadProgress?.(1);
+            }
             return Buffer.concat(chunks);
         } finally {
+            this.stopUploadProgress?.();
+            this.stopUploadProgress = undefined;
             dataSocket?.destroy();
             server.close();
         }
