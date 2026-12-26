@@ -1,10 +1,13 @@
 import {useSyncExternalStore} from "react";
 import {CoilID} from "../../../common/constants";
-import {getToMainIPCPerCoil} from "../../../common/IPCConstantsToMain";
-import {CoilSettings, UD3ConfigOption, UD3ConfigType} from "../../../common/IPCConstantsToRenderer";
+import {getToMainIPCPerCoil, IPC_CONSTANTS_TO_MAIN} from "../../../common/IPCConstantsToMain";
+import {
+    CoilSettings, IPC_CONSTANTS_TO_RENDERER, UD3ConfigOption, UD3ConfigType,
+} from "../../../common/IPCConstantsToRenderer";
 import {STEREO_POSITION_MAX, STEREO_POSITION_MIN, STEREO_VOLUME_MAX, StereoSettings} from "../../../common/Stereo";
 import {isSweepRunning} from "../../../common/TuneTypes";
 import {belowMinimum} from "../../../common/UD3Minimums";
+import {CoilVersion, UpdateState} from "../../../common/UpdateTypes";
 import {processIPC} from "../../ipc/IPCProvider";
 import {getTuneStore} from "../tune/TuneStore";
 
@@ -29,6 +32,22 @@ export interface CoilSettingsState {
     sending: boolean;
     // A tuning sweep runs on this coil: the UD3 takes no settings and can't save them until it has ended
     sweepRunning: boolean;
+    // The revision the board itself reports (see reportedBoardRevision); undefined if it reports none
+    boardRevision?: number;
+}
+
+// The UD3 setting for the board revision. A board that reports its revision is never set to another one.
+export const BOARD_REVISION_SETTING = 'hw_rev';
+
+/**
+ * The revision a UD3 board reports through its strap pins (UD3 feature "hw_rev": 1 = 3.1b, 2 = 3.1c). undefined where
+ * the board reports none (0: boards up to 3.1a, QFN boards, the simulator) or the firmware doesn't say (older firmware):
+ * there the revision is the setting hw_rev, chosen by the user.
+ */
+export function reportedBoardRevision(version: CoilVersion | undefined): number | undefined {
+    const text = version?.hwRev?.trim();
+    const revision = text !== undefined && /^[0-9]+$/.test(text) ? Number(text) : 0;
+    return revision > 0 ? revision : undefined;
 }
 
 /*
@@ -157,7 +176,8 @@ class CoilSettingsStore {
         // Changes that the UD3 now holds are done; the others stay
         const edits = Object.fromEntries(Object.entries(this.state.edits).filter(([name, value]) => {
             const option = options.find((o) => o.name === name);
-            return option !== undefined && (temporary(name) || !sameValue(option.current, value));
+            return option !== undefined && (temporary(name) || !sameValue(option.current, value)) &&
+                this.mayEdit(name, value);
         }));
         window.clearTimeout(this.sendingTimer);
         this.set({...this.state, edits, options, sending: false});
@@ -179,7 +199,7 @@ class CoilSettingsStore {
         const edits = {...this.state.edits};
         for (const [name, value] of Object.entries(values)) {
             const option = this.state.options?.find((o) => o.name === name);
-            if (!option) {
+            if (!option || !this.mayEdit(name, value)) {
                 continue;
             }
             if (option.current === value) {
@@ -242,6 +262,25 @@ class CoilSettingsStore {
         return parms.size > 0;
     }
 
+    /** What the UD3 reports about its board arrived (with the version info of the session's coils) */
+    public setBoardRevision(revision: number | undefined) {
+        if (revision === this.state.boardRevision) {
+            return;
+        }
+        this.state = {...this.state, boardRevision: revision};
+        // A change to another revision than the board's goes
+        this.set({
+            ...this.state,
+            edits: Object.fromEntries(Object.entries(this.state.edits).filter(([n, v]) => this.mayEdit(n, v))),
+        });
+    }
+
+    /** False for the board revision of a board that reports another one itself */
+    private mayEdit(name: string, value: string) {
+        return name !== BOARD_REVISION_SETTING || this.state.boardRevision === undefined ||
+            Number(value) === this.state.boardRevision;
+    }
+
     private setSweepRunning(running: boolean) {
         if (running === this.state.sweepRunning) {
             return;
@@ -270,10 +309,27 @@ export function changedNames(state: CoilSettingsState, names?: string[]): string
 }
 
 const stores = new Map<CoilID, CoilSettingsStore>();
+// What the UD3s report about themselves (main/updates/UpdateCheck.ts): the board revision comes from there
+let versions: UpdateState | undefined;
+let listeningForVersions = false;
+
+function boardRevisionOf(coil: CoilID) {
+    return reportedBoardRevision(versions?.coils.find((c) => c.coil === coil && c.connected)?.version);
+}
 
 export function settingsStore(coil: CoilID) {
+    if (!listeningForVersions) {
+        listeningForVersions = true;
+        processIPC.on(IPC_CONSTANTS_TO_RENDERER.updateState, (state) => {
+            versions = state;
+            stores.forEach((store, id) => store.setBoardRevision(boardRevisionOf(id)));
+        });
+        processIPC.send(IPC_CONSTANTS_TO_MAIN.updates.requestState, undefined);
+    }
     if (!stores.has(coil)) {
-        stores.set(coil, new CoilSettingsStore(coil));
+        const store = new CoilSettingsStore(coil);
+        store.setBoardRevision(boardRevisionOf(coil));
+        stores.set(coil, store);
     }
     return stores.get(coil);
 }

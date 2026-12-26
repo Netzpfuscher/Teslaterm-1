@@ -13,7 +13,8 @@ import {DutyCompressorEditor} from "./DutyCompressorEditor";
 import {EditorProps} from "./EditorParts";
 import {LimitsEditor} from "./LimitsEditor";
 import {
-    CoilSettingsState, sameValue, SettingOption, settingStep, SettingsStore, useCoilSettings, valueProblem,
+    BOARD_REVISION_SETTING, CoilSettingsState, sameValue, SettingOption, settingStep, SettingsStore, useCoilSettings,
+    valueProblem,
 } from "./SettingsStore";
 import {StereoEditor} from "./StereoEditor";
 
@@ -37,14 +38,69 @@ const SHORT_HEIGHT = 380;
 interface SectionContent {
     section: SettingSection;
     options: SettingOption[];
+    // The section shows the board revision as the board reports it (not a setting to change)
+    boardRevision?: number;
 }
 
-function sectionsOf(options: SettingOption[]): SectionContent[] {
+/**
+ * The settings by section. A board that reports its revision itself has it shown in "Hardware" as a fact; the setting
+ * hw_rev, where the UD3 still lists it, is not offered.
+ */
+function sectionsOf(options: SettingOption[], boardRevision: number | undefined): SectionContent[] {
+    const editable = boardRevision === undefined ? options : options.filter((o) => o.name !== BOARD_REVISION_SETTING);
+    const revisionSection = settingSection(BOARD_REVISION_SETTING);
     return ALL_SETTING_SECTIONS.map((section) => ({
-        options: options.filter((o) => settingSection(o.name) === section)
+        boardRevision: section === revisionSection ? boardRevision : undefined,
+        options: editable.filter((o) => settingSection(o.name) === section)
             .sort((a, b) => compareSettingNames(section, a.name, b.name)),
         section,
-    })).filter((content) => content.options.length > 0);
+    })).filter((content) => content.options.length > 0 || content.boardRevision !== undefined);
+}
+
+function revisionName(revision: number) {
+    return UD3_SETTING_LABELS[BOARD_REVISION_SETTING].choices.find((c) => c.value === revision)?.label ??
+        `${revision} (not known to Teslaterm)`;
+}
+
+const BOARD_REVISION_WORDS = ['board revision', BOARD_REVISION_SETTING, 'hardware revision'];
+
+/**
+ * The revision the board reports, as a line that can't be changed. If the UD3 still has the setting hw_rev (firmware
+ * that doesn't take the board's own revision by itself) and it says something else, that is pointed out and can be
+ * put right; no other revision can be chosen.
+ */
+function BoardRevisionRow(props: {revision: number, state: CoilSettingsState, store: SettingsStore}) {
+    const {revision, state, store} = props;
+    const stored = state.options?.find((o) => o.name === BOARD_REVISION_SETTING);
+    const mismatch = stored !== undefined && Number(stored.current) !== revision;
+    const fixPending = mismatch && Number(state.edits[BOARD_REVISION_SETTING]) === revision;
+    return <div className={'tt-set-row' + (fixPending ? ' tt-set-row-changed' : '')}>
+        <div className={'tt-set-row-text'}>
+            <Hint placement={'top-start'} hint={'The board tells the UD3 its revision itself (through pins that are ' +
+                'wired differently on each revision), so it is not a setting: choosing another one would make the ' +
+                'UD3 drive the board the wrong way (gate drive voltage setting, analog inputs).'}>
+                <span className={'tt-set-label'}>
+                    Board revision<span className={'tt-set-raw'}>{BOARD_REVISION_SETTING}</span>
+                </span>
+            </Hint>
+            <div className={'tt-set-help'}>Reported by the board, cannot be changed</div>
+            {mismatch && <div className={'tt-set-problem'} role={'alert'}>
+                The setting stored in the UD3 says “{revisionName(Number(stored.current))}”, which does not match
+                the board: the UD3 may be driving it the wrong way (gate drive voltage setting, analog inputs).
+                {fixPending ? ' The correction is not sent yet: use Send below.' : ''}
+            </div>}
+        </div>
+        <div className={'tt-set-row-field'}>
+            <div className={'tt-set-field tt-set-fixed'}><Icon name={'lock'}/> {revisionName(revision)}</div>
+            {mismatch && !fixPending && <Hint hint={'Changes the stored setting to the revision the board reports. ' +
+                'It is sent with "Send to the UD3" like any other change.'}>
+                <button type={'button'} className={'tt-chip-btn'}
+                    onClick={() => store.edit(BOARD_REVISION_SETTING, String(revision))}>
+                    Set it to {revisionName(revision)}
+                </button>
+            </Hint>}
+        </div>
+    </div>;
 }
 
 function matches(option: SettingOption, needle: string) {
@@ -151,6 +207,8 @@ function Section(props: {
     content: SectionContent,
     // The rows to show (all, or the ones the search found)
     shown: SettingOption[],
+    // The board revision line belongs to what is shown
+    showBoardRevision: boolean,
     open: boolean,
     toggle: () => any,
     state: CoilSettingsState,
@@ -160,7 +218,8 @@ function Section(props: {
 }) {
     const {content, state, store} = props;
     const {section} = content;
-    const changed = store.changedNames(content.options.map((o) => o.name)).length;
+    const changed = store.changedNames([...content.options.map((o) => o.name),
+        ...(content.boardRevision !== undefined ? [BOARD_REVISION_SETTING] : [])]).length;
     return <section className={'tt-set-section' + (props.open ? ' tt-set-section-open' : '')}>
         <h3 className={'tt-set-heading'}>
             <button type={'button'} className={'tt-set-head'} aria-expanded={props.open} onClick={props.toggle}>
@@ -180,6 +239,8 @@ function Section(props: {
         {props.open && <div className={'tt-set-body'}>
             {props.editor}
             <div className={'tt-set-rows'}>
+                {props.showBoardRevision && content.boardRevision !== undefined &&
+                    <BoardRevisionRow revision={content.boardRevision} state={state} store={store}/>}
                 {props.shown.map((option) => <SettingRow
                     key={option.name}
                     option={option}
@@ -210,6 +271,8 @@ export function SettingsTab(props: SettingsTabProps) {
     // Per section, on this computer; a section not in here is closed
     const [open, setOpen] = useStoredState<{[id: string]: boolean}>('tt-settings-open', {});
     const [visual, setVisual] = useStoredState('tt-settings-visual', true);
+    // Something an import left out, until it is closed
+    const [importNote, setImportNote] = useState<string>();
     useEffect(() => {
         if (props.visible && connected) {
             store.request();
@@ -245,13 +308,19 @@ export function SettingsTab(props: SettingsTabProps) {
     if (!state.options) {
         return <div className={'tt-empty-note'}>Reading the settings of the UD3…</div>;
     }
-    const sections = sectionsOf(state.options);
+    const sections = sectionsOf(state.options, state.boardRevision);
     const needle = search.trim().toLowerCase();
     const found = sections.map((content) => {
         const wholeSection = [content.section.title, content.section.description]
             .some((text) => text.toLowerCase().includes(needle));
-        return {content, shown: needle && !wholeSection ? content.options.filter((o) => matches(o, needle)) : content.options};
-    }).filter((entry) => entry.shown.length > 0);
+        const all = !needle || wholeSection;
+        return {
+            content,
+            showBoardRevision: content.boardRevision !== undefined &&
+                (all || BOARD_REVISION_WORDS.some((words) => words.includes(needle))),
+            shown: all ? content.options : content.options.filter((o) => matches(o, needle)),
+        };
+    }).filter((entry) => entry.shown.length > 0 || entry.showBoardRevision);
     const changed = store.changedNames();
     const invalid = changed.filter((name) =>
         valueProblem(state.options.find((o) => o.name === name), state.edits[name]) !== undefined);
@@ -284,6 +353,12 @@ export function SettingsTab(props: SettingsTabProps) {
         }
         try {
             const data = JSON.parse(file.content);
+            // A board that reports its revision keeps it, whatever the file says (the store leaves it out)
+            const fileRevision = data[BOARD_REVISION_SETTING];
+            setImportNote(state.boardRevision !== undefined && fileRevision !== undefined &&
+                Number(fileRevision) !== state.boardRevision ?
+                `The file's board revision (${revisionName(Number(fileRevision))}) was left out: this board reports ` +
+                `its own (${revisionName(state.boardRevision)}).` : undefined);
             store.editAll(Object.fromEntries(state.options
                 .filter((o) => !o.local && data[o.name] !== undefined && !sameValue(String(data[o.name]), o.current))
                 .map((o) => [o.name, String(data[o.name])])));
@@ -352,13 +427,19 @@ export function SettingsTab(props: SettingsTabProps) {
             </TTDropdown>
         </div>
         <div className={'tt-set-list'}>
+            {importNote && <div className={'tt-set-note'} role={'status'}>
+                <Icon name={'info-circle'}/> <span>{importNote}</span>
+                <button type={'button'} className={'tt-icon-btn'} aria-label={'Close'}
+                    onClick={() => setImportNote(undefined)}><Icon name={'x-lg'}/></button>
+            </div>}
             {found.length === 0 && <div className={'tt-empty-note'}>No setting matches “{search}”.</div>}
-            {found.map(({content, shown}) => {
+            {found.map(({content, shown, showBoardRevision}) => {
                 const Editor = VISUAL_EDITORS[content.section.id];
                 return <Section
                     key={content.section.id}
                     content={content}
                     shown={shown}
+                    showBoardRevision={showBoardRevision}
                     // A search shows what it found
                     open={needle ? true : !!open[content.section.id]}
                     toggle={() => !needle && setOpen({...open, [content.section.id]: !open[content.section.id]})}

@@ -463,7 +463,9 @@ export const UD3_SETTING_LABELS: {[name: string]: SettingInfo} = {
     // Hardware
     hw_rev: {
         choices: [{label: '3.0 to 3.1a', value: 0}, {label: '3.1b', value: 1}, {label: '3.1c', value: 2}],
-        hint: 'The revision printed on your UD3 board.' + HALT_NOTE,
+        hint: 'The revision printed on your UD3 board. This UD3 did not report the revision of its board, so it ' +
+            'has to be chosen here. A wrong choice changes how the UD3 drives the board (gate drive voltage ' +
+            'setting, analog inputs).' + HALT_NOTE,
         label: 'Board revision',
     },
     vdrive: {hint: 'Supply voltage of the gate drive (boards from revision 3.1b).' + HALT_NOTE,

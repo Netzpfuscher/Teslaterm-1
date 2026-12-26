@@ -2613,6 +2613,15 @@ button.tt-sidebar-rail-btn:hover { color: var(--tt-text); }
 .tt-set-switch .form-check-label { min-width: 22px; }
 .tt-set-range { color: var(--tt-muted); font-family: var(--tt-font-mono); font-size: 10.5px; white-space: nowrap; }
 .tt-set-problem { color: var(--tt-danger); font-size: 11.5px; }
+/* A value that is shown but can't be changed (the revision a board reports) */
+.tt-set-fixed { gap: 6px; font-weight: 600; color: var(--tt-text-strong); }
+.tt-set-fixed .bi { color: var(--tt-muted); }
+/* A note above the list (what an import left out) */
+.tt-set-note {
+    display: flex; align-items: center; gap: 8px; margin-bottom: 8px; padding: 6px 10px;
+    border: 1px solid var(--tt-border); border-radius: 8px; background: var(--tt-surface-2); font-size: 12.5px;
+}
+.tt-set-note > span { flex: 1 1 auto; }
 
 .tt-set-revert {
     padding: 0;
