@@ -36,7 +36,7 @@ export interface CoilSettingsState {
     boardRevision?: number;
 }
 
-// The UD3 setting for the board revision. A board that reports its revision is never set to another one.
+// The UD3 setting for the board revision. Never written for a board that reports its revision itself.
 export const BOARD_REVISION_SETTING = 'hw_rev';
 
 /**
@@ -177,7 +177,7 @@ class CoilSettingsStore {
         const edits = Object.fromEntries(Object.entries(this.state.edits).filter(([name, value]) => {
             const option = options.find((o) => o.name === name);
             return option !== undefined && (temporary(name) || !sameValue(option.current, value)) &&
-                this.mayEdit(name, value);
+                this.mayEdit(name);
         }));
         window.clearTimeout(this.sendingTimer);
         this.set({...this.state, edits, options, sending: false});
@@ -199,7 +199,7 @@ class CoilSettingsStore {
         const edits = {...this.state.edits};
         for (const [name, value] of Object.entries(values)) {
             const option = this.state.options?.find((o) => o.name === name);
-            if (!option || !this.mayEdit(name, value)) {
+            if (!option || !this.mayEdit(name)) {
                 continue;
             }
             if (option.current === value) {
@@ -268,17 +268,16 @@ class CoilSettingsStore {
             return;
         }
         this.state = {...this.state, boardRevision: revision};
-        // A change to another revision than the board's goes
+        // A change of the revision goes
         this.set({
             ...this.state,
-            edits: Object.fromEntries(Object.entries(this.state.edits).filter(([n, v]) => this.mayEdit(n, v))),
+            edits: Object.fromEntries(Object.entries(this.state.edits).filter(([n]) => this.mayEdit(n))),
         });
     }
 
-    /** False for the board revision of a board that reports another one itself */
-    private mayEdit(name: string, value: string) {
-        return name !== BOARD_REVISION_SETTING || this.state.boardRevision === undefined ||
-            Number(value) === this.state.boardRevision;
+    /** False for the board revision of a board that reports it itself */
+    private mayEdit(name: string) {
+        return name !== BOARD_REVISION_SETTING || this.state.boardRevision === undefined;
     }
 
     private setSweepRunning(running: boolean) {

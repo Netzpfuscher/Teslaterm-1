@@ -65,16 +65,15 @@ function revisionName(revision: number) {
 const BOARD_REVISION_WORDS = ['board revision', BOARD_REVISION_SETTING, 'hardware revision'];
 
 /**
- * The revision the board reports, as a line that can't be changed. If the UD3 still has the setting hw_rev (firmware
- * that doesn't take the board's own revision by itself) and it says something else, that is pointed out and can be
- * put right; no other revision can be chosen.
+ * The revision the board reports, as a line that can't be changed. Teslaterm never writes hw_rev for such a board:
+ * current firmware takes the board's own revision at every start. Older firmware may still list the setting with
+ * another value; that is only mentioned.
  */
-function BoardRevisionRow(props: {revision: number, state: CoilSettingsState, store: SettingsStore}) {
-    const {revision, state, store} = props;
+function BoardRevisionRow(props: {revision: number, state: CoilSettingsState}) {
+    const {revision, state} = props;
     const stored = state.options?.find((o) => o.name === BOARD_REVISION_SETTING);
-    const mismatch = stored !== undefined && Number(stored.current) !== revision;
-    const fixPending = mismatch && Number(state.edits[BOARD_REVISION_SETTING]) === revision;
-    return <div className={'tt-set-row' + (fixPending ? ' tt-set-row-changed' : '')}>
+    const differs = stored !== undefined && Number(stored.current) !== revision;
+    return <div className={'tt-set-row'}>
         <div className={'tt-set-row-text'}>
             <Hint placement={'top-start'} hint={'The board tells the UD3 its revision itself (through pins that are ' +
                 'wired differently on each revision), so it is not a setting: choosing another one would make the ' +
@@ -84,21 +83,13 @@ function BoardRevisionRow(props: {revision: number, state: CoilSettingsState, st
                 </span>
             </Hint>
             <div className={'tt-set-help'}>Reported by the board, cannot be changed</div>
-            {mismatch && <div className={'tt-set-problem'} role={'alert'}>
-                The setting stored in the UD3 says “{revisionName(Number(stored.current))}”, which does not match
-                the board: the UD3 may be driving it the wrong way (gate drive voltage setting, analog inputs).
-                {fixPending ? ' The correction is not sent yet: use Send below.' : ''}
+            {differs && <div className={'tt-set-help'}>
+                The value stored in this UD3 is “{revisionName(Number(stored.current))}”. Current UD3 firmware
+                corrects this by itself at every start.
             </div>}
         </div>
         <div className={'tt-set-row-field'}>
             <div className={'tt-set-field tt-set-fixed'}><Icon name={'lock'}/> {revisionName(revision)}</div>
-            {mismatch && !fixPending && <Hint hint={'Changes the stored setting to the revision the board reports. ' +
-                'It is sent with "Send to the UD3" like any other change.'}>
-                <button type={'button'} className={'tt-chip-btn'}
-                    onClick={() => store.edit(BOARD_REVISION_SETTING, String(revision))}>
-                    Set it to {revisionName(revision)}
-                </button>
-            </Hint>}
         </div>
     </div>;
 }
@@ -218,8 +209,7 @@ function Section(props: {
 }) {
     const {content, state, store} = props;
     const {section} = content;
-    const changed = store.changedNames([...content.options.map((o) => o.name),
-        ...(content.boardRevision !== undefined ? [BOARD_REVISION_SETTING] : [])]).length;
+    const changed = store.changedNames(content.options.map((o) => o.name)).length;
     return <section className={'tt-set-section' + (props.open ? ' tt-set-section-open' : '')}>
         <h3 className={'tt-set-heading'}>
             <button type={'button'} className={'tt-set-head'} aria-expanded={props.open} onClick={props.toggle}>
@@ -240,7 +230,7 @@ function Section(props: {
             {props.editor}
             <div className={'tt-set-rows'}>
                 {props.showBoardRevision && content.boardRevision !== undefined &&
-                    <BoardRevisionRow revision={content.boardRevision} state={state} store={store}/>}
+                    <BoardRevisionRow revision={content.boardRevision} state={state}/>}
                 {props.shown.map((option) => <SettingRow
                     key={option.name}
                     option={option}
