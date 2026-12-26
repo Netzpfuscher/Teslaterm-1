@@ -159,3 +159,15 @@ BaseType_t xStreamBufferIsEmpty(StreamBufferHandle_t buffer) {
 void vStreamBufferDelete(StreamBufferHandle_t buffer) {
     (void) buffer;
 }
+
+/* tasks/tsk_analog.c isn't compiled in: no bus current is measured in the preview. Only the grid status text of
+ * cli_common.c and tsk_duty.c's limiter update read it; the preview never runs that update (no duty task), so the
+ * breaker limiter stays at full current whatever grid_fuse is set to. */
+int32_t tsk_analog_bus_i_avg_dA(void) {
+    return 0;
+}
+
+/* The simulator's command line options (simulator/sim_config.c isn't compiled in), read by sim_hw.c's EEPROM
+ * functions: all zero = no --config file, the EEPROM behaves as without options. */
+#include "sim_config.h"
+sim_options_t sim_options;
