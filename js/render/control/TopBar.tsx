@@ -296,9 +296,10 @@ export function TopBar(props: TopBarProps) {
             <Dropdown.Item
                 as={'button'}
                 onClick={props.saveFlightLog}
-                title={'Save the recent telemetry and events of every coil to a file (one per coil)'}
+                title={'Save the recent telemetry and events of every coil to a file (one per coil). ' +
+                    'Teslaterm asks where to save each file'}
             >
-                <span className={'tt-rec-dot'}/> Save black box recording
+                <span className={'tt-rec-dot'}/> Save black box recording…
             </Dropdown.Item>
             <Dropdown.Divider/>
             {props.backToConnect ?

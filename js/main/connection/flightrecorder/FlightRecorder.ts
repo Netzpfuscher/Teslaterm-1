@@ -1,3 +1,5 @@
+import {dialog} from "electron";
+import * as path from "path";
 import {Worker} from "worker_threads";
 import {CoilID} from "../../../common/constants";
 import {
@@ -8,6 +10,7 @@ import {
 } from "../../../common/FlightRecorderTypes";
 import {ToastSeverity} from "../../../common/IPCConstantsToRenderer";
 import {ipcs} from "../../ipc/IPCProvider";
+import {mainWindow} from "../../main_electron";
 import * as microtime from "../../microtime";
 import {makeFlightRecorderWorker} from "./FlightRecordingWorker";
 
@@ -18,6 +21,12 @@ export interface FlightRecorderEvent {
 }
 
 const MAX_STORED_BYTES = 5e6;
+
+// The folder the last black box file went to: the next save dialog opens there (until then the system picks, usually
+// the folder used last time)
+let lastExportFolder: string | undefined;
+// Save dialogs come one after another ("save" with several coils connected asks once per coil)
+let exportQueue: Promise<void> = Promise.resolve();
 
 function makeFlightRecordingBuffer(coil: CoilID): FlightRecordingBuffer {
     return {
@@ -72,14 +81,34 @@ export class FlightRecorder {
         }
     }
 
-    /** Saves the recorded events, and the scope's memory if given, to a file (in a worker thread) */
+    /**
+     * Asks where to save, then writes the recorded events, and the scope's memory if given, to that file (in a worker
+     * thread). Cancelling the dialog saves nothing.
+     */
     public exportAsFile(scope?: ScopeSnapshot) {
         const now = new Date();
         const two = (n: number) => n.toString().padStart(2, '0');
         const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}_` +
             `${two(now.getHours())}-${two(now.getMinutes())}-${two(now.getSeconds())}`;
-        const file = `tt-black-box-${stamp}-coil${this.coil + 1}.zip`;
-        this.worker.postMessage([this.oldBuffer, this.activeBuffer, file, scope]);
+        const name = `tt-black-box-${stamp}-coil${this.coil + 1}.zip`;
+        exportQueue = exportQueue.then(async () => {
+            const target = await dialog.showSaveDialog(mainWindow, {
+                defaultPath: lastExportFolder ? path.join(lastExportFolder, name) : name,
+                filters: [{extensions: ['zip'], name: 'Teslaterm black box recording'}],
+                title: `Save the black box recording of coil ${this.coil + 1}`,
+            });
+            if (target.canceled || !target.filePath) {
+                return;
+            }
+            lastExportFolder = path.dirname(target.filePath);
+            // The buffers as they are now: what happened while the dialog was open is in the file too
+            this.worker.postMessage([this.oldBuffer, this.activeBuffer, target.filePath, scope]);
+        }).catch((error) => {
+            console.error('While asking where to save the black box recording', error);
+            ipcs.coilMisc(this.coil).openToast(
+                'Black box recording', 'Could not save the black box recording!', ToastSeverity.error, 'flight-record',
+            );
+        });
     }
 }
 
