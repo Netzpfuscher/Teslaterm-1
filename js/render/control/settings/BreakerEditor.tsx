@@ -6,13 +6,16 @@ import {editorNumber, EditorFrame, EditorProps, EditorSlider, EditorTools, hasOp
  * The UD3's mains breaker limiter (common/ud3core/tasks/tsk_duty.c, grid_regulator_update, every 100 ms). The values
  * below are the firmware's; the picture only draws what follows from the settings, nothing is measured here.
  * - Line current per phase (RMS) = average bus current (CT2) × supply factor × form factor (grid_form, 0 = typical)
- * - above grid_fuse × grid_margin %: the duty limit is turned down (by 0.5 % of it and more per 100 ms, the more the
- *   further above), back up by 0.2 % per 100 ms below 85 % of that limit; a QCW pulse is stopped
+ * - above grid_fuse × grid_margin %: the primary current limit of the pulses is turned down (a regulation loop holds
+ *   the line current at the limit), so the coil gets quieter while ontime, timing and duty stay; it goes back up when
+ *   the line current is more than 5 % below the limit. The lowest it goes is min_tr_current: if the line current is
+ *   still too high there for 1.5 s, the coil is stopped. A QCW coil gets its ramp lowered and a running pulse stopped
  * - thermal model of the breaker: heat follows (I / rating)² with the time constant tau; at x_hold² the coil is
  *   stopped (kill bit, bus off). From cold at a constant current x × rating that takes
  *   tau × ln(x² / (x² − x_hold²)), with tau = t_ref / ln(x_ref² / (x_ref² − x_hold²))
- * - above 0.6 × x_mag (the breaker's instant trip, less a margin for the current peaks): the output is halved every
- *   100 ms, and the coil is stopped if the current is still there after 500 ms
+ * - above 0.6 × x_mag (the breaker's instant trip, less a margin for the current peaks): the primary current limit
+ *   goes to its minimum at once, and the coil is stopped if the line current is still there after 500 ms
+ * Every stop sets the kill bit and the "Fuse" fault (signal 6) and switches the bus off; "kill reset" clears it.
  */
 
 const GRID_OPTIONS = ['grid_fuse', 'grid_breaker', 'grid_supply', 'grid_margin', 'grid_form'];
@@ -114,7 +117,8 @@ function TripChart(props: {breaker: BreakerModel, rating: number, margin: number
     const tTicks: Array<[number, string]> = [[0.1, '0.1 s'], [1, '1 s'], [10, '10 s'], [100, '100 s'], [1000, '17 min']];
     return <Hint hint={'How long the coil may draw a line current before the UD3 stops it, starting cold. Both axes ' +
         'are logarithmic, like the trip curves in a breaker\'s data sheet. Green: runs freely. Orange: the UD3 ' +
-        'turns the duty down, so the current normally goes back into the green. Red: the coil is stopped.'}>
+        'makes the coil quieter (it lowers the primary current, the notes stay as they are), so the line current ' +
+        'normally goes back into the green. Red: the coil is stopped.'}>
         <svg className={'tt-grid-chart' + (off ? ' tt-grid-chart-off' : '')} viewBox={`0 0 ${width} ${height}`}
             role={'img'} aria-label={'Time until the coil is stopped over the line current'}>
             <rect x={left} y={6} width={x(xLimit) - left} height={plotH} className={'tt-grid-free'}/>
@@ -138,7 +142,7 @@ function TripChart(props: {breaker: BreakerModel, rating: number, margin: number
             <polyline points={line} className={'tt-grid-curve'}/>
             <text x={left + 4} y={18} className={'tt-grid-label'}>runs freely</text>
             <text x={x(X_MAX) - 4} y={18} textAnchor={'end'} className={'tt-grid-label'}>coil stopped</text>
-            <text x={x(xLimit) + 4} y={6 + plotH - 6} className={'tt-grid-label'}>duty turned down</text>
+            <text x={x(xLimit) + 4} y={6 + plotH - 6} className={'tt-grid-label'}>coil made quieter</text>
             {off && <text x={left + plotW / 2} y={6 + plotH / 2} textAnchor={'middle'} className={'tt-grid-off-text'}>
                 Limiter off
             </text>}
@@ -184,12 +188,17 @@ export function BreakerEditor(props: EditorProps) {
             <TripChart breaker={breaker} rating={rating} margin={margin}/>
             {on ? <ul className={'tt-set-visual-words'}>
                 <li>Runs freely up to <b>{amps(limit)}</b> per phase ({margin} % of {rating} A).</li>
-                <li>Above that the UD3 turns the duty down step by step until the current is back below it (a QCW
-                    pulse is ended instead).</li>
+                <li>Above that the UD3 makes the coil quieter: it lowers the primary current of the pulses until
+                    the line current is back at the limit. Notes keep their timing and length, only the sparks get
+                    smaller. (A QCW pulse is ended instead.)</li>
+                <li>It can go down as far as the “Min primary current” setting. If the line current is still too
+                    high there, the coil is stopped after 1.5 s.</li>
                 <li>Stops the coil (kill bit set, bus off) when a {breaker.name} breaker would be close to tripping:
                     after about <b>{duration(thermalTripSeconds(breaker, xExample))}</b> at {amps(xExample * rating)},
                     never from heat below {amps(breaker.xHold * rating)}, and after {INSTANT_TRIP_S} s
                     above <b>{amps(xInstant * rating)}</b>.</li>
+                <li>After a stop the alarm list says why, and the signal “Fuse” is in fault. Find the cause (lower
+                    the volume or duty, or check the breaker settings), then use “Reset kill bit”.</li>
                 <li>Line current = bus current (CT2) × {supply.factor.toFixed(2)} × form
                     factor {form.toFixed(2)}{formSet === 0 ? ' (typical)' : ''}. Nothing else is measured, so the
                     bus current sensor has to be set up right.</li>
@@ -234,8 +243,8 @@ export function BreakerEditor(props: EditorProps) {
             </select>
         </div>
         <EditorSlider store={store} name={'grid_margin'} label={'Continuous limit'} min={10} max={100} reset={80}
-            hint={'The share of the breaker rating the coil may draw all the time. Above it the UD3 turns the duty ' +
-                'down.'}
+            hint={'The share of the breaker rating the coil may draw all the time. Above it the UD3 makes the coil ' +
+                'quieter (it lowers the primary current).'}
             shown={on ? `${margin} % · ${amps(limit)}` : `${margin} %`}/>
         <EditorSlider store={store} name={'grid_form'} label={'Form factor'} min={1} max={2.5} step={0.01}
             disabled={formSet === 0}

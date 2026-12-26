@@ -221,8 +221,9 @@ export const UD3_SETTING_LABELS: {[name: string]: SettingInfo} = {
         unit: 'A',
     },
     min_tr_current: {
-        hint: 'The primary current limit at the lowest volume. Volume moves the limit between this and the maximum.' +
-            HALT_NOTE,
+        hint: 'The primary current limit at the lowest volume. Volume moves the limit between this and the maximum. ' +
+            'It is also as far down as the mains breaker limiter can turn the coil: if the line current is still ' +
+            'too high there, the coil is stopped.' + HALT_NOTE,
         label: 'Min primary current',
         unit: 'A',
     },
@@ -277,7 +278,8 @@ export const UD3_SETTING_LABELS: {[name: string]: SettingInfo} = {
         label: 'Supply',
     },
     grid_margin: {
-        hint: 'The UD3 turns the duty down when the line current is above this share of the breaker rating.',
+        hint: 'The UD3 makes the coil quieter (it lowers the primary current, not the notes) when the line current ' +
+            'is above this share of the breaker rating.',
         label: 'Continuous limit',
         unit: '%',
     },

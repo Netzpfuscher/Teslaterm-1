@@ -77,7 +77,10 @@ const EXPLANATIONS: {[id: number]: string} = {
     3: UVLO_TEXT,
     4: TEMP_TEXT(1),
     5: TEMP_TEXT(2),
-    6: 'Fuse blown (the current firmware doesn\'t set this).',
+    6: 'The mains breaker limiter stopped the coil (kill bit set, bus off) so that your breaker or fuse stays in: ' +
+        'the line current was still too high with the coil turned down as far as it goes (Min primary current), ' +
+        'or the breaker was close to tripping. The alarm list says which. Lower the volume or the duty, or check ' +
+        'the settings under "Mains breaker limiter", then reset the kill bit to clear it.',
     7: 'The bus is waiting to charge. If it stays like this, check the mains connection, the precharge resistors and ' +
         'the contactors.',
     8: 'The connection to the PC was lost (the watchdog timed out). Reset the kill bit to clear it.',

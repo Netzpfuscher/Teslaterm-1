@@ -264,6 +264,11 @@ function displayName(name: string) {
         case 'Primary_RMS': return 'Primary RMS current';
         case 'Current': return 'Supply current';
         case 'Dutycycle': return 'Duty cycle';
+        // The mains breaker limiter: line current per phase, how far it has the primary current turned down (100 %:
+        // not at all) and how warm its model of the breaker is (100 %: it stops the coil)
+        case 'Grid_I': return 'Line current';
+        case 'Grid_scale': return 'Breaker limiter';
+        case 'Fuse': return 'Breaker heat';
         case 'Voices': return 'MIDI voices';
         case INTERRUPTER_FREQUENCY: return 'TR frequency';
         default: return name.replace(/_/g, ' ');
