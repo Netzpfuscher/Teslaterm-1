@@ -189,54 +189,25 @@ function useFaderBasics(props: FaderProps) {
     };
 }
 
-function useDrag(
-    props: FaderProps, fraction: (ev: React.PointerEvent, rect: DOMRect) => number,
-) {
-    const dragging = useRef(false);
-    const set = (ev: React.PointerEvent) => {
-        const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-        const raw = props.min + fraction(ev, rect) * (props.max - props.min);
-        const step = props.step || 1;
-        props.onChange(clamp(Math.round(raw / step) * step, props.min, props.max));
-    };
-    return {
-        ...useFaderBasics(props),
-        onPointerDown: (ev: React.PointerEvent) => {
-            if (props.disabled || ev.button !== 0) {
-                return;
-            }
-            // No text selection / native drag starting from the fader (those cancel the pointer)
-            ev.preventDefault();
-            (ev.currentTarget as HTMLElement).focus({preventScroll: true});
-            (ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId);
-            dragging.current = true;
-            set(ev);
-        },
-        onPointerMove: (ev: React.PointerEvent) => {
-            if (dragging.current && !(ev.buttons & 1)) {
-                // The button was released without a pointerup reaching the fader: don't follow the mouse any more
-                dragging.current = false;
-            } else if (dragging.current) {
-                set(ev);
-            }
-        },
-        onPointerUp: () => dragging.current = false,
-        onPointerCancel: () => dragging.current = false,
-        onLostPointerCapture: () => dragging.current = false,
-    };
-}
-
-// Knob: dragging this many pixels (up or to the right) turns it through its whole range; with Shift ten times as far
+// Dragging a level control with Shift held moves it this many times finer
+const DRAG_FINE_FACTOR = 10;
+// The pointer has to move this far before a level control follows it, so a click or a double-click never changes
+// the value
+const DRAG_DEAD_ZONE = 3;
+// Knob: dragging this many pixels (up or to the right) turns it through its whole range
 const KNOB_PIXELS_FULL_RANGE = 200;
-const KNOB_FINE_FACTOR = 10;
-// The mouse has to move this far before a knob starts to turn, so a click or a double-click never changes the value
-const KNOB_DEAD_ZONE = 3;
 
 /**
- * Turning a knob: the value follows how far the mouse moved since it went down (up / right: more, down / left: less),
- * never where it went down. A click alone changes nothing.
+ * Dragging a level control (fader or knob). The value follows how far the pointer moved since it went down, starting
+ * from the value it had, never where the pointer went down: a click alone changes nothing, wherever it lands. These
+ * controls set output levels of a Tesla coil, so a slip of the mouse must not jump one to a far value.
+ * Mouse, touch and pen all arrive as pointer events (the elements have touch-action: none).
+ * @param travel how far the pointer moved in the control's direction, in pixels (positive raises the value)
+ * @param fullRange the distance in pixels that covers the whole range
  */
-function useTurn(props: FaderProps) {
+function useDrag(
+    props: FaderProps, travel: (dx: number, dy: number) => number, fullRange: (element: HTMLElement) => number,
+) {
     // Where the current stretch of the drag started (a new stretch starts when Shift is pressed or released)
     const drag = useRef<{x: number, y: number, value: number, fine: boolean, moved: boolean}>(undefined);
     const stop = () => drag.current = undefined;
@@ -246,6 +217,7 @@ function useTurn(props: FaderProps) {
             if (props.disabled || ev.button !== 0) {
                 return;
             }
+            // No text selection / native drag starting from the control (those cancel the pointer)
             ev.preventDefault();
             (ev.currentTarget as HTMLElement).focus({preventScroll: true});
             (ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId);
@@ -256,15 +228,16 @@ function useTurn(props: FaderProps) {
             if (!d) {
                 return;
             } else if (!(ev.buttons & 1) || props.disabled) {
+                // The button was released without a pointerup reaching the control: don't follow the pointer any more
                 stop();
                 return;
             }
-            const pixels = (ev.clientX - d.x) + (d.y - ev.clientY);
+            const pixels = travel(ev.clientX - d.x, ev.clientY - d.y);
             if (!d.moved) {
-                if (Math.abs(pixels) < KNOB_DEAD_ZONE) {
+                if (Math.abs(pixels) < DRAG_DEAD_ZONE) {
                     return;
                 }
-                // Start turning from here, so the value doesn't jump by the dead zone
+                // Start from here, so the value doesn't jump by the dead zone
                 drag.current = {...d, moved: true, x: ev.clientX, y: ev.clientY};
                 return;
             }
@@ -272,7 +245,8 @@ function useTurn(props: FaderProps) {
                 drag.current = {fine: ev.shiftKey, moved: true, value: props.value, x: ev.clientX, y: ev.clientY};
                 return;
             }
-            const perPixel = (props.max - props.min) / KNOB_PIXELS_FULL_RANGE / (d.fine ? KNOB_FINE_FACTOR : 1);
+            const length = Math.max(1, fullRange(ev.currentTarget as HTMLElement));
+            const perPixel = (props.max - props.min) / length / (d.fine ? DRAG_FINE_FACTOR : 1);
             const step = props.step || 1;
             const target = clamp(Math.round((d.value + pixels * perPixel) / step) * step, props.min, props.max);
             if (target !== props.value) {
@@ -285,18 +259,26 @@ function useTurn(props: FaderProps) {
     };
 }
 
+// What every fader's hint ends with
+const FADER_DRAG_HINT = 'Drag to change it (hold Shift for fine steps), or use the mouse wheel. A click alone changes ' +
+    'nothing.';
+
 function percent(props: FaderProps) {
     return props.max > props.min ? clamp((props.value - props.min) / (props.max - props.min) * 100, 0, 100) : 0;
 }
 
-/** Vertical fader with an optional live output meter, value and "real" line. Double-click resets. */
+/**
+ * Vertical fader with an optional live output meter, value and "real" line. Dragging moves it from where it is (see
+ * useDrag); double-click resets.
+ */
 export function VFader(props: FaderProps) {
-    const handlers = useDrag(props, (ev, rect) => clamp((rect.bottom - ev.clientY) / rect.height, 0, 1));
+    // Up raises; the handle travels the height of the track, so a grabbed handle stays under the pointer
+    const handlers = useDrag(props, (dx, dy) => -dy, (track) => track.getBoundingClientRect().height);
     const p = percent(props);
     const color = props.color || 'var(--tt-accent)';
     return <div className={'tt-vfader' + (props.disabled ? ' tt-disabled' : '')}>
         <div className={'tt-fader-label'}>{props.label}</div>
-        <Hint hint={props.hint} placement={'top'}>
+        <Hint hint={props.hint ? <>{props.hint} {FADER_DRAG_HINT}</> : FADER_DRAG_HINT} placement={'top'}>
             <div className={'tt-vfader-body'}>
                 <div
                     className={'tt-vfader-track'}
@@ -331,11 +313,11 @@ const KNOB_SWEEP_DEGREES = 270;
 
 /**
  * A fader as a rotary knob, for where there is no room for faders (FaderBank). Same value, range, steps, wheel, keys and
- * double-click reset as VFader; it is turned by dragging (see useTurn) and never jumps to where it was clicked. The
+ * double-click reset as VFader; it is turned by dragging (see useDrag) and never jumps to where it was clicked. The
  * small knobs of the track list (MusicPanel.tsx) are turned the same way.
  */
 export function FaderKnob(props: FaderProps) {
-    const handlers = useTurn(props);
+    const handlers = useDrag(props, (dx, dy) => dx - dy, () => KNOB_PIXELS_FULL_RANGE);
     const p = percent(props);
     const color = props.color || 'var(--tt-accent)';
     const turnHint = 'Drag up or right to turn it up, down or left to turn it down (hold Shift for fine steps), or use ' +
@@ -387,12 +369,14 @@ export interface HFaderProps extends FaderProps {
 
 /** Horizontal fader with a big value readout */
 export function HFader(props: HFaderProps) {
-    const handlers = useDrag(props, (ev, rect) => clamp((ev.clientX - rect.left) / rect.width, 0, 1));
+    const handlers = useDrag(props, (dx) => dx, (track) => track.getBoundingClientRect().width);
     const p = percent(props);
     const range = props.max - props.min;
     return <div className={'tt-hfader' + (props.disabled ? ' tt-disabled' : '')}>
         <div className={'tt-hfader-head'}>
-            <Hint hint={props.hint}><span className={'tt-hfader-label'}>{props.label}</span></Hint>
+            <Hint hint={props.hint ? <>{props.hint} {FADER_DRAG_HINT}</> : FADER_DRAG_HINT}>
+                <span className={'tt-hfader-label'}>{props.label}</span>
+            </Hint>
             <span className={'tt-hfader-value'} onDoubleClick={handlers.onDoubleClick}>
                 {props.format(props.value)} {props.unit && <span className={'tt-unit'}>{props.unit}</span>}
             </span>

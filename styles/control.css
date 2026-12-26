@@ -1501,6 +1501,9 @@
     border-radius: 4px;
 }
 
+/* The handle reaches half its height past both ends of the track: it can be grabbed there too */
+.tt-vfader-track::before { content: ''; position: absolute; inset: -6px 0; }
+
 .tt-vfader-groove,
 .tt-vfader-level {
     position: absolute;
