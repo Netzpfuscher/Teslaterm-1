@@ -481,11 +481,11 @@ export const UD3_SETTING_LABELS: {[name: string]: SettingInfo} = {
     },
     charge_timeout: {
         hint: 'Protects the precharge resistors: if the bus is still below 20 V this long after charging started ' +
-            '(for example because of a short on the bus), the UD3 stops charging and raises an alarm. It only ' +
-            'tries again when you switch the bus on again. 0 switches the check off. Raise it if a healthy bus ' +
-            'trips it, for example when you turn a variac up slowly.',
+            '(for example because of a short on the bus), the UD3 stops charging and raises an alarm. It tries ' +
+            'again when you switch the bus on again or reset the kill bit. 0 switches the check off. Raise it ' +
+            'if a healthy bus trips it, for example when you turn a variac up slowly.',
         label: 'Charge timeout',
-        unit: 'ms',
+        unit: 's',
     },
     r_bus: {hint: 'Series resistor of the bus voltage measurement. A wrong value makes the bus voltage wrong.',
         label: 'Bus voltage divider resistor', unit: 'kΩ'},
