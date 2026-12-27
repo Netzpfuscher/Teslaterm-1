@@ -148,7 +148,7 @@ export const UD3_SETTING_SECTIONS: SettingSection[] = [
         description: 'How the bus capacitors are charged and how the bus voltage is measured.',
         icon: 'battery-charging',
         id: 'bus',
-        names: ['ps_scheme', 'charge_delay', 'r_bus', 'r_top', 'autostart', 'batt_lockout_v', 'slr_fswitch',
+        names: ['ps_scheme', 'charge_delay', 'charge_timeout', 'r_bus', 'r_top', 'autostart', 'batt_lockout_v', 'slr_fswitch',
             'slr_vbus', 'pid_curr_p', 'pid_curr_i'],
         title: 'Bus and charging',
     },
@@ -477,6 +477,14 @@ export const UD3_SETTING_LABELS: {[name: string]: SettingInfo} = {
     charge_delay: {
         hint: 'How long the charge relay waits before it bridges the precharge resistors.' + HALT_NOTE,
         label: 'Charge delay',
+        unit: 'ms',
+    },
+    charge_timeout: {
+        hint: 'Protects the precharge resistors: if the bus is still below 20 V this long after charging started ' +
+            '(for example because of a short on the bus), the UD3 stops charging and raises an alarm. It only ' +
+            'tries again when you switch the bus on again. 0 switches the check off. Raise it if a healthy bus ' +
+            'trips it, for example when you turn a variac up slowly.',
+        label: 'Charge timeout',
         unit: 'ms',
     },
     r_bus: {hint: 'Series resistor of the bus voltage measurement. A wrong value makes the bus voltage wrong.',
