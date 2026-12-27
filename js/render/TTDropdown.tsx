@@ -48,7 +48,9 @@ export function TTDropdown(props: DropdownProps) {
         if (top + Math.min(maxHeight, 240) > win.innerHeight) {
             top = Math.max(8, rect.top - Math.min(maxHeight, 240) - 4);
         }
-        const left = Math.min(Math.max(8, rect.left), Math.max(8, win.innerWidth - width - 8));
+        // The menu can be wider than its minimum (long entries): keep the real width inside the window
+        const shownWidth = Math.max(width, menuRef.current?.offsetWidth ?? 0);
+        const left = Math.min(Math.max(8, rect.left), Math.max(8, win.innerWidth - shownWidth - 8));
         setMenuStyle({
             left,
             maxHeight,
@@ -76,11 +78,16 @@ export function TTDropdown(props: DropdownProps) {
             }
         };
         const onViewportChange = () => placeMenu();
+        // The menu's width is only known once it is in the page, and changes when a submenu opens
+        const ResizeObs = (win as Window & typeof globalThis).ResizeObserver;
+        const sizeWatch = menuRef.current && ResizeObs ? new ResizeObs(() => placeMenu()) : undefined;
+        sizeWatch?.observe(menuRef.current);
         doc.addEventListener('mousedown', onPointerDown);
         doc.addEventListener('keydown', onKeyDown);
         win.addEventListener('resize', onViewportChange);
         win.addEventListener('scroll', onViewportChange, true);
         return () => {
+            sizeWatch?.disconnect();
             doc.removeEventListener('mousedown', onPointerDown);
             doc.removeEventListener('keydown', onKeyDown);
             win.removeEventListener('resize', onViewportChange);
