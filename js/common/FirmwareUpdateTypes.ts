@@ -72,6 +72,11 @@ export interface FirmwareCoilState {
     phase: FirmwareCoilPhase;
     // What happens right now, in words
     step: string;
+    // Which firmware is being updated right now, and its place in this coil's updates (e.g. 1 of 2 when both the
+    // UD3 and its Fibernet get new firmware)
+    part?: { what: 'UD3 firmware' | 'Fibernet firmware', index: number, total: number };
+    // What this coil got, once it is done (e.g. "UD3 firmware and Fibernet firmware")
+    updated?: string;
     // 0..1 while flashing, undefined if there is no measurable progress
     progress?: number;
     busVolts?: number;

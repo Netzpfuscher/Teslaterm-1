@@ -2525,6 +2525,17 @@ body {
     padding: 0 12px 11px 54px;
 }
 
+/* Which firmware is being updated (UD3 or Fibernet), above the step text */
+.tt-fw-part {
+    color: var(--tt-text);
+    font-size: 13px;
+    margin-bottom: 2px;
+}
+
+.tt-fw-part b {
+    color: var(--tt-accent);
+}
+
 .tt-fw-step {
     color: var(--tt-text);
     font-size: 12.5px;

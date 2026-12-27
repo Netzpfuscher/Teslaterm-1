@@ -661,18 +661,34 @@ class FirmwareUpdater {
     // ---- Updating ----
 
     private async update(job: CoilJob, ud3?: LoadedFile, fibernet?: LoadedFile) {
+        // One after the other, each announced by name: with both chosen it has to be clear which one is running
+        const parts: Array<{ what: 'UD3 firmware' | 'Fibernet firmware', run: () => Promise<void> }> = [];
         if (job.state.method === 'serial') {
             if (ud3) {
-                await this.flashSerial(job, ud3.bytes);
+                parts.push({run: () => this.flashSerial(job, ud3.bytes), what: 'UD3 firmware'});
             }
-            return;
+        } else {
+            if (job.installUD3 && ud3) {
+                parts.push({run: () => this.flashUD3OverFTP(job, ud3.ftpData), what: 'UD3 firmware'});
+            }
+            if (job.installFibernet && fibernet) {
+                parts.push({run: () => this.flashFibernet(job, fibernet.ftpData), what: 'Fibernet firmware'});
+            }
         }
-        if (job.installUD3 && ud3) {
-            await this.flashUD3OverFTP(job, ud3.ftpData);
+        const done: string[] = [];
+        for (let index = 0; index < parts.length; ++index) {
+            const part = parts[index];
+            const place = parts.length > 1 ? ` (update ${index + 1} of ${parts.length} for this coil)` : '';
+            job.state.part = {index: index + 1, total: parts.length, what: part.what};
+            this.addLog('info', `Updating the ${part.what}${place}`, job);
+            // On a failure the part stays set: the window shows which update failed
+            await part.run();
+            done.push(part.what);
+            job.state.updated = done.join(' and ');
+            this.addLog('ok', `${part.what} updated${place}`, job);
         }
-        if (job.installFibernet && fibernet) {
-            await this.flashFibernet(job, fibernet.ftpData);
-        }
+        job.state.part = undefined;
+        this.scheduleSend();
     }
 
     /** Right before flashing: the coil still reports kill bit and bus off (it gets them again for up to 5 s) */

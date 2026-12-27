@@ -275,6 +275,19 @@ function RunningCoil(props: {coil: FirmwareCoilState, index: number, dischargedV
             </span>
         </div>
         <div className={'tt-fw-coil-detail'}>
+            {coil.part && <div
+                className={'tt-fw-part'}
+                title={coil.part.total > 1 ?
+                    'This coil gets two updates, one after the other: first the UD3 firmware (the coil\'s driver), ' +
+                    'then the Fibernet firmware (its network interface)' :
+                    'The firmware that is being updated on this coil'}
+            >
+                {coil.part.total > 1 ? `Update ${coil.part.index} of ${coil.part.total}: ` : 'Updating: '}
+                <b>{coil.part.what}</b>
+                {coil.updated && coil.phase !== 'done' ? ` (${coil.updated}: done)` : ''}
+            </div>}
+            {!coil.part && coil.updated && coil.phase === 'done' &&
+                <div className={'tt-fw-part'}>Updated: <b>{coil.updated}</b></div>}
             <div className={'tt-fw-step'}>{coil.step}</div>
             {coil.phase === 'flashing' || coil.phase === 'verifying' ?
                 <div className={'tt-fw-bar' + (coil.progress === undefined ? ' tt-fw-bar-busy' : '')}>
